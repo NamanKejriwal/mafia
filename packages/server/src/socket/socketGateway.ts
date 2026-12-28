@@ -1,0 +1,773 @@
+import type { Server as HttpServer } from 'node:http';
+import type { Server as HttpsServer } from 'node:https';
+import { Server, type ServerOptions, type Socket } from 'socket.io';
+import type { z } from 'zod';
+import {
+  CLIENT_EVENTS,
+  SERVER_EVENTS,
+  SOCKET_PING_INTERVAL_MS,
+  SOCKET_PING_TIMEOUT_MS,
+  WS_MAX_BUFFER_BYTES,
+  emptyPayloadSchema,
+  killerSelectSchema,
+  roomConfigUpdateSchema,
+  roomCreateSchema,
+  roomJoinSchema,
+  roomKickSchema,
+  roomReconnectSchema,
+  targetIdSchema,
+  voteConfirmSchema,
+  type AckResponse,
+  type ClientToServerEvents,
+  type ErrorCode,
+  type RoomSessionData,
+  type RoomState,
+  type ServerToClientEvents,
+} from '@mafia/shared';
+import type { ServerConfig } from '../config.js';
+import {
+  ackRole,
+  advancePhaseOnTimeout,
+  doctorConfirm,
+  endDiscussionEarly,
+  endGame,
+  forceAdvance,
+  kickPlayer,
+  killerSelect,
+  pauseGame,
+  playAgain,
+  policeConfirm,
+  restartToLobby,
+  resumeGame,
+  startGame,
+  updateConfig,
+  voteConfirm,
+  type EngineEffects,
+  type EngineResult,
+} from '../engine/gameEngine.js';
+import {
+  projectKillerGrid,
+  projectPoliceResult,
+  projectRoomForPlayer,
+} from '../projection/stateProjector.js';
+import type { AudioCueDispatcher } from '../services/audioCueDispatcher.js';
+import type { SessionManager, SocketContext } from '../services/sessionManager.js';
+import type { TimerScheduler } from '../services/timerScheduler.js';
+import type { IRoomStore } from '../store/roomStore.js';
+import type { RateLimitBucket, RateLimiter } from './rateLimiter.js';
+
+export type MafiaServer = Server<ClientToServerEvents, ServerToClientEvents>;
+export type MafiaSocket = Socket<ClientToServerEvents, ServerToClientEvents>;
+
+export interface GatewayLogger {
+  warn(obj: object, msg?: string): void;
+  error(obj: object, msg?: string): void;
+}
+
+export interface SocketGatewayDeps {
+  readonly config: ServerConfig;
+  readonly roomStore: IRoomStore;
+  readonly sessionManager: SessionManager;
+  readonly timerScheduler: TimerScheduler;
+  readonly audioCueDispatcher: AudioCueDispatcher;
+  readonly rateLimiter: RateLimiter;
+  readonly logger?: GatewayLogger;
+  readonly nowFn?: () => number;
+}
+
+export interface SocketGatewayHandle {
+  readonly io: MafiaServer;
+  handleRoomEvicted(room: RoomState, evictedSocketIds: readonly string[]): void;
+  close(): Promise<void>;
+}
+
+export function roomChannel(roomCode: string): string {
+  return `room:${roomCode.toUpperCase()}`;
+}
+
+export function killersChannel(roomCode: string): string {
+  return `room:${roomCode.toUpperCase()}:killers`;
+}
+
+function isActiveGamePhase(phase: RoomState['phase']): boolean {
+  return phase !== 'LOBBY' && phase !== 'GAME_OVER';
+}
+
+export function attachSocketGateway(
+  httpServer: HttpServer | HttpsServer,
+  deps: SocketGatewayDeps,
+): SocketGatewayHandle {
+  const {
+    config,
+    roomStore,
+    sessionManager,
+    timerScheduler,
+    audioCueDispatcher,
+    rateLimiter,
+    logger,
+  } = deps;
+  const nowFn = deps.nowFn ?? Date.now;
+
+  const serverOptions: Partial<ServerOptions> = {
+    transports: ['websocket', 'polling'],
+    pingInterval: SOCKET_PING_INTERVAL_MS,
+    pingTimeout: SOCKET_PING_TIMEOUT_MS,
+    maxHttpBufferSize: WS_MAX_BUFFER_BYTES,
+  };
+  if (config.corsOrigin.length > 0) {
+    serverOptions.cors = {
+      origin: config.corsOrigin,
+      credentials: true,
+    };
+  }
+
+  const io: MafiaServer = new Server<ClientToServerEvents, ServerToClientEvents>(
+    httpServer,
+    serverOptions,
+  );
+
+  function replyOk<T = undefined>(
+    ack: unknown,
+    data?: T,
+  ): void {
+    if (typeof ack !== 'function') {
+      return;
+    }
+    const response: AckResponse<T> = {
+      ok: true,
+      serverTimeMs: nowFn(),
+    };
+    if (data !== undefined) {
+      response.data = data;
+    }
+    (ack as (res: AckResponse<T>) => void)(response);
+  }
+
+  function replyError(
+    ack: unknown,
+    code: ErrorCode,
+    message: string,
+  ): void {
+    if (typeof ack !== 'function') {
+      return;
+    }
+    (ack as (res: AckResponse<never>) => void)({
+      ok: false,
+      code,
+      message,
+      serverTimeMs: nowFn(),
+    });
+  }
+
+  function checkRateLimit(socket: MafiaSocket, bucket: RateLimitBucket, ack: unknown): boolean {
+    if (!rateLimiter.consume(socket.id, bucket)) {
+      replyError(ack, 'RATE_LIMITED', 'Too many requests. Please slow down.');
+      return false;
+    }
+    return true;
+  }
+
+  function parsePayload<S extends z.ZodTypeAny>(
+    schema: S,
+    raw: unknown,
+    ack: unknown,
+    defaultEmpty = false,
+  ): { ok: true; data: z.output<S> } | { ok: false } {
+    const candidate = defaultEmpty && raw === undefined ? {} : raw;
+    const parsed = schema.safeParse(candidate);
+    if (!parsed.success) {
+      const firstIssue = parsed.error.issues[0]?.message ?? 'Invalid request payload';
+      replyError(ack, 'INVALID_PAYLOAD', firstIssue);
+      return { ok: false };
+    }
+    return { ok: true, data: parsed.data };
+  }
+
+  function emitSnapshotToAll(room: Readonly<RoomState>): void {
+    const serverTimeMs = nowFn();
+    for (const playerId of room.playerOrder) {
+      const player = room.players[playerId];
+      if (!player || !player.isConnected || player.activeSocketId === null) {
+        continue;
+      }
+      const snapshot = projectRoomForPlayer(room, player.id, serverTimeMs);
+      io.to(player.activeSocketId).emit(SERVER_EVENTS.STATE_SNAPSHOT, snapshot);
+    }
+  }
+
+  function applyEffects(room: RoomState, effects: EngineEffects): void {
+    const kChannel = killersChannel(room.roomCode);
+
+    for (const playerId of effects.killersLeave) {
+      const socketId = room.players[playerId]?.activeSocketId;
+      if (socketId) {
+        io.sockets.sockets.get(socketId)?.leave(kChannel);
+      }
+    }
+
+    for (const playerId of effects.killersJoin) {
+      const player = room.players[playerId];
+      if (player?.isAlive && player.role === 'KILLER' && player.activeSocketId) {
+        io.sockets.sockets.get(player.activeSocketId)?.join(kChannel);
+      }
+    }
+
+    roomStore.save(room);
+
+    if (!isActiveGamePhase(room.phase)) {
+      timerScheduler.cancelHostDisconnectPause(room.roomCode);
+    }
+
+    if (effects.timerSpec !== null) {
+      if (effects.timerSpec.action === 'CANCEL') {
+        timerScheduler.cancel(room.roomCode);
+      } else {
+        const spec = effects.timerSpec;
+        timerScheduler.schedule(
+          room.roomCode,
+          spec.phaseVersion,
+          spec.durationMs,
+          (expiredRoom, expectedVersion, expiredAtMs) => {
+            try {
+              const res = advancePhaseOnTimeout(expiredRoom, expectedVersion, expiredAtMs);
+              if (res.ok) {
+                applyEffects(res.room, res.effects);
+              }
+            } catch (err) {
+              logger?.error(
+                {
+                  roomCode: expiredRoom.roomCode,
+                  phaseVersion: expectedVersion,
+                  errName: err instanceof Error ? err.name : 'UnknownError',
+                },
+                'Unhandled timer expiration error',
+              );
+            }
+          },
+        );
+      }
+    }
+
+    if (effects.snapshotAll) {
+      emitSnapshotToAll(room);
+    }
+
+    if (effects.killerGridBroadcast) {
+      io.to(kChannel).emit(SERVER_EVENTS.KILLER_GRID_UPDATE, projectKillerGrid(room));
+    }
+
+    if (effects.policeResultTo !== null) {
+      const policePlayer = room.players[effects.policeResultTo.playerId];
+      if (policePlayer?.isConnected && policePlayer.activeSocketId !== null) {
+        io.to(policePlayer.activeSocketId).emit(
+          SERVER_EVENTS.POLICE_RESULT,
+          effects.policeResultTo.dto,
+        );
+      }
+    }
+
+    if (effects.audioCues.length > 0) {
+      audioCueDispatcher.emitCuesToHost(io, room, effects.audioCues);
+    }
+  }
+
+  function runSafe(
+    eventName: string,
+    socket: MafiaSocket,
+    ack: unknown,
+    fn: () => void,
+  ): void {
+    try {
+      fn();
+    } catch (err) {
+      logger?.error(
+        { eventName, socketId: socket.id, errName: err instanceof Error ? err.name : 'UnknownError' },
+        'Unhandled socket event error',
+      );
+      replyError(ack, 'INVALID_PAYLOAD', 'Unexpected server error');
+    }
+  }
+
+  function runAuthedCommand<S extends z.ZodTypeAny>(
+    eventName: string,
+    socket: MafiaSocket,
+    rawPayload: unknown,
+    ack: unknown,
+    schema: S,
+    bucket: RateLimitBucket,
+    defaultEmpty: boolean,
+    handler: (room: RoomState, playerId: string, data: z.output<S>, nowMs: number) => EngineResult,
+  ): void {
+    runSafe(eventName, socket, ack, () => {
+      if (!checkRateLimit(socket, bucket, ack)) return;
+      const parsed = parsePayload(schema, rawPayload, ack, defaultEmpty);
+      if (!parsed.ok) return;
+
+      const ctx = sessionManager.getContextBySocket(socket.id);
+      if (!ctx) {
+        replyError(ack, 'UNAUTHORIZED', 'Not authenticated in any room');
+        return;
+      }
+
+      const room = roomStore.get(ctx.roomCode);
+      if (!room) {
+        replyError(ack, 'ROOM_NOT_FOUND', 'Room not found or expired');
+        return;
+      }
+
+      const result = handler(room, ctx.playerId, parsed.data, nowFn());
+      if (!result.ok) {
+        replyError(ack, result.code, result.message);
+        return;
+      }
+
+      applyEffects(result.room, result.effects);
+      replyOk(ack);
+    });
+  }
+
+  function scheduleHostPauseOnDisconnect(room: RoomState, hostPlayerId: string): void {
+    timerScheduler.scheduleHostDisconnectPause(
+      room.roomCode,
+      config.hostDisconnectPauseMs,
+      (currentRoom, pauseAtMs) => {
+        try {
+          const res = pauseGame(currentRoom, hostPlayerId, pauseAtMs, {
+            byHostDisconnect: true,
+          });
+          if (res.ok) {
+            applyEffects(res.room, res.effects);
+          } else {
+            logger?.warn(
+              { roomCode: currentRoom.roomCode, code: res.code },
+              'Host disconnect auto-pause skipped',
+            );
+          }
+        } catch (err) {
+          logger?.error(
+            {
+              roomCode: currentRoom.roomCode,
+              errName: err instanceof Error ? err.name : 'UnknownError',
+            },
+            'Unhandled host disconnect auto-pause error',
+          );
+        }
+      },
+    );
+  }
+
+  function finalizeDetachedPriorContext(
+    socket: MafiaSocket,
+    priorCtx: SocketContext,
+    nextRoomCode: string,
+    nextPlayerId: string,
+  ): void {
+    if (priorCtx.roomCode === nextRoomCode && priorCtx.playerId === nextPlayerId) {
+      return;
+    }
+    if (priorCtx.roomCode !== nextRoomCode) {
+      socket.leave(roomChannel(priorCtx.roomCode));
+    }
+    socket.leave(killersChannel(priorCtx.roomCode));
+
+    const priorRoom = roomStore.get(priorCtx.roomCode);
+    if (!priorRoom) {
+      return;
+    }
+    emitSnapshotToAll(priorRoom);
+
+    const priorPlayer = Object.prototype.hasOwnProperty.call(priorRoom.players, priorCtx.playerId)
+      ? priorRoom.players[priorCtx.playerId]
+      : undefined;
+    if (priorPlayer?.isHost && !priorPlayer.isConnected && isActiveGamePhase(priorRoom.phase)) {
+      scheduleHostPauseOnDisconnect(priorRoom, priorPlayer.id);
+    }
+  }
+
+  function handleRoomEvicted(room: RoomState, evictedSocketIds: readonly string[]): void {
+    timerScheduler.cancelRoom(room.roomCode);
+    const rChannel = roomChannel(room.roomCode);
+    const kChannel = killersChannel(room.roomCode);
+    for (const socketId of evictedSocketIds) {
+      const sock = io.sockets.sockets.get(socketId);
+      if (!sock) continue;
+      sock.emit(SERVER_EVENTS.ERROR_ACTION, {
+        code: 'ROOM_NOT_FOUND',
+        message: 'Room expired due to inactivity',
+      });
+      sock.leave(rChannel);
+      sock.leave(kChannel);
+    }
+  }
+
+  io.on('connection', (socket: MafiaSocket) => {
+    socket.on(CLIENT_EVENTS.ROOM_CREATE, (rawPayload, ack) => {
+      runSafe(CLIENT_EVENTS.ROOM_CREATE, socket, ack, () => {
+        if (!checkRateLimit(socket, 'default', ack)) return;
+        const parsed = parsePayload(roomCreateSchema, rawPayload, ack);
+        if (!parsed.ok) return;
+
+        const priorCtx = sessionManager.getContextBySocket(socket.id);
+        const created = sessionManager.createRoom(parsed.data.displayName, socket.id);
+        if (priorCtx) {
+          finalizeDetachedPriorContext(socket, priorCtx, created.room.roomCode, created.player.id);
+        }
+        socket.join(roomChannel(created.room.roomCode));
+
+        const sessionData: RoomSessionData = {
+          roomCode: created.room.roomCode,
+          playerId: created.player.id,
+          sessionToken: created.sessionToken,
+        };
+        replyOk(ack, sessionData);
+        emitSnapshotToAll(created.room);
+      });
+    });
+
+    socket.on(CLIENT_EVENTS.ROOM_JOIN, (rawPayload, ack) => {
+      runSafe(CLIENT_EVENTS.ROOM_JOIN, socket, ack, () => {
+        if (!checkRateLimit(socket, 'default', ack)) return;
+        const parsed = parsePayload(roomJoinSchema, rawPayload, ack);
+        if (!parsed.ok) return;
+
+        const priorCtx = sessionManager.getContextBySocket(socket.id);
+        const joined = sessionManager.joinRoom(
+          parsed.data.roomCode,
+          parsed.data.displayName,
+          socket.id,
+        );
+        if (!joined.ok) {
+          replyError(ack, joined.code, joined.message);
+          return;
+        }
+
+        if (priorCtx) {
+          finalizeDetachedPriorContext(socket, priorCtx, joined.room.roomCode, joined.player.id);
+        }
+        socket.join(roomChannel(joined.room.roomCode));
+
+        const sessionData: RoomSessionData = {
+          roomCode: joined.room.roomCode,
+          playerId: joined.player.id,
+          sessionToken: joined.sessionToken,
+        };
+        replyOk(ack, sessionData);
+        emitSnapshotToAll(joined.room);
+      });
+    });
+
+    socket.on(CLIENT_EVENTS.ROOM_RECONNECT, (rawPayload, ack) => {
+      runSafe(CLIENT_EVENTS.ROOM_RECONNECT, socket, ack, () => {
+        if (!checkRateLimit(socket, 'default', ack)) return;
+        const parsed = parsePayload(roomReconnectSchema, rawPayload, ack);
+        if (!parsed.ok) return;
+
+        const priorCtx = sessionManager.getContextBySocket(socket.id);
+        const reconnected = sessionManager.authenticateReconnect(
+          parsed.data.roomCode,
+          parsed.data.playerId,
+          parsed.data.sessionToken,
+          socket.id,
+        );
+        if (!reconnected.ok) {
+          replyError(ack, reconnected.code, reconnected.message);
+          return;
+        }
+
+        const { room, player, supersededSocketId } = reconnected;
+        if (priorCtx) {
+          finalizeDetachedPriorContext(socket, priorCtx, room.roomCode, player.id);
+        }
+        if (supersededSocketId !== null) {
+          const oldSocket = io.sockets.sockets.get(supersededSocketId);
+          if (oldSocket) {
+            oldSocket.emit(SERVER_EVENTS.SESSION_SUPERSEDED, { reason: 'NEW_TAB_CONNECTED' });
+            oldSocket.disconnect(true);
+          }
+        }
+
+        socket.join(roomChannel(room.roomCode));
+        const kChannel = killersChannel(room.roomCode);
+        if (player.isAlive && player.role === 'KILLER' && isActiveGamePhase(room.phase)) {
+          socket.join(kChannel);
+        } else {
+          socket.leave(kChannel);
+        }
+
+        if (player.isHost) {
+          timerScheduler.cancelHostDisconnectPause(room.roomCode);
+        }
+
+        replyOk(ack);
+        emitSnapshotToAll(room);
+
+        // Re-push active private role state (never replay stale audio cues)
+        if (player.isAlive && player.role === 'KILLER' && room.phase === 'KILLER_PHASE') {
+          socket.emit(SERVER_EVENTS.KILLER_GRID_UPDATE, projectKillerGrid(room));
+        } else if (player.isAlive && player.role === 'POLICE' && room.phase === 'POLICE_PHASE') {
+          const policeResult = projectPoliceResult(room, player.id);
+          if (policeResult !== null) {
+            socket.emit(SERVER_EVENTS.POLICE_RESULT, policeResult);
+          }
+        }
+      });
+    });
+
+    socket.on(CLIENT_EVENTS.ROOM_CONFIG_UPDATE, (rawPayload, ack) => {
+      runAuthedCommand(
+        CLIENT_EVENTS.ROOM_CONFIG_UPDATE,
+        socket,
+        rawPayload,
+        ack,
+        roomConfigUpdateSchema,
+        'default',
+        false,
+        (room, playerId, data, nowMs) => updateConfig(room, playerId, data, nowMs),
+      );
+    });
+
+    socket.on(CLIENT_EVENTS.ROOM_KICK, (rawPayload, ack) => {
+      runSafe(CLIENT_EVENTS.ROOM_KICK, socket, ack, () => {
+        if (!checkRateLimit(socket, 'default', ack)) return;
+        const parsed = parsePayload(roomKickSchema, rawPayload, ack);
+        if (!parsed.ok) return;
+
+        const ctx = sessionManager.getContextBySocket(socket.id);
+        if (!ctx) {
+          replyError(ack, 'UNAUTHORIZED', 'Not authenticated in any room');
+          return;
+        }
+        const room = roomStore.get(ctx.roomCode);
+        if (!room) {
+          replyError(ack, 'ROOM_NOT_FOUND', 'Room not found or expired');
+          return;
+        }
+
+        const result = kickPlayer(room, ctx.playerId, parsed.data.targetPlayerId, nowFn());
+        if (!result.ok) {
+          replyError(ack, result.code, result.message);
+          return;
+        }
+
+        const kickedSocketId = sessionManager.removePlayerFromRoom(
+          room.roomCode,
+          parsed.data.targetPlayerId,
+        );
+        if (kickedSocketId !== null) {
+          const kickedSocket = io.sockets.sockets.get(kickedSocketId);
+          if (kickedSocket) {
+            kickedSocket.emit(SERVER_EVENTS.ERROR_ACTION, {
+              code: 'UNAUTHORIZED',
+              message: 'You were removed from the room by the Host',
+            });
+            kickedSocket.leave(roomChannel(room.roomCode));
+            kickedSocket.leave(killersChannel(room.roomCode));
+          }
+        }
+
+        applyEffects(result.room, result.effects);
+        replyOk(ack);
+      });
+    });
+
+    socket.on(CLIENT_EVENTS.ROOM_START, (rawPayload, ack) => {
+      runAuthedCommand(
+        CLIENT_EVENTS.ROOM_START,
+        socket,
+        rawPayload,
+        ack,
+        emptyPayloadSchema,
+        'default',
+        true,
+        (room, playerId, _data, nowMs) => startGame(room, playerId, nowMs),
+      );
+    });
+
+    socket.on(CLIENT_EVENTS.ROOM_PLAY_AGAIN, (rawPayload, ack) => {
+      runAuthedCommand(
+        CLIENT_EVENTS.ROOM_PLAY_AGAIN,
+        socket,
+        rawPayload,
+        ack,
+        emptyPayloadSchema,
+        'default',
+        true,
+        (room, playerId, _data, nowMs) => playAgain(room, playerId, nowMs),
+      );
+    });
+
+    socket.on(CLIENT_EVENTS.ROLE_ACK, (rawPayload, ack) => {
+      runAuthedCommand(
+        CLIENT_EVENTS.ROLE_ACK,
+        socket,
+        rawPayload,
+        ack,
+        emptyPayloadSchema,
+        'default',
+        true,
+        (room, playerId, _data, nowMs) => ackRole(room, playerId, nowMs),
+      );
+    });
+
+    socket.on(CLIENT_EVENTS.NIGHT_KILLER_SELECT, (rawPayload, ack) => {
+      runAuthedCommand(
+        CLIENT_EVENTS.NIGHT_KILLER_SELECT,
+        socket,
+        rawPayload,
+        ack,
+        killerSelectSchema,
+        'killer_select',
+        false,
+        (room, playerId, data, nowMs) => killerSelect(room, playerId, data, nowMs),
+      );
+    });
+
+    socket.on(CLIENT_EVENTS.NIGHT_DOCTOR_CONFIRM, (rawPayload, ack) => {
+      runAuthedCommand(
+        CLIENT_EVENTS.NIGHT_DOCTOR_CONFIRM,
+        socket,
+        rawPayload,
+        ack,
+        targetIdSchema,
+        'default',
+        false,
+        (room, playerId, data, nowMs) => doctorConfirm(room, playerId, data.targetId, nowMs),
+      );
+    });
+
+    socket.on(CLIENT_EVENTS.NIGHT_POLICE_CONFIRM, (rawPayload, ack) => {
+      runAuthedCommand(
+        CLIENT_EVENTS.NIGHT_POLICE_CONFIRM,
+        socket,
+        rawPayload,
+        ack,
+        targetIdSchema,
+        'default',
+        false,
+        (room, playerId, data, nowMs) => policeConfirm(room, playerId, data.targetId, nowMs),
+      );
+    });
+
+    socket.on(CLIENT_EVENTS.DAY_VOTE_CONFIRM, (rawPayload, ack) => {
+      runAuthedCommand(
+        CLIENT_EVENTS.DAY_VOTE_CONFIRM,
+        socket,
+        rawPayload,
+        ack,
+        voteConfirmSchema,
+        'default',
+        false,
+        (room, playerId, data, nowMs) => voteConfirm(room, playerId, data.targetId, nowMs),
+      );
+    });
+
+    socket.on(CLIENT_EVENTS.HOST_PAUSE, (rawPayload, ack) => {
+      runAuthedCommand(
+        CLIENT_EVENTS.HOST_PAUSE,
+        socket,
+        rawPayload,
+        ack,
+        emptyPayloadSchema,
+        'default',
+        true,
+        (room, playerId, _data, nowMs) => pauseGame(room, playerId, nowMs),
+      );
+    });
+
+    socket.on(CLIENT_EVENTS.HOST_RESUME, (rawPayload, ack) => {
+      runAuthedCommand(
+        CLIENT_EVENTS.HOST_RESUME,
+        socket,
+        rawPayload,
+        ack,
+        emptyPayloadSchema,
+        'default',
+        true,
+        (room, playerId, _data, nowMs) => resumeGame(room, playerId, nowMs),
+      );
+    });
+
+    socket.on(CLIENT_EVENTS.HOST_END_DISCUSSION, (rawPayload, ack) => {
+      runAuthedCommand(
+        CLIENT_EVENTS.HOST_END_DISCUSSION,
+        socket,
+        rawPayload,
+        ack,
+        emptyPayloadSchema,
+        'default',
+        true,
+        (room, playerId, _data, nowMs) => endDiscussionEarly(room, playerId, nowMs),
+      );
+    });
+
+    socket.on(CLIENT_EVENTS.HOST_FORCE_ADVANCE, (rawPayload, ack) => {
+      runAuthedCommand(
+        CLIENT_EVENTS.HOST_FORCE_ADVANCE,
+        socket,
+        rawPayload,
+        ack,
+        emptyPayloadSchema,
+        'default',
+        true,
+        (room, playerId, _data, nowMs) => forceAdvance(room, playerId, nowMs),
+      );
+    });
+
+    socket.on(CLIENT_EVENTS.HOST_RESTART_LOBBY, (rawPayload, ack) => {
+      runAuthedCommand(
+        CLIENT_EVENTS.HOST_RESTART_LOBBY,
+        socket,
+        rawPayload,
+        ack,
+        emptyPayloadSchema,
+        'default',
+        true,
+        (room, playerId, _data, nowMs) => restartToLobby(room, playerId, nowMs),
+      );
+    });
+
+    socket.on(CLIENT_EVENTS.HOST_END_GAME, (rawPayload, ack) => {
+      runAuthedCommand(
+        CLIENT_EVENTS.HOST_END_GAME,
+        socket,
+        rawPayload,
+        ack,
+        emptyPayloadSchema,
+        'default',
+        true,
+        (room, playerId, _data, nowMs) => endGame(room, playerId, nowMs),
+      );
+    });
+
+    socket.on('disconnect', () => {
+      rateLimiter.cleanup(socket.id);
+      const disc = sessionManager.handleDisconnect(socket.id);
+      if (!disc) {
+        return;
+      }
+
+      emitSnapshotToAll(disc.room);
+
+      if (disc.wasHost && isActiveGamePhase(disc.room.phase)) {
+        scheduleHostPauseOnDisconnect(disc.room, disc.player.id);
+      }
+    });
+  });
+
+  async function close(): Promise<void> {
+    io.disconnectSockets(true);
+    if (httpServer.listening) {
+      await new Promise<void>((resolve) => {
+        io.close(() => resolve());
+      });
+    } else {
+      io.close();
+    }
+  }
+
+  return {
+    io,
+    handleRoomEvicted,
+    close,
+  };
+}

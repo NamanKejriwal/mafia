@@ -10,6 +10,7 @@ import {
   type RoomState,
 } from '@mafia/shared';
 import { loadConfig } from '../../packages/server/src/config.js';
+import { RateLimiter } from '../../packages/server/src/socket/rateLimiter.js';
 import { InMemoryRoomStore } from '../../packages/server/src/store/inMemoryRoomStore.js';
 import {
   generateRoomCode,
@@ -198,5 +199,70 @@ describe('InMemoryRoomStore', () => {
 
     const expired = store.listExpired(12_000, 10_000);
     expect(expired.map((r) => r.roomCode)).toEqual(['AAAAA']);
+  });
+});
+
+describe('RateLimiter', () => {
+  it('allows 10 killer_select events per 2s and rejects the 11th', () => {
+    const now = 1_000;
+    const limiter = new RateLimiter(() => now);
+    for (let i = 0; i < 10; i++) {
+      expect(limiter.consume('sock-1', 'killer_select')).toBe(true);
+    }
+    expect(limiter.consume('sock-1', 'killer_select')).toBe(false);
+  });
+
+  it('allows 5 default events per 2s and rejects the 6th', () => {
+    const now = 1_000;
+    const limiter = new RateLimiter(() => now);
+    for (let i = 0; i < 5; i++) {
+      expect(limiter.consume('sock-1')).toBe(true);
+    }
+    expect(limiter.consume('sock-1')).toBe(false);
+  });
+
+  it('isolates buckets per socket and per bucket type', () => {
+    const limiter = new RateLimiter(() => 1_000);
+    for (let i = 0; i < 5; i++) {
+      expect(limiter.consume('sock-a', 'default')).toBe(true);
+    }
+    expect(limiter.consume('sock-a', 'default')).toBe(false);
+    expect(limiter.consume('sock-a', 'killer_select')).toBe(true);
+    expect(limiter.consume('sock-b', 'default')).toBe(true);
+  });
+
+  it('refills tokens proportionally over time and caps at capacity after 2000ms', () => {
+    let now = 1_000;
+    const limiter = new RateLimiter(() => now);
+    for (let i = 0; i < 5; i++) {
+      expect(limiter.consume('sock-1', 'default')).toBe(true);
+    }
+    expect(limiter.consume('sock-1', 'default')).toBe(false);
+
+    // 400ms refills 1 token for 5/2000ms
+    now += 400;
+    expect(limiter.consume('sock-1', 'default')).toBe(true);
+    expect(limiter.consume('sock-1', 'default')).toBe(false);
+
+    // Full refill after well over 2000ms caps at 5
+    now += 10_000;
+    for (let i = 0; i < 5; i++) {
+      expect(limiter.consume('sock-1', 'default')).toBe(true);
+    }
+    expect(limiter.consume('sock-1', 'default')).toBe(false);
+  });
+
+  it('cleanup removes stored state for disconnected sockets', () => {
+    const limiter = new RateLimiter(() => 1_000);
+    for (let i = 0; i < 5; i++) {
+      limiter.consume('sock-1', 'default');
+    }
+    limiter.consume('sock-1', 'killer_select');
+    limiter.consume('sock-2', 'default');
+    expect(limiter.size()).toBe(2);
+
+    limiter.cleanup('sock-1');
+    expect(limiter.size()).toBe(1);
+    expect(limiter.consume('sock-1', 'default')).toBe(true);
   });
 });

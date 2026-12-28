@@ -618,42 +618,42 @@ Execute phases strictly in order (`Phase 1 → Phase 5`). Do not start a later p
 
 ### Phase 3: Server Services, Socket.IO Gateway & Fastify Bootstrap
 
-- [ ] **T3.1 Shared UTC `TimerScheduler` & Host Disconnect Grace Timer** *(Traces to: `[SRS-FR-015]`, `[SRS-FR-040]`, `[SRS-FR-044]`, `[SRS-ERR-007]`, `[SRS-ERR-008]`, `[U-03]`)*
+- [x] **T3.1 Shared UTC `TimerScheduler` & Host Disconnect Grace Timer** *(Traces to: `[SRS-FR-015]`, `[SRS-FR-040]`, `[SRS-FR-044]`, `[SRS-ERR-007]`, `[SRS-ERR-008]`, `[U-03]`)*
   - **Target Files:** `packages/server/src/services/timerScheduler.ts`
   - **Logic & Behavior:** Maintain `phaseTimers: Map<roomCode, NodeJS.Timeout>` and `hostGraceTimers: Map<roomCode, NodeJS.Timeout>`. Expose `schedule(roomCode, phaseVersion, durationMs, onExpire)`, `cancel(roomCode)`, `scheduleHostDisconnectPause(roomCode, delayMs, onPause)`, `cancelHostDisconnectPause(roomCode)`, and `clearAll()`. In `onExpire`, look up room and no-op if missing, paused, or `room.phaseVersion !== phaseVersion`.
   - **Inputs / Outputs / Contracts:** Accepts injectable `nowFn` / timer factory optional hook for deterministic testing.
   - **Edge Cases & Error Handling:** Always call `clearTimeout` before overwriting an existing handle for the same `roomCode`. Never leak handles on `delete`, `restart`, or graceful shutdown.
   - **Verification Criteria:** Fake-timer test verifies stale `phaseVersion` callbacks no-op, Host reconnect at `9.5s` cancels auto-pause, Host offline at `10.1s` triggers pause.
 
-- [ ] **T3.2 `SessionManager` & Idle Room TTL Janitor** *(Traces to: `[SRS-FR-001]`–`005`, `[SRS-FR-041]`–`043`, `[SRS-FR-045]`, `[SRS-ERR-002]`, `[SRS-ERR-003]`)*
+- [x] **T3.2 `SessionManager` & Idle Room TTL Janitor** *(Traces to: `[SRS-FR-001]`–`005`, `[SRS-FR-041]`–`043`, `[SRS-FR-045]`, `[SRS-ERR-002]`, `[SRS-ERR-003]`)*
   - **Target Files:** `packages/server/src/services/sessionManager.ts`
   - **Logic & Behavior:** Implement `createRoom`, `joinRoom`, `authenticateReconnect` (returns `{ room, player, supersededSocketId }`), `bindSocket`, `handleDisconnect(socketId)`, `getContextBySocket(socketId)`, `removePlayerFromRoom(roomCode, playerId)`, and `startJanitor(intervalMs, ttlMs, onEvict)` / `stopJanitor()`. Maintain `socketIndex: Map<socketId, { roomCode, playerId }>`.
   - **Inputs / Outputs / Contracts:** `authenticateReconnect` returns `ROOM_NOT_FOUND` if room missing, `UNAUTHORIZED` if player missing or `verifyToken` fails.
   - **Edge Cases & Error Handling:** Room code lookup uppercases input first. `joinRoom` enforces `phase === 'LOBBY'` (`GAME_ALREADY_STARTED`), `playerOrder.length < config.maxPlayers` (`ROOM_FULL`), and unique `normalizedName` (`NAME_TAKEN`). `handleDisconnect` ignores stale socket IDs if already superseded by a newer tab.
   - **Verification Criteria:** Unit tests cover room creation, duplicate name reject, room-full (21st player) reject, valid reconnect superseding old socket, and janitor evicting rooms older than `ROOM_TTL_MS`.
 
-- [ ] **T3.3 `AudioCueDispatcher`** *(Traces to: `[SRS-FR-035]`, `[SRS-FR-036]`, `[SRS-FR-037]`)*
+- [x] **T3.3 `AudioCueDispatcher`** *(Traces to: `[SRS-FR-035]`, `[SRS-FR-036]`, `[SRS-FR-037]`)*
   - **Target Files:** `packages/server/src/services/audioCueDispatcher.ts`
   - **Logic & Behavior:** Expose `createCue(room, cueId, playerName?): AudioCueDTO` incrementing `room.lastAudioSeq` and saving `room.lastAudioCue`. Map each `AudioCueId` to its exact public English `fallbackText` matching `ARCHITECTURE.md` §9.2. Expose `emitCueToHost(io, room, cue)` targeting strictly `host.activeSocketId` when connected.
   - **Inputs / Outputs / Contracts:** Never emits to non-Host sockets or `room:<code>`.
   - **Edge Cases & Error Handling:** If Host socket is temporarily null during reconnect, skip emit safely without throwing (and do not replay old cues upon reconnect to avoid overlapping audio).
   - **Verification Criteria:** Unit test confirms `seq` monotonically increases, `fallbackText` exists for all 13 `AudioCueId` values, and non-Host sockets receive zero `audio:cue` calls.
 
-- [ ] **T3.4 Per-Socket `RateLimiter`** *(Traces to: `[SRS-NFR-007]`, `[SRS-ERR-017]`)*
+- [x] **T3.4 Per-Socket `RateLimiter`** *(Traces to: `[SRS-NFR-007]`, `[SRS-ERR-017]`)*
   - **Target Files:** `packages/server/src/socket/rateLimiter.ts`
   - **Logic & Behavior:** Implement per-socket token bucket map with two buckets: `'killer_select'` (`capacity: 10, refillPerWindow: 10, windowMs: 2_000`) and `'default'` (`capacity: 5, refillPerWindow: 5, windowMs: 2_000`). Expose `consume(socketId, bucket): boolean` and `cleanup(socketId)`.
   - **Inputs / Outputs / Contracts:** Returns `false` when bucket exhausted (caller replies with `RATE_LIMITED`).
   - **Edge Cases & Error Handling:** Call `cleanup(socketId)` on every socket disconnect to prevent unbounded memory growth.
   - **Verification Criteria:** Added tests in `cryptoAndRateLimit.test.ts` verify 10 Killer taps allowed / 11th rejected, 5 default events allowed / 6th rejected, and tokens refill after `2000ms`.
 
-- [ ] **T3.5 `SocketGateway` (All 18 C→S & 6 S→C Events + RBAC)** *(Traces to: `[SRS-FR-001]`–`044`, `[SRS-NFR-001]`, `[SRS-NFR-007]`, `[SRS-NFR-009]`)*
+- [x] **T3.5 `SocketGateway` (All 18 C→S & 6 S→C Events + RBAC)** *(Traces to: `[SRS-FR-001]`–`044`, `[SRS-NFR-001]`, `[SRS-NFR-007]`, `[SRS-NFR-009]`)*
   - **Target Files:** `packages/server/src/socket/socketGateway.ts`
   - **Logic & Behavior:** Configure Socket.IO with `transports: ['websocket', 'polling']`, `pingInterval: 10000`, `pingTimeout: 20000`, `maxHttpBufferSize: 16_384`, optional `cors`. Wire **all 18 Client → Server events** (`room:create`, `room:join`, `room:reconnect`, `room:config_update`, `room:kick`, `room:start`, `room:play_again`, `role:ack`, `night:killer_select`, `night:doctor_confirm`, `night:police_confirm`, `day:vote_confirm`, `host:pause`, `host:resume`, `host:end_discussion`, `host:force_advance`, `host:restart_lobby`, `host:end_game`). Execute a centralized `applyEffects(room, effects)` helper that iterates over each player socket individually calling `StateProjector.projectRoomForPlayer()`, emits `killer:grid_update` strictly to `room:<code>:killers`, emits `police:result` strictly to that Police socket, emits `audio:cue` strictly to Host socket, updates Socket.IO room joins/leaves, and schedules `TimerScheduler`.
   - **Inputs / Outputs / Contracts:** Every handler validates input via Zod (`INVALID_PAYLOAD`), checks rate limit (`RATE_LIMITED`), resolves authenticated context (`UNAUTHORIZED`), delegates to `GameEngine`, and returns `AckResponse` with `serverTimeMs: Date.now()`.
   - **Edge Cases & Error Handling:** Wrap every handler in try/catch to log unexpected errors safely without leaking stack traces or secret game state to clients. On `room:reconnect`, emit `session:superseded` to displaced socket and disconnect it, then re-push `killer:grid_update` / `police:result` if applicable. On Host disconnect in active game, call `scheduleHostDisconnectPause(roomCode, config.hostDisconnectPauseMs)`.
   - **Verification Criteria:** Compile cleanly (`npm run build -w @mafia/server`) and verify zero unused/unhandled events vs. `@mafia/shared/src/events.ts`.
 
-- [ ] **T3.6 Fastify Bootstrap, Security Headers, `/health`, SPA Fallback & Graceful Shutdown** *(Traces to: `[SRS-CON-001]`, `[SRS-NFR-008]`, `[spec conflict #6]`)*
+- [x] **T3.6 Fastify Bootstrap, Security Headers, `/health`, SPA Fallback & Graceful Shutdown** *(Traces to: `[SRS-CON-001]`, `[SRS-NFR-008]`, `[spec conflict #6]`)*
   - **Target Files:** `packages/server/src/app.ts`, `packages/server/src/index.ts`
   - **Logic & Behavior:** Register `@fastify/helmet` with strict CSP (`defaultSrc 'self'`, `scriptSrc 'self'`, `styleSrc 'self' 'unsafe-inline'`, `imgSrc 'self' data:`, `mediaSrc 'self' blob:`, `connectSrc 'self' ws: wss:`), `referrerPolicy: 'no-referrer'`, `xContentTypeOptions: true`. Register `GET /health` returning `{ status: 'ok', uptimeSec, activeRooms }`. Serve `packages/client/dist` via `@fastify/static`. Add `setNotFoundHandler` serving `index.html` for non-`/socket.io`, non-`/health` GET requests (enabling `?room=CODE` deep links). Optionally load `TLS_CERT_PATH` + `TLS_KEY_PATH` into Fastify `https` config. On `SIGINT`/`SIGTERM`, clear timers, stop janitor, close Socket.IO & Fastify cleanly.
   - **Inputs / Outputs / Contracts:** Single-origin HTTP(S) + Socket.IO upgrade on `config.host:config.port`. Configure Pino redaction paths (see Section 6).
