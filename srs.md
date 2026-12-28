@@ -86,8 +86,8 @@ MAFIA automates the human **Godfather** in the traditional face-to-face Mafia pa
 | **SRS-FR-004** | `FR-004` | The server MUST trim, sanitize, enforce length `2–20` characters, and reject duplicate display names case-insensitively (`normalizedName`) within the same room with error code `NAME_TAKEN`. |
 | **SRS-FR-005** | `FR-005` | The Host MAY remove another player via `room:kick { targetPlayerId }` in `LOBBY` (or while paused in an active game). The Host MUST NOT kick themselves. Kicking during an active game MUST immediately prune `room:<code>:killers` and re-evaluate win conditions. |
 | **SRS-FR-006** | `FR-006` | The client UI MUST display suggested default role counts by player count (`4–12` players per Table 3.1.1 below), while allowing the Host to override `killerCount`, `doctorCount`, and `policeCount` via `room:config_update`. `villagerCount` MUST be auto-computed as `totalPlayers - (killerCount + doctorCount + policeCount)`. |
-| **SRS-FR-007** | `FR-007`, `U-05` | `room:start` MUST enforce all validation predicates atomically before assigning roles: `4 <= totalPlayers <= 20`, `killerCount >= 1`, `doctorCount >= 0`, `policeCount >= 0`, `killerCount < (totalPlayers - killerCount)`, and `killerCount + doctorCount + policeCount <= totalPlayers`. Failing any predicate MUST return `INVALID_CONFIG` without mutating state. |
-| **SRS-FR-008** | `FR-008`, `FR-009` | The Host MUST be able to configure `gameMode` (`CLASSIC` default, `ROLE_REVEAL`, `KILLER_REVEAL`), `tieBreakRule` (`RUNOFF` default, `FULL_REVOTE`), `wakeBufferSec` (default `5`), `nightActionSec` (default `30`), `discussionSec` (default `180`), and `votingSec` (default `60`) while in `LOBBY`. Settings MUST lock once `room:start` succeeds. A shareable link MAY include `?room=<CODE>`. |
+| **SRS-FR-007** | `FR-007`, `U-05` | `room:start` MUST enforce all validation predicates atomically before assigning roles: `4 <= totalPlayers <= 20`, `killerCount >= 1`, `doctorCount >= 0`, `policeCount >= 0`, `killerCount < (totalPlayers - killerCount)`, and `killerCount + doctorCount + policeCount <= totalPlayers`. Failing any predicate MUST return `INVALID_CONFIG` without mutating state. Once config is valid, reject start with `PLAYERS_NOT_READY` if any player, including the host, is offline or unready. Each connected player can change only their own readiness via `room:ready`. |
+| **SRS-FR-008** | `FR-008`, `FR-009` | The Host MUST be able to configure `gameMode` (`CLASSIC` default or `MASKED`), `tieBreakRule` (`RUNOFF` default, `FULL_REVOTE`), `wakeBufferSec` (default `5`), `nightActionSec` (default `30`), `discussionSec` (default `180`), and `votingSec` (default `60`) while in `LOBBY`. Settings MUST lock once `room:start` succeeds. A shareable link MAY include `?room=<CODE>`. |
 
 **Table 3.1.1 — Suggested Role Presets**
 
@@ -131,13 +131,13 @@ MAFIA automates the human **Godfather** in the traditional face-to-face Mafia pa
 
 | ID | PRD Ref | Requirement |
 |---|---|---|
-| **SRS-FR-023** | `FR-028` | `DAY_ANNOUNCEMENT` MUST announce the dawn result obeying `config.gameMode`: `CLASSIC` hides role; `ROLE_REVEAL` publishes `revealedRole`; `KILLER_REVEAL` publishes `revealedIsKiller`. |
+| **SRS-FR-023** | `FR-028` | `DAY_ANNOUNCEMENT` MUST announce the dawn result without publishing a role or team in either mode. |
 | **SRS-FR-024** | `FR-030` | `DISCUSSION` MUST display the living/eliminated roster and a synchronized countdown of `discussionSec`. The Host MAY invoke `host:pause`, `host:resume`, or `host:end_discussion`. |
 | **SRS-FR-025** | `FR-031`, `U-04` | During `VOTING` and `VOTE_TIE_ROUND`, each living player MUST submit at most one locked vote via `day:vote_confirm { targetId \| 'SKIP' }`. Votes for self or eliminated players MUST be rejected (`INVALID_TARGET`). During `RUNOFF`, `targetId` (if not `'SKIP'`) MUST exist in `vote.eligibleCandidateIds`. **`SKIP` MUST remain available in `INITIAL`, `FULL_REVOTE`, and `RUNOFF`.** Individual votes MUST remain secret until `VOTE_RESOLUTION`. |
 | **SRS-FR-026** | `FR-032` | `VOTE_RESOLUTION` MUST trigger immediately when all living players have submitted or when `phaseEndsAt` fires. |
 | **SRS-FR-027** | `FR-032` | Tally logic: (a) If zero votes are cast, or `'SKIP'` holds the strictly highest count or ties for the highest count, **nobody is eliminated**. (b) If exactly one player holds the strictly highest count, that player is eliminated. (c) If `2+` players tie for highest in Round 1, enter `VOTE_TIE_ROUND` using `config.tieBreakRule` (`RUNOFF`: only tied players + `'SKIP'`; `FULL_REVOTE`: all living non-self + `'SKIP'`). (d) If Round 2 ties again (or `'SKIP'` wins/ties top), **nobody is eliminated**. |
-| **SRS-FR-028** | `FR-032` | On daytime elimination, apply `config.gameMode` reveal rules, mark `isAlive = false`, `eliminatedAtPhase = 'DAY'`, and immediately call `socket.leave('room:<code>:killers')` if the player was a Killer. |
-| **SRS-FR-029** | `FR-033` | Eliminated players MUST be restricted to spectator view and MUST receive `PLAYER_DEAD` on any night action or voting event. |
+| **SRS-FR-028** | `FR-032` | On daytime elimination, publish `revealedRole` only for a voted-out Killer in `CLASSIC`, mark `isAlive = false`, `eliminatedAtPhase = 'DAY'`, and immediately call `socket.leave('room:<code>:killers')` if the player was a Killer. |
+| **SRS-FR-029** | `FR-033` | Eliminated players MUST be restricted to spectator view and MUST receive `PLAYER_DEAD` on any night action or voting event. Both spectator views MUST give way to the shared results at `GAME_OVER`. |
 
 ### 3.5 Win Conditions, Game Over & Replay
 
@@ -179,7 +179,7 @@ MAFIA automates the human **Godfather** in the traditional face-to-face Mafia pa
 | Current State | Trigger / Guard | Next State | Timer Spec | Side Effects & Audio Cues |
 |---|---|---|---|---|
 | *(None)* | `room:create` (valid name) | `LOBBY` | None | Mint Playing Host token; join `room:<code>`. |
-| `LOBBY` | `room:start` (Host, valid config) | `ROLE_REVEAL` | None | CSPRNG shuffle; join Killers to `:killers`; per-socket `state:snapshot`. |
+| `LOBBY` | `room:start` (Host, valid config, all connected and ready) | `ROLE_REVEAL` | None | CSPRNG shuffle; join Killers to `:killers`; per-socket `state:snapshot`. |
 | `ROLE_REVEAL` | All `roleAcked` OR `host:force_advance` | `NIGHT_START` | `3s` lead-in | Emit `NIGHT_FALL` cue; increment `roundNumber`. |
 | `NIGHT_START` | Timer fires (`phaseVersion` match) | `KILLER_PHASE` | `5s + 30s` fixed | Reset `ActiveNightState`; emit `KILLERS_WAKE`. |
 | `KILLER_PHASE` | Timer fires at `phaseEndsAt` | `DOCTOR_PHASE` | `5s + 30s` fixed | Commit `resolvedKillerTargetId`; **wipe** `killerSelections` & chips; emit `KILLERS_SLEEP`, then `DOCTOR_WAKE`. |
@@ -237,6 +237,7 @@ MAFIA automates the human **Godfather** in the traditional face-to-face Mafia pa
 | `room:reconnect` | **Yes** | — | — | Any | Any | Valid token hash (`timingSafeEqual`) |
 | `room:config_update` | **Yes** | **Yes** | — | Any | `LOBBY` | Valid enum/bounds |
 | `room:kick` | **Yes** | **Yes** | — | Any | `LOBBY` or paused | Exists, `target !== self` |
+| `room:ready` | **Yes** | No | - | Any | `LOBBY` | Boolean `ready` for the sender only |
 | `room:start` | **Yes** | **Yes** | — | Any | `LOBBY` | Config predicates (`SRS-FR-007`) |
 | `room:play_again` | **Yes** | **Yes** | — | Any | `GAME_OVER` | — |
 | `role:ack` | **Yes** | — | **Yes** | Any | `ROLE_REVEAL` | Idempotent |
@@ -332,7 +333,7 @@ type AckResponse<T = undefined> =
 
 type ErrorCode =
   | 'INVALID_PAYLOAD' | 'UNAUTHORIZED' | 'ROOM_NOT_FOUND' | 'ROOM_FULL' | 'NAME_TAKEN'
-  | 'GAME_ALREADY_STARTED' | 'INVALID_CONFIG' | 'WRONG_PHASE' | 'PLAYER_DEAD'
+  | 'GAME_ALREADY_STARTED' | 'PLAYERS_NOT_READY' | 'INVALID_CONFIG' | 'WRONG_PHASE' | 'PLAYER_DEAD'
   | 'FORBIDDEN_ROLE' | 'FORBIDDEN_HOST_ONLY' | 'INVALID_TARGET'
   | 'ALREADY_SUBMITTED' | 'TIME_EXPIRED' | 'RATE_LIMITED';
 ```

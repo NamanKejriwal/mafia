@@ -23,6 +23,8 @@ import { LandingScreen } from './screens/LandingScreen.js';
 import { LobbyScreen } from './screens/LobbyScreen.js';
 import { PoliceNightScreen } from './screens/PoliceNightScreen.js';
 import { RoleRevealScreen } from './screens/RoleRevealScreen.js';
+import { SpectatorScreen } from './screens/SpectatorScreen.js';
+import { getElimination } from './screens/spectator.js';
 import { SleepingScreen } from './screens/SleepingScreen.js';
 import { VoteResultScreen } from './screens/VoteResultScreen.js';
 import { VoteTieDefenseScreen } from './screens/VoteTieDefenseScreen.js';
@@ -260,8 +262,9 @@ export function App() {
     }
   };
 
+  const elimination = snapshot && getElimination(snapshot);
   const isOnSleepingScreen =
-    snapshot !== null &&
+    snapshot !== null && !elimination &&
     (snapshot.phase === 'NIGHT_START' ||
       snapshot.phase === 'NIGHT_SLEEP' ||
       snapshot.phase === 'NIGHT_RESOLUTION' ||
@@ -293,7 +296,16 @@ export function App() {
           <ConnectionBadge state={connectionState} />
         )}
 
-        {renderPhase()}
+        {snapshot && elimination ? (
+          <SpectatorScreen
+            key={snapshot.me.id}
+            snapshot={snapshot}
+            elimination={elimination}
+            onOpenHostMenu={() => setHostMenuOpen(true)}
+          >
+            {renderPhase()}
+          </SpectatorScreen>
+        ) : renderPhase()}
 
         {/* Minimal low-glare emergency Host touch target on SleepingScreen */}
         {isHost && isOnSleepingScreen && !showPausedOverlay && (

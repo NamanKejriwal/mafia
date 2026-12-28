@@ -164,6 +164,7 @@ type ErrorCode =
   | 'ROOM_FULL'
   | 'NAME_TAKEN'
   | 'GAME_ALREADY_STARTED'
+  | 'PLAYERS_NOT_READY'
   | 'INVALID_CONFIG'
   | 'WRONG_PHASE'
   | 'PLAYER_DEAD'
@@ -184,7 +185,8 @@ type ErrorCode =
 | `room:reconnect` | Session token | Any | `{ roomCode, playerId, sessionToken }` | Validates token via `crypto.timingSafeEqual`; supersedes any stale socket; re-joins private socket rooms; pushes fresh `state:snapshot` (+ `killer:grid_update` / `police:result` if applicable). |
 | `room:config_update` | Host | `LOBBY` | `Partial<GameConfig>` | Updates role counts, game mode, tie-break rule, timers; broadcasts updated lobby snapshot. |
 | `room:kick` | Host | `LOBBY` or paused | `{ targetPlayerId: string }` | Removes player (cannot kick self). If in active game, marks player eliminated/removed and checks win condition `[RECOMMENDED]`. |
-| `room:start` | Host | `LOBBY` | `{}` | Validates config (`players >= 4`, `killers >= 1`, `killers < nonKillers`, sum ≤ total). Assigns roles, transitions to `ROLE_REVEAL`. |
+| `room:ready` | Player | `LOBBY` | `{ ready: boolean }` | Set the authenticated player's flag and broadcast lobby snapshots. |
+| `room:start` | Host | `LOBBY` | `{}` | Validates config (`players >= 4`, `killers >= 1`, `killers < nonKillers`, sum ≤ total). Requires all players connected and ready. Assigns roles, transitions to `ROLE_REVEAL`. |
 | `room:play_again` | Host | `GAME_OVER` | `{}` | Resets roles, night state, votes, and history while keeping connected players and `GameConfig`; returns to `LOBBY`. |
 | `role:ack` | Living player | `ROLE_REVEAL` | `{}` | Marks player ready (idempotent). When all players ready, starts `NIGHT_START`. |
 | `night:killer_select` | Living Killer | `KILLER_PHASE` (active window) | `{ targetId: string, signal?: KillerSignal }` | Updates this Killer's live pick & optional chip (`POLICE_Q`, `DOCTOR_Q`, `DANGEROUS`, `TRUST_ME`; mapped to display labels in UI). Allowed to change freely until unanimous early lock or `phaseEndsAt`. Broadcasts `killer:grid_update` to `room:<code>:killers` only. |
@@ -235,6 +237,9 @@ sequenceDiagram
     S-->>H: state:snapshot (updated roster)
     S-->>P: state:snapshot (updated roster)
 
+    P->>S: room:ready { ready: true }
+    H->>S: room:ready { ready: true }
+    S-->>H: state:snapshot (all ready)
     H->>S: room:start {}
     S->>S: validate config + crypto.randomInt Fisher-Yates shuffle
     S->>Store: persist secret roles, status: ROLE_REVEAL
@@ -344,7 +349,7 @@ sequenceDiagram
 ```ts
 export type Role = 'KILLER' | 'DOCTOR' | 'POLICE' | 'VILLAGER';
 export type Team = 'MAFIA' | 'CITY';
-export type GameMode = 'CLASSIC' | 'ROLE_REVEAL' | 'KILLER_REVEAL';
+export type GameMode = 'CLASSIC' | 'MASKED';
 export type TieBreakRule = 'RUNOFF' | 'FULL_REVOTE';
 export type KillerSignal = 'POLICE_Q' | 'DOCTOR_Q' | 'DANGEROUS' | 'TRUST_ME';
 
@@ -388,6 +393,8 @@ export interface PlayerState {
   activeSocketId: string | null;
   role: Role | null;             // server-private until GAME_OVER (or reveal mode)
   team: Team | null;             // server-private
+  lobbyReady: boolean;
+  isBot?: boolean;
   roleAcked: boolean;
   eliminatedAtNight: number | null;
   eliminatedAtPhase: 'NIGHT' | 'DAY' | null;
@@ -427,8 +434,7 @@ export interface PublicHistoryEntry {
   number: number;                           // night or day index
   eliminatedPlayerId: string | null;
   eliminatedPlayerName: string | null;
-  revealedRole?: Role;                      // only if ROLE_REVEAL
-  revealedIsKiller?: boolean;               // only if KILLER_REVEAL
+  revealedRole?: Role;                      // CLASSIC day vote eliminates a Killer
   voteRound?: 1 | 2;
   voteTally?: Record<string, number>;       // aggregate counts only
 }
@@ -509,9 +515,9 @@ export interface PublicPlayerDTO {
   isHost: boolean;
   isAlive: boolean;
   isConnected: boolean;
+  lobbyReady?: boolean;                    // LOBBY only
   roleAcked?: boolean;                      // populated in ROLE_REVEAL only
   revealedRole?: Role;                      // populated per GameMode or GAME_OVER
-  revealedIsKiller?: boolean;               // populated for KILLER_REVEAL
 }
 
 export interface KillerGridDTO {
@@ -660,7 +666,8 @@ Every mutating event must pass **all** checks in its row before `GameEngine` run
 | `room:join` | No | No | N/A | None | `LOBBY` | Unique name, `< maxPlayers` |
 | `room:config_update` | Yes | **Yes** | No | Any | `LOBBY` | Bounds & enum validation |
 | `room:kick` | Yes | **Yes** | No | Any | `LOBBY` / paused | Exists, `target !== self` |
-| `room:start` | Yes | **Yes** | No | Any | `LOBBY` | `players >= 4`, `K >= 1`, `K < nonK`, `K+D+P <= N` |
+| `room:ready` | Yes | No | No | Any | `LOBBY` | Connected sender only |
+| `room:start` | Yes | **Yes** | No | Any | `LOBBY` | Everyone connected and ready, `players >= 4`, `K >= 1`, `K < nonK`, `K+D+P <= N` |
 | `role:ack` | Yes | No | Yes | Any | `ROLE_REVEAL` | Not already acked (idempotent) |
 | `night:killer_select` | Yes | No | **Yes** | `KILLER` | `KILLER_PHASE` (not locked) | Alive, `role !== 'KILLER'` |
 | `night:doctor_confirm` | Yes | No | **Yes** | `DOCTOR` | `DOCTOR_PHASE` | Alive (self & repeats allowed), not submitted |

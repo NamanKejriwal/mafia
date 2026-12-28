@@ -1,3 +1,4 @@
+import { voteConfirm } from '../../packages/server/src/engine/gameEngine.js';
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_FIXTURE_NOW,
@@ -116,6 +117,30 @@ describe('StateProjector', () => {
     expect(deadKillerSnap.me.fellowKillerIds).toBeUndefined();
   });
 
+  for (const gameMode of ['CLASSIC', 'MASKED'] as const) {
+    it.each(['KILLER', 'DOCTOR', 'POLICE', 'VILLAGER'] as const)(
+      gameMode + ' projects the correct public role after voting out a %s',
+      (role) => {
+        const room = makeVotingRoom(1, 'INITIAL', { playerCount: 6, configOverrides: { gameMode } });
+        const target = makePlayerId(2);
+        room.players[target]!.role = role;
+        for (const id of room.playerOrder) {
+          expect(voteConfirm(room, id, id === target ? 'SKIP' : target, DEFAULT_FIXTURE_NOW).ok).toBe(true);
+        }
+        expect(room.phase).toBe('VOTE_RESOLUTION');
+        const snapshot = () => projectRoomForPlayer(room, makePlayerId(4), DEFAULT_FIXTURE_NOW);
+        const result = snapshot();
+        const expected = gameMode === 'CLASSIC' && role === 'KILLER' ? role : undefined;
+        expect(result.publicHistory.at(-1)?.eliminatedPlayerId).toBe(target);
+        expect(result.publicHistory.at(-1)?.revealedRole).toBe(expected);
+        expect(result.players[1]?.revealedRole).toBe(expected);
+        expect(result.players[1]).not.toHaveProperty('revealedIsKiller');
+        room.phase = 'GAME_OVER';
+        expect(snapshot().players[1]?.revealedRole).toBe(role);
+      },
+    );
+  }
+
   it('applies reveal rules strictly per GameMode and includes roleAcked only in ROLE_REVEAL', () => {
     const roles = ['KILLER', 'DOCTOR', 'POLICE', 'VILLAGER'] as const;
     const classic = makeNightRoom(roles, 'KILLER_PHASE', {
@@ -124,25 +149,7 @@ describe('StateProjector', () => {
     });
     const classicPlayers = projectRoomForPlayer(classic, makePlayerId(4), DEFAULT_FIXTURE_NOW).players;
     expect(classicPlayers[1]!.revealedRole).toBeUndefined();
-    expect(classicPlayers[1]!.revealedIsKiller).toBeUndefined();
     expect(classicPlayers[0]!.roleAcked).toBeUndefined();
-
-    const roleReveal = makeNightRoom(roles, 'KILLER_PHASE', {
-      deadIndices: [1],
-      configOverrides: { gameMode: 'ROLE_REVEAL' },
-    });
-    const rrPlayers = projectRoomForPlayer(roleReveal, makePlayerId(4), DEFAULT_FIXTURE_NOW).players;
-    expect(rrPlayers[1]!.revealedRole).toBe('DOCTOR');
-    expect(rrPlayers[1]!.revealedIsKiller).toBeUndefined();
-    expect(rrPlayers[0]!.revealedRole).toBeUndefined();
-
-    const killerReveal = makeNightRoom(roles, 'KILLER_PHASE', {
-      deadIndices: [0],
-      configOverrides: { gameMode: 'KILLER_REVEAL' },
-    });
-    const krPlayers = projectRoomForPlayer(killerReveal, makePlayerId(4), DEFAULT_FIXTURE_NOW).players;
-    expect(krPlayers[0]!.revealedIsKiller).toBe(true);
-    expect(krPlayers[0]!.revealedRole).toBeUndefined();
 
     const revealPhase = makeLobbyRoom(4);
     revealPhase.phase = 'ROLE_REVEAL';
@@ -251,7 +258,7 @@ describe('StateProjector', () => {
         number: 1,
         eliminatedPlayerId: makePlayerId(5),
         eliminatedPlayerName: 'Player5',
-        revealedIsKiller: false,
+        revealedRole: 'DOCTOR',
         voteRound: 1,
         voteTally: { [makePlayerId(2)]: 2, [makePlayerId(3)]: 2 },
       },
@@ -263,8 +270,8 @@ describe('StateProjector', () => {
       [makePlayerId(3)]: 2,
     });
     expect(snap.voteContext?.tiedPlayerIds).toEqual([makePlayerId(2), makePlayerId(3)]);
-    expect(snap.publicHistory[0]?.revealedRole).toBe('VILLAGER');
-    expect(snap.publicHistory[1]?.revealedIsKiller).toBe(false);
+    expect(snap.publicHistory[0]?.revealedRole).toBeUndefined();
+    expect(snap.publicHistory[1]?.revealedRole).toBeUndefined();
     expect(snap.publicHistory[1]?.voteRound).toBe(1);
     expect(snap.publicHistory[1]?.voteTally).toEqual({
       [makePlayerId(2)]: 2,

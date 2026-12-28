@@ -45,6 +45,8 @@ export function formatErrorCode(code: ErrorCode, fallback?: string): string {
       return 'That name is already taken in this room.';
     case 'GAME_ALREADY_STARTED':
       return 'This game has already started.';
+    case 'PLAYERS_NOT_READY':
+      return 'Every player must be connected and ready to start.';
     case 'INVALID_CONFIG':
       return fallback ?? 'Check the role counts and rules before starting.';
     case 'UNAUTHORIZED':

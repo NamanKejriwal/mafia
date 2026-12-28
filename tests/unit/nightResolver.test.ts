@@ -145,21 +145,11 @@ describe('resolveNight', () => {
     expect('revealedRole' in classicRes.publicEntry).toBe(false);
     expect('revealedIsKiller' in classicRes.publicEntry).toBe(false);
 
-    const roleReveal = makeNightRoom(['KILLER', 'DOCTOR', 'POLICE', 'VILLAGER'], 'POLICE_PHASE', {
-      configOverrides: { gameMode: 'ROLE_REVEAL' },
+    const masked = makeNightRoom(['KILLER', 'DOCTOR', 'POLICE', 'VILLAGER'], 'POLICE_PHASE', {
+      configOverrides: { gameMode: 'MASKED' },
     });
-    roleReveal.night!.resolvedKillerTargetId = targetId;
-    const roleRes = resolveNight(roleReveal);
-    expect(roleRes.publicEntry.revealedRole).toBe('VILLAGER');
-    expect('revealedIsKiller' in roleRes.publicEntry).toBe(false);
-
-    const killerReveal = makeNightRoom(['KILLER', 'DOCTOR', 'POLICE', 'VILLAGER'], 'POLICE_PHASE', {
-      configOverrides: { gameMode: 'KILLER_REVEAL' },
-    });
-    killerReveal.night!.resolvedKillerTargetId = targetId;
-    const killerRes = resolveNight(killerReveal);
-    expect(killerRes.publicEntry.revealedIsKiller).toBe(false);
-    expect('revealedRole' in killerRes.publicEntry).toBe(false);
+    masked.night!.resolvedKillerTargetId = targetId;
+    expect(resolveNight(masked).publicEntry).toEqual(classicRes.publicEntry);
   });
 
   it('handles Doctor self-save, consecutive save, and multi-Doctor distinct/overlapping saves', () => {

@@ -11,6 +11,7 @@ import {
   emptyPayloadSchema,
   killerSelectSchema,
   roomConfigUpdateSchema,
+  roomReadySchema,
   roomCreateDemoSchema,
   roomCreateSchema,
   roomJoinSchema,
@@ -43,6 +44,7 @@ import {
   restartToLobby,
   resumeGame,
   startGame,
+  setLobbyReady,
   updateConfig,
   voteConfirm,
   type EngineEffects,
@@ -624,6 +626,19 @@ export function attachSocketGateway(
           }
         }
       });
+    });
+
+    socket.on(CLIENT_EVENTS.ROOM_READY, (rawPayload, ack) => {
+      runAuthedCommand(
+        CLIENT_EVENTS.ROOM_READY,
+        socket,
+        rawPayload,
+        ack,
+        roomReadySchema,
+        'default',
+        false,
+        (room, playerId, data, nowMs) => setLobbyReady(room, playerId, data.ready, nowMs),
+      );
     });
 
     socket.on(CLIENT_EVENTS.ROOM_CONFIG_UPDATE, (rawPayload, ack) => {

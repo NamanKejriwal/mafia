@@ -123,14 +123,6 @@ export function resolveNight(room: Readonly<RoomState>): NightResolutionResult {
     eliminatedPlayerName: eliminatedPlayer?.displayName ?? null,
   };
 
-  if (eliminatedPlayer && eliminatedPlayer.role !== null) {
-    if (room.config.gameMode === 'ROLE_REVEAL') {
-      publicEntry.revealedRole = eliminatedPlayer.role;
-    } else if (room.config.gameMode === 'KILLER_REVEAL') {
-      publicEntry.revealedIsKiller = eliminatedPlayer.role === 'KILLER';
-    }
-  }
-
   return {
     eliminatedPlayerId,
     wasSaved,

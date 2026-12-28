@@ -276,6 +276,9 @@ describe('Integration: reconnect, dead-role timing, offline killer, host auto-pa
   }
 
   async function startAndAckAll(clients: readonly TestClient[], host: TestClient): Promise<void> {
+    for (const socket of clients.map((c) => c.socket)) {
+      expect((await emitAck(socket, CLIENT_EVENTS.ROOM_READY, { ready: true })).ok).toBe(true);
+    }
     expect((await emitAck(host.socket, CLIENT_EVENTS.ROOM_START, {})).ok).toBe(true);
     await Promise.all(
       clients.map((c) => waitForSnapshot(c, (s) => s.phase === 'ROLE_REVEAL', 'ROLE_REVEAL')),
@@ -303,6 +306,8 @@ describe('Integration: reconnect, dead-role timing, offline killer, host auto-pa
     ).toBe(true);
 
     await startAndAckAll(clients, host);
+    // The simulated night skips the real delay that refills the host's lobby command budget.
+    resetRateLimits(server, clients);
 
     const k1 = clients.find((c) => c.lastSnapshot!.me.role === 'KILLER')!;
     const doc = clients.find((c) => c.lastSnapshot!.me.role === 'DOCTOR')!;
@@ -407,6 +412,8 @@ describe('Integration: reconnect, dead-role timing, offline killer, host auto-pa
       ).ok,
     ).toBe(true);
     await startAndAckAll(clients, host);
+    // The simulated night skips the real delay that refills the host's lobby command budget.
+    resetRateLimits(server, clients);
 
     const k1 = clients.find((c) => c.lastSnapshot!.me.role === 'KILLER')!;
     const pol = clients.find((c) => c.lastSnapshot!.me.role === 'POLICE')!;

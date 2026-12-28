@@ -45,7 +45,7 @@ export const sessionTokenSchema = z
 
 export const uuidSchema = z.string().uuid('Invalid player or target ID');
 
-export const gameModeSchema = z.enum(['CLASSIC', 'ROLE_REVEAL', 'KILLER_REVEAL']);
+export const gameModeSchema = z.enum(['CLASSIC', 'MASKED']);
 export const tieBreakRuleSchema = z.enum(['RUNOFF', 'FULL_REVOTE']);
 export const killerSignalSchema = z.enum(KILLER_SIGNALS);
 
@@ -96,6 +96,9 @@ export const roomReconnectSchema = z
     sessionToken: sessionTokenSchema,
   })
   .strict();
+
+export const roomReadySchema = z.object({ ready: z.boolean() }).strict();
+export type RoomReadyPayload = z.infer<typeof roomReadySchema>;
 
 export const roomConfigUpdateSchema = gameConfigPatchSchema;
 

@@ -158,9 +158,9 @@ describe('Zod payload schemas', () => {
   });
 
   it('validates gameConfigPatchSchema strictly and disallows maxPlayers mutation', () => {
-    expect(gameConfigPatchSchema.parse({ killerCount: 2, gameMode: 'ROLE_REVEAL' })).toEqual({
+    expect(gameConfigPatchSchema.parse({ killerCount: 2, gameMode: 'MASKED' })).toEqual({
       killerCount: 2,
-      gameMode: 'ROLE_REVEAL',
+      gameMode: 'MASKED',
     });
     expect(gameConfigPatchSchema.safeParse({ maxPlayers: 50 }).success).toBe(false);
     expect(gameConfigPatchSchema.safeParse({ wakeBufferSec: 2 }).success).toBe(false);

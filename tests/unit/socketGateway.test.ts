@@ -209,6 +209,29 @@ describe('SocketGateway', () => {
     expect(rateLimited.length).toBeGreaterThanOrEqual(1);
   });
 
+  it('requires each connected player to ready up and broadcasts changes to the host', async () => {
+    const players = await createAndJoin(4);
+    const host = players[0]!;
+    const guest = players[3]!;
+    const start = () => emitAck(host.socket, CLIENT_EVENTS.ROOM_START, {});
+    const ready = (socket: ClientSocket, value: boolean) =>
+      emitAck(socket, CLIENT_EVENTS.ROOM_READY, { ready: value });
+    expect(await emitAck(host.socket, CLIENT_EVENTS.ROOM_READY, {
+      ready: true, playerId: guest.session.playerId,
+    })).toMatchObject({ code: 'INVALID_PAYLOAD' });
+    for (const p of players.slice(0, 3)) expect((await ready(p.socket, true)).ok).toBe(true);
+    expect(await start()).toMatchObject({ code: 'PLAYERS_NOT_READY' });
+    expect((await ready(guest.socket, true)).ok).toBe(true);
+    await expect.poll(() => host.lastSnapshot?.players.filter((p) => p.lobbyReady).length).toBe(4);
+    expect((await ready(guest.socket, false)).ok).toBe(true);
+    expect(await start()).toMatchObject({ code: 'PLAYERS_NOT_READY' });
+    expect((await ready(guest.socket, true)).ok).toBe(true);
+    rateLimitNow += 2_000;
+    guest.socket.disconnect();
+    await expect.poll(() => host.lastSnapshot?.players[3]?.lobbyReady).toBe(false);
+    expect(await start()).toMatchObject({ code: 'PLAYERS_NOT_READY' });
+  });
+
   it('runs start -> role:ack -> NIGHT_START with Host-only audio:cue and role-scoped killer grid / police result', async () => {
     const players = await createAndJoin(5);
     const host = players[0]!;
@@ -242,6 +265,9 @@ describe('SocketGateway', () => {
     });
     expect(cfgRes.ok).toBe(true);
 
+    for (const socket of players.map((p) => p.socket)) {
+      expect((await emitAck(socket, CLIENT_EVENTS.ROOM_READY, { ready: true })).ok).toBe(true);
+    }
     const startRes = await emitAck(host.socket, CLIENT_EVENTS.ROOM_START, {});
     expect(startRes.ok).toBe(true);
     await delay(25);
@@ -395,6 +421,9 @@ describe('SocketGateway', () => {
     const p2 = players[1]!;
     const roomCode = host.session.roomCode;
 
+    for (const socket of players.map((p) => p.socket)) {
+      expect((await emitAck(socket, CLIENT_EVENTS.ROOM_READY, { ready: true })).ok).toBe(true);
+    }
     const startRes = await emitAck(host.socket, CLIENT_EVENTS.ROOM_START, {});
     expect(startRes.ok).toBe(true);
     await delay(25);
@@ -434,6 +463,9 @@ describe('SocketGateway', () => {
     const host = players[0]!;
     const roomCode = host.session.roomCode;
 
+    for (const socket of players.map((p) => p.socket)) {
+      expect((await emitAck(socket, CLIENT_EVENTS.ROOM_READY, { ready: true })).ok).toBe(true);
+    }
     await emitAck(host.socket, CLIENT_EVENTS.ROOM_START, {});
     await delay(20);
 
@@ -466,6 +498,9 @@ describe('SocketGateway', () => {
       wakeBufferSec: 3,
       nightActionSec: 15,
     });
+    for (const socket of playersA.map((p) => p.socket)) {
+      expect((await emitAck(socket, CLIENT_EVENTS.ROOM_READY, { ready: true })).ok).toBe(true);
+    }
     await emitAck(hostA.socket, CLIENT_EVENTS.ROOM_START, {});
     await delay(25);
     const roomA = store.get(roomCodeA)!;
@@ -556,6 +591,9 @@ describe('SocketGateway', () => {
     });
     await delay(25);
 
+    for (const socket of players.map((p) => p.socket)) {
+      expect((await emitAck(socket, CLIENT_EVENTS.ROOM_READY, { ready: true })).ok).toBe(true);
+    }
     const startRes = await emitAck(host.socket, CLIENT_EVENTS.ROOM_START, {});
     expect(startRes.ok).toBe(true);
     await delay(25);
@@ -623,6 +661,9 @@ describe('SocketGateway', () => {
 
     // Restart to lobby from active game
     rateLimitNow += 2_000;
+    for (const socket of players.map((p) => p.socket)) {
+      expect((await emitAck(socket, CLIENT_EVENTS.ROOM_READY, { ready: true })).ok).toBe(true);
+    }
     await emitAck(host.socket, CLIENT_EVENTS.ROOM_START, {});
     const restartRes = await emitAck(host.socket, CLIENT_EVENTS.HOST_RESTART_LOBBY, {});
     expect(restartRes.ok).toBe(true);
@@ -695,6 +736,9 @@ describe('SocketGateway', () => {
         roomCode: roomC.roomCode,
         displayName: `Extra${i}`,
       });
+    }
+    for (const socket of [cHost, ...extras]) {
+      expect((await emitAck(socket, CLIENT_EVENTS.ROOM_READY, { ready: true })).ok).toBe(true);
     }
     await emitAck(cHost, CLIENT_EVENTS.ROOM_START, {});
     await emitAck(cHost, CLIENT_EVENTS.ROLE_ACK, {});

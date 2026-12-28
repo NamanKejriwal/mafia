@@ -75,7 +75,7 @@ export function DoctorNightScreen({ snapshot }: DoctorNightScreenProps) {
       <div className="flex h-full flex-col bg-[#090909]">
         <TimeBar
           secondsLeft={secondsLeft}
-          totalSeconds={secondsLeft <= postConfirmSec ? postConfirmSec : totalActionSec}
+          totalSeconds={wakeBufferEndsAt === null ? postConfirmSec : totalActionSec}
           accent="sage"
         />
         <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">

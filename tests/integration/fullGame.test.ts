@@ -359,6 +359,9 @@ describe('Integration: full 8-player multi-match lifecycle (T5.2)', () => {
 
     // 2. Private role assignment & Host isolation (SRS-FR-009..012)
     resetRateLimits(server, clients);
+    for (const socket of clients.map((c) => c.socket)) {
+      expect((await emitAck(socket, CLIENT_EVENTS.ROOM_READY, { ready: true })).ok).toBe(true);
+    }
     const startRes = await emitAck(host.socket, CLIENT_EVENTS.ROOM_START, {});
     expect(startRes.ok).toBe(true);
 
@@ -391,7 +394,7 @@ describe('Integration: full 8-player multi-match lifecycle (T5.2)', () => {
     for (const c of clients) {
       const snap = c.lastSnapshot!;
       assertCleanSnapshot(snap);
-      expect(snap.players.every((p) => p.revealedRole === undefined && p.revealedIsKiller === undefined)).toBe(true);
+      expect(snap.players.every((p) => p.revealedRole === undefined && !('revealedIsKiller' in p))).toBe(true);
       if (snap.me.role === 'KILLER') {
         expect(snap.me.team).toBe('MAFIA');
         expect(snap.me.fellowKillerIds).toHaveLength(1);
@@ -808,6 +811,9 @@ describe('Integration: full 8-player multi-match lifecycle (T5.2)', () => {
     }
 
     const summary = host.lastSnapshot!.gameOver!;
+    for (const client of clients) {
+      expect(client.lastSnapshot!.gameOver).toEqual(summary);
+    }
     expect(summary.winner).toBe('CITY');
     expect(summary.durationSec).toBeGreaterThanOrEqual(0);
     expect(summary.totalNights).toBe(2);
@@ -845,7 +851,11 @@ describe('Integration: full 8-player multi-match lifecycle (T5.2)', () => {
     expect(host.lastSnapshot!.gameOver).toBeNull();
     expect(clients.every((c) => c.lastSnapshot!.me.isAlive && c.lastSnapshot!.me.role === null)).toBe(true);
 
+    expect(host.lastSnapshot!.players.every((p) => p.lobbyReady === false)).toBe(true);
     // Start Match 2 and verify clean Night 1 Killer channel isolation
+    for (const socket of clients.map((c) => c.socket)) {
+      expect((await emitAck(socket, CLIENT_EVENTS.ROOM_READY, { ready: true })).ok).toBe(true);
+    }
     expect((await emitAck(host.socket, CLIENT_EVENTS.ROOM_START, {})).ok).toBe(true);
     await Promise.all(
       clients.map((c) => waitForSnapshot(c, (s) => s.phase === 'ROLE_REVEAL', 'Match 2 ROLE_REVEAL')),

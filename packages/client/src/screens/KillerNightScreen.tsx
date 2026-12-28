@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertCircle, WifiOff } from 'lucide-react';
 import {
   CLIENT_EVENTS,
+  KILLER_POST_CONFIRM_MS,
   KILLER_SIGNALS,
   KILLER_SIGNAL_LABELS,
   type ClientGameSnapshot,
@@ -175,7 +176,7 @@ export function KillerNightScreen({ snapshot }: KillerNightScreenProps) {
                 Confirm {lockedName}?
               </h2>
               <p className="mt-3 max-w-[280px] text-[14px] leading-relaxed text-[#a19b91]">
-                All Killers must tap Yes to finalize and start the 5s sleep countdown.
+                All Killers must tap Yes to finalize the target.
               </p>
 
               <div className="mt-6 flex flex-wrap gap-2">
@@ -241,7 +242,7 @@ export function KillerNightScreen({ snapshot }: KillerNightScreenProps) {
 
     return (
       <div className="flex h-full flex-col bg-[#090909]">
-        <TimeBar secondsLeft={secondsLeft} totalSeconds={5} accent="vermilion" />
+        <TimeBar secondsLeft={secondsLeft} totalSeconds={wakeBufferEndsAt === null ? KILLER_POST_CONFIRM_MS / 1000 : totalActionSec} accent="vermilion" />
         <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
           <CountdownTimer secondsLeft={secondsLeft} size="sm" isPaused={isPaused} />
           <h2 className="font-display mt-3 text-[44px] leading-none tracking-[-0.02em] text-[#f2ede4]">

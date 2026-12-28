@@ -48,6 +48,7 @@ function makePlayer(
     activeSocketId: isConnected ? `socket-${index}` : null,
     role,
     team,
+    lobbyReady: false,
     roleAcked: role !== null,
     eliminatedAtNight: null,
     eliminatedAtPhase: null,

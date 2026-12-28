@@ -264,7 +264,8 @@ describe('Integration: Demo Mode (passcode gate & server-side bots)', () => {
     const sessionManager = new SessionManager(roomStore);
     const timerScheduler = new TimerScheduler({ getRoom: (code) => roomStore.get(code) });
     const demoBotRunner = new DemoBotRunner({ fastMode: true });
-    const rateLimiter = new RateLimiter();
+    let rateLimitNow = Date.now();
+    const rateLimiter = new RateLimiter(() => rateLimitNow);
     const config = loadConfig({
       HOST: '127.0.0.1',
       PORT: '0',
@@ -310,6 +311,8 @@ describe('Integration: Demo Mode (passcode gate & server-side bots)', () => {
     expect(created.ok).toBe(true);
     const roomCode = created.ok ? created.data!.roomCode : '';
 
+    expect(await emitAck(host.socket, CLIENT_EVENTS.ROOM_START, {})).toMatchObject({ code: 'PLAYERS_NOT_READY' });
+    expect((await emitAck(host.socket, CLIENT_EVENTS.ROOM_READY, { ready: true })).ok).toBe(true);
     const started = await emitAck(host.socket, CLIENT_EVENTS.ROOM_START, {});
     expect(started.ok).toBe(true);
 
@@ -343,6 +346,7 @@ describe('Integration: Demo Mode (passcode gate & server-side bots)', () => {
 
     // Advance NIGHT_START -> KILLER_PHASE via Host force? Use host room state directly via fast advance on timer
     const roomAfterStart = roomStore.get(roomCode)!;
+    rateLimitNow += 5_000;
     // Fast-forward NIGHT_START -> KILLER_PHASE by scheduling immediate expiration via engine helper
     const { advancePhaseOnTimeout } = await import('../../packages/server/src/engine/gameEngine.js');
     timerScheduler.cancel(roomCode);

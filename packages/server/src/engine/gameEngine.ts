@@ -426,13 +426,6 @@ function runVoteResolution(room: RoomState, effects: EngineEffects, nowMs: numbe
       eliminated.eliminatedAtPhase = 'DAY';
       entry.eliminatedPlayerId = eliminated.id;
       entry.eliminatedPlayerName = eliminated.displayName;
-      if (eliminated.role !== null) {
-        if (room.config.gameMode === 'ROLE_REVEAL') {
-          entry.revealedRole = eliminated.role;
-        } else if (room.config.gameMode === 'KILLER_REVEAL') {
-          entry.revealedIsKiller = eliminated.role === 'KILLER';
-        }
-      }
       if (eliminated.role === 'KILLER') {
         effects.killersLeave.push(eliminated.id);
       }
@@ -552,6 +545,7 @@ function resetRoomToLobby(room: RoomState, effects: EngineEffects, nowMs: number
     p.isAlive = true;
     p.role = null;
     p.team = null;
+    p.lobbyReady = p.isBot === true;
     p.roleAcked = false;
     p.eliminatedAtNight = null;
     p.eliminatedAtPhase = null;
@@ -605,11 +599,27 @@ export function updateConfig(
   if (patch.policeCount !== undefined) room.config.policeCount = patch.policeCount;
   if (patch.gameMode !== undefined) room.config.gameMode = patch.gameMode;
   if (patch.tieBreakRule !== undefined) room.config.tieBreakRule = patch.tieBreakRule;
+  if (room.demoTimers) {
+    if (patch.nightActionSec !== undefined) room.demoTimers.fullNight = true;
+    if (patch.votingSec !== undefined) room.demoTimers.fullVote = true;
+  }
   if (patch.wakeBufferSec !== undefined) room.config.wakeBufferSec = patch.wakeBufferSec;
   if (patch.nightActionSec !== undefined) room.config.nightActionSec = patch.nightActionSec;
   if (patch.discussionSec !== undefined) room.config.discussionSec = patch.discussionSec;
   if (patch.votingSec !== undefined) room.config.votingSec = patch.votingSec;
 
+  room.updatedAt = nowMs;
+  const effects = emptyEffects();
+  effects.snapshotAll = true;
+  return { ok: true, room, effects };
+}
+
+export function setLobbyReady(room: RoomState, actorId: string, ready: boolean, nowMs: number): EngineResult {
+  const player = getPlayer(room, actorId);
+  if (!player?.isConnected) return fail('UNAUTHORIZED', 'Player is not connected');
+  if (room.phase !== 'LOBBY') return fail('WRONG_PHASE', 'Ready checks are only available in the lobby');
+
+  player.lobbyReady = ready;
   room.updatedAt = nowMs;
   const effects = emptyEffects();
   effects.snapshotAll = true;
@@ -625,6 +635,13 @@ export function startGame(room: RoomState, actorId: string, nowMs: number): Engi
   const validation = validateGameConfig(room.playerOrder.length, room.config);
   if (!validation.valid) {
     return fail('INVALID_CONFIG', validation.reason);
+  }
+
+  if (!room.playerOrder.every((id) => {
+    const player = room.players[id];
+    return player?.isConnected && player.lobbyReady;
+  })) {
+    return fail('PLAYERS_NOT_READY', 'Every player must be connected and ready to start.');
   }
 
   const assignments = assignRoles(room.playerOrder, room.config);
@@ -774,7 +791,7 @@ export function killerConfirm(
     livingKillerIds.length > 0 && livingKillerIds.every((id) => confirmed.includes(id));
 
   const effects = emptyEffects();
-  if (isNowAllConfirmed && !wasAlreadyAllConfirmed) {
+  if (isNowAllConfirmed && !wasAlreadyAllConfirmed && !room.demoTimers?.fullNight) {
     const remainingMs =
       room.phaseEndsAt !== null ? Math.max(0, room.phaseEndsAt - nowMs) : KILLER_POST_CONFIRM_MS;
     const nextDurationMs = Math.min(remainingMs, KILLER_POST_CONFIRM_MS);
@@ -827,7 +844,7 @@ export function doctorConfirm(
     livingDoctorIds.every((id) => hasOwn(room.night!.doctorSaves, id));
 
   const effects = emptyEffects();
-  if (allDoctorsSaved) {
+  if (allDoctorsSaved && !room.demoTimers?.fullNight) {
     const remainingMs =
       room.phaseEndsAt !== null
         ? Math.max(0, room.phaseEndsAt - nowMs)
@@ -928,7 +945,7 @@ export function voteConfirm(
   const livingIds = getLivingIdsByRole(room);
   const allVoted = livingIds.every((id) => hasOwn(room.vote!.votes, id));
 
-  if (allVoted) {
+  if (allVoted && !room.demoTimers?.fullVote) {
     runVoteResolution(room, effects, nowMs);
   } else {
     effects.snapshotAll = true;
