@@ -16,6 +16,7 @@ import {
   forceAdvance,
   getAudioCueFallbackText,
   kickPlayer,
+  killerConfirm,
   killerSelect,
   pauseGame,
   playAgain,
@@ -142,8 +143,24 @@ describe('GameEngine', () => {
     const ksLate = killerSelect(room, killers[0]!, { targetId: villagers[1]! }, now + 7_000);
     expect(ksLate).toMatchObject({ ok: false, code: 'ALREADY_SUBMITTED' });
 
-    // KILLER_PHASE timeout commits target, wipes selections, enters 8s NIGHT_SLEEP with KILLERS_SLEEP
-    now = savedPhaseEndsAt!;
+    // Both Killers tap Yes -> shortens remaining timer to 5s post-confirm countdown
+    const c1 = killerConfirm(room, killers[0]!, now + 8_000);
+    expect(c1.ok).toBe(true);
+    expect(room.night!.killerConfirmedIds).toEqual([killers[0]!]);
+    expect(room.phaseEndsAt).toBe(savedPhaseEndsAt); // still waiting on 2nd Killer
+
+    const c2 = killerConfirm(room, killers[1]!, now + 9_000);
+    expect(c2.ok).toBe(true);
+    if (!c2.ok) return;
+    expect(room.phaseEndsAt).toBe(now + 9_000 + 5_000);
+    expect(c2.effects.timerSpec).toEqual({
+      action: 'SCHEDULE',
+      phaseVersion: room.phaseVersion,
+      durationMs: 5_000,
+    });
+
+    // KILLER_PHASE timeout commits target, wipes selections/confirmedIds, enters 8s NIGHT_SLEEP with KILLERS_SLEEP
+    now = room.phaseEndsAt!;
     const toKillerSleep = advancePhaseOnTimeout(room, room.phaseVersion, now);
     expect(toKillerSleep.ok).toBe(true);
     if (!toKillerSleep.ok) return;
@@ -151,6 +168,7 @@ describe('GameEngine', () => {
     expect(room.night!.resolvedKillerTargetId).toBe(targetV1);
     expect(room.night!.killerSelections).toEqual({});
     expect(room.night!.killerLockedTargetId).toBeNull();
+    expect(room.night!.killerConfirmedIds).toEqual([]);
     expect(toKillerSleep.effects.timerSpec).toEqual({
       action: 'SCHEDULE',
       phaseVersion: room.phaseVersion,
@@ -983,5 +1001,27 @@ describe('GameEngine', () => {
       eliminatedPlayerId: null,
       voteTally: { SKIP: 5 },
     });
+  });
+
+  it('rejects killerConfirm before lock and caps post-confirm wind-down to remaining time', () => {
+    const roles = ['KILLER', 'DOCTOR', 'POLICE', 'VILLAGER'] as const;
+    const room = makeNightRoom(roles, 'KILLER_PHASE');
+    const k1 = makePlayerId(1);
+    const v1 = makePlayerId(4);
+    const now = DEFAULT_FIXTURE_NOW + 33_000; // only 2s left on 35s clock
+
+    expect(killerConfirm(room, k1, now)).toMatchObject({ ok: false, code: 'WRONG_PHASE' });
+    expect(killerSelect(room, k1, { targetId: v1, submit: true }, now).ok).toBe(true);
+    expect(room.night!.killerLockedTargetId).toBe(v1);
+
+    const res = killerConfirm(room, k1, now);
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.effects.timerSpec).toEqual({
+      action: 'SCHEDULE',
+      phaseVersion: room.phaseVersion,
+      durationMs: 2_000,
+    });
+    expect(room.phaseEndsAt).toBe(now + 2_000);
   });
 });

@@ -458,6 +458,8 @@ describe('Integration: full 8-player multi-match lifecycle (T5.2)', () => {
       },
       isLocked: false,
       lockedTargetId: null,
+      confirmedIds: [],
+      allConfirmed: false,
     });
 
     // Matching highlight alone does NOT lock until both Killers explicitly click Submit
@@ -519,6 +521,16 @@ describe('Integration: full 8-player multi-match lifecycle (T5.2)', () => {
     for (const nonKiller of [doc, pol, ...villagers]) {
       expect(nonKiller.killerGrids).toHaveLength(0);
     }
+
+    // Both Killers tap Yes -> shortens KILLER_PHASE to 5s post-confirm wind-down
+    expect((await emitAck(k1.socket, CLIENT_EVENTS.NIGHT_KILLER_CONFIRM, {})).ok).toBe(true);
+    expect(timers.pending.get(roomCode)?.durationMs).toBe(35_000);
+    expect((await emitAck(k2.socket, CLIENT_EVENTS.NIGHT_KILLER_CONFIRM, {})).ok).toBe(true);
+    await waitForCondition(
+      () => k1.killerGrids.some((g) => g.allConfirmed === true),
+      'all Killers confirmed final kill',
+    );
+    expect(timers.pending.get(roomCode)?.durationMs).toBe(5_000);
 
     // Advance KILLER_PHASE -> NIGHT_SLEEP (8s, KILLERS_SLEEP) -> DOCTOR_PHASE (DOCTOR_WAKE)
     clearEventBuffers(clients);

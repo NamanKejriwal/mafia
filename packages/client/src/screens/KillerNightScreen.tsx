@@ -31,6 +31,8 @@ export function KillerNightScreen({ snapshot }: KillerNightScreenProps) {
     submitted: boolean;
   } | null>(null);
   const [inlineHint, setInlineHint] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  const [confirmedLocally, setConfirmedLocally] = useState(false);
   const pendingSeqRef = useRef(0);
 
   // Key resets off round/phase so Host Pause/Resume (which bumps phaseVersion) never resets UI
@@ -38,6 +40,8 @@ export function KillerNightScreen({ snapshot }: KillerNightScreenProps) {
     setUnlockedEarly(false);
     setOptimisticPick(null);
     setInlineHint(null);
+    setConfirming(false);
+    setConfirmedLocally(false);
     pendingSeqRef.current = 0;
   }, [roundNumber, phase]);
 
@@ -129,17 +133,122 @@ export function KillerNightScreen({ snapshot }: KillerNightScreenProps) {
     const lockedName = lockedId
       ? (players.find((p) => p.id === lockedId)?.displayName ?? 'target')
       : 'target';
+    const confirmedIds = killerGrid?.confirmedIds ?? [];
+    const iHaveConfirmed = confirmedLocally || confirmedIds.includes(me.id);
+    const allConfirmed = Boolean(killerGrid?.allConfirmed);
+    const livingFellowKillers = fellowKillers.filter((k) => k.isAlive);
+    const totalLivingKillers = 1 + livingFellowKillers.length;
+
+    const handleFinalConfirm = async () => {
+      if (confirming || iHaveConfirmed) return;
+      setInlineHint(null);
+      setConfirming(true);
+      try {
+        const res = await emitAck(CLIENT_EVENTS.NIGHT_KILLER_CONFIRM, {});
+        if (!res.ok) {
+          setInlineHint(formatErrorCode(res.code, res.message));
+          return;
+        }
+        setConfirmedLocally(true);
+      } finally {
+        setConfirming(false);
+      }
+    };
+
+    if (!allConfirmed) {
+      return (
+        <div className="flex h-full flex-col bg-[#111110]">
+          <TimeBar
+            secondsLeft={secondsLeft}
+            totalSeconds={totalActionSec}
+            accent={secondsLeft <= 8 ? 'ochre' : 'vermilion'}
+          />
+          <div className="safe-bottom flex flex-1 flex-col justify-between px-6 pt-12">
+            <div>
+              <CountdownTimer
+                secondsLeft={secondsLeft}
+                size="sm"
+                urgentThresholdSec={8}
+                isPaused={isPaused}
+              />
+              <h2 className="font-display mt-3 text-[44px] leading-[0.98] tracking-[-0.02em] text-[#f2ede4]">
+                Confirm {lockedName}?
+              </h2>
+              <p className="mt-3 max-w-[280px] text-[14px] leading-relaxed text-[#a19b91]">
+                All Killers must tap Yes to finalize and start the 5s sleep countdown.
+              </p>
+
+              <div className="mt-6 flex flex-wrap gap-2">
+                <span
+                  className={`rounded-[8px] border px-3 py-1.5 text-[12px] font-semibold ${
+                    iHaveConfirmed
+                      ? 'border-[#3b8c5e] bg-[#1e3126] text-[#f2ede4]'
+                      : 'border-[#3a362f] bg-[#1a1917] text-[#a19b91]'
+                  }`}
+                >
+                  You · {iHaveConfirmed ? 'Confirmed' : 'Waiting…'}
+                </span>
+                {livingFellowKillers.map((k) => {
+                  const done = confirmedIds.includes(k.id);
+                  return (
+                    <span
+                      key={k.id}
+                      className={`rounded-[8px] border px-3 py-1.5 text-[12px] font-semibold ${
+                        done
+                          ? 'border-[#3b8c5e] bg-[#1e3126] text-[#f2ede4]'
+                          : 'border-[#3a362f] bg-[#1a1917] text-[#a19b91]'
+                      }`}
+                    >
+                      {k.displayName} · {done ? 'Confirmed' : 'Waiting…'}
+                    </span>
+                  );
+                })}
+              </div>
+
+              {inlineHint && (
+                <p
+                  role="status"
+                  className="mt-4 flex items-center gap-1.5 text-[12px] font-medium text-[#c89b3c]"
+                >
+                  <AlertCircle className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  <span>{inlineHint}</span>
+                </p>
+              )}
+            </div>
+
+            <div className="pt-6">
+              {iHaveConfirmed ? (
+                <Button type="button" variant="sage" disabled>
+                  Confirmed — waiting for teammate ({confirmedIds.length}/{totalLivingKillers})
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  variant="vermilion"
+                  loading={confirming}
+                  onClick={() => {
+                    void handleFinalConfirm();
+                  }}
+                >
+                  Yes, confirm kill
+                </Button>
+              )}
+            </div>
+          </div>
+        </div>
+      );
+    }
 
     return (
       <div className="flex h-full flex-col bg-[#090909]">
-        <TimeBar secondsLeft={secondsLeft} totalSeconds={totalActionSec} accent="vermilion" />
+        <TimeBar secondsLeft={secondsLeft} totalSeconds={5} accent="vermilion" />
         <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
           <CountdownTimer secondsLeft={secondsLeft} size="sm" isPaused={isPaused} />
           <h2 className="font-display mt-3 text-[44px] leading-none tracking-[-0.02em] text-[#f2ede4]">
             Locked on {lockedName}.
           </h2>
           <p className="mt-3 max-w-[260px] text-[14px] leading-relaxed text-[#a19b91]">
-            Target locked — close your eyes and wait for audio.
+            Kill confirmed — put your phone down and close your eyes.
           </p>
         </div>
       </div>

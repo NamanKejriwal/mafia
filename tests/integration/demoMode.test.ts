@@ -380,6 +380,14 @@ describe('Integration: Demo Mode (passcode gate & server-side bots)', () => {
         lockedGrid.selections[fellowKillerId]?.signal,
       );
 
+      // Human Killer taps Yes -> bot Killer confirms and triggers 5s wind-down
+      const confirmRes = await emitAck(host.socket, CLIENT_EVENTS.NIGHT_KILLER_CONFIRM, {});
+      expect(confirmRes.ok).toBe(true);
+      await waitForCondition(
+        () => host.killerGrids.some((g) => g.allConfirmed === true),
+        'bot Killer follows final Yes confirm',
+      );
+
       // Advance KILLER_PHASE -> NIGHT_SLEEP -> DOCTOR_PHASE -> NIGHT_SLEEP -> POLICE_PHASE -> NIGHT_SLEEP -> DAY_ANNOUNCEMENT -> DISCUSSION -> VOTING
       const killerRoom = roomStore.get(roomCode)!;
       expect(killerRoom.players[humanKillerId]?.role).toBe('KILLER');

@@ -34,6 +34,7 @@ import {
   endGame,
   forceAdvance,
   kickPlayer,
+  killerConfirm,
   killerSelect,
   pauseGame,
   playAgain,
@@ -683,6 +684,19 @@ export function attachSocketGateway(
         'default',
         true,
         (room, playerId, _data, nowMs) => ackRole(room, playerId, nowMs),
+      );
+    });
+
+    socket.on(CLIENT_EVENTS.NIGHT_KILLER_CONFIRM, (rawPayload, ack) => {
+      runAuthedCommand(
+        CLIENT_EVENTS.NIGHT_KILLER_CONFIRM,
+        socket,
+        rawPayload,
+        ack,
+        emptyPayloadSchema,
+        'default',
+        true,
+        (room, playerId, _data, nowMs) => killerConfirm(room, playerId, nowMs),
       );
     });
 

@@ -1,6 +1,7 @@
 import {
   CONFIG_BOUNDS,
   DAY_ANNOUNCEMENT_MS,
+  KILLER_POST_CONFIRM_MS,
   NIGHT_SLEEP_MS,
   NIGHT_START_MS,
   validateGameConfig,
@@ -150,6 +151,7 @@ function createNightState(nightNumber: number): ActiveNightState {
     nightNumber,
     killerSelections: {},
     killerLockedTargetId: null,
+    killerConfirmedIds: [],
     resolvedKillerTargetId: null,
     doctorSaves: {},
     policeChecks: {},
@@ -241,6 +243,7 @@ function enterGameOver(
   if (room.night) {
     room.night.killerSelections = {};
     room.night.killerLockedTargetId = null;
+    room.night.killerConfirmedIds = [];
   }
   room.night = null;
   room.vote = null;
@@ -425,6 +428,7 @@ function advanceCurrentPhase(room: RoomState, effects: EngineEffects, nowMs: num
         // Zero-retention wipe of Killer taps and Signal Chips immediately on phase exit
         room.night.killerSelections = {};
         room.night.killerLockedTargetId = null;
+        room.night.killerConfirmedIds = [];
       }
       enterNightSleep(room, effects, 'KILLERS_SLEEP', 'DOCTOR_PHASE', nowMs);
       return;
@@ -680,7 +684,60 @@ export function killerSelect(
     room.night.killerLockedTargetId = unanimousTargetId;
     effects.snapshotAll = true;
   }
-  // Early unanimous lock does NOT shorten the shared phase timer
+  // Early unanimous lock does NOT shorten the shared phase timer until all Killers confirm
+  effects.killerGridBroadcast = true;
+  return { ok: true, room, effects };
+}
+
+export function killerConfirm(
+  room: RoomState,
+  actorId: string,
+  nowMs: number,
+): EngineResult {
+  const actor = getPlayer(room, actorId);
+  if (!actor) return fail('UNAUTHORIZED', 'Player not in room');
+  if (room.phase !== 'KILLER_PHASE' || room.night === null) {
+    return fail('WRONG_PHASE', 'Not in Killer phase');
+  }
+  if (!actor.isAlive) return fail('PLAYER_DEAD', 'Eliminated players cannot act');
+  if (actor.role !== 'KILLER') return fail('FORBIDDEN_ROLE', 'Only Killers can confirm');
+  if (room.isPaused) return fail('WRONG_PHASE', 'Game is currently paused');
+  if (room.phaseEndsAt !== null && nowMs > room.phaseEndsAt) {
+    return fail('TIME_EXPIRED', 'Action window has expired');
+  }
+  if (room.night.killerLockedTargetId === null) {
+    return fail('WRONG_PHASE', 'Target must be locked before confirming');
+  }
+
+  const livingKillerIds = getLivingIdsByRole(room, 'KILLER');
+  const confirmed = room.night.killerConfirmedIds ?? [];
+  const wasAlreadyAllConfirmed =
+    livingKillerIds.length > 0 && livingKillerIds.every((id) => confirmed.includes(id));
+
+  if (!confirmed.includes(actorId)) {
+    confirmed.push(actorId);
+    room.updatedAt = nowMs;
+  }
+  room.night.killerConfirmedIds = confirmed;
+
+  const isNowAllConfirmed =
+    livingKillerIds.length > 0 && livingKillerIds.every((id) => confirmed.includes(id));
+
+  const effects = emptyEffects();
+  if (isNowAllConfirmed && !wasAlreadyAllConfirmed) {
+    const remainingMs =
+      room.phaseEndsAt !== null ? Math.max(0, room.phaseEndsAt - nowMs) : KILLER_POST_CONFIRM_MS;
+    const nextDurationMs = Math.min(remainingMs, KILLER_POST_CONFIRM_MS);
+    room.phaseVersion += 1;
+    room.wakeBufferEndsAt = null;
+    room.phaseEndsAt = nowMs + nextDurationMs;
+    effects.timerSpec = {
+      action: 'SCHEDULE',
+      phaseVersion: room.phaseVersion,
+      durationMs: nextDurationMs,
+    };
+    effects.snapshotAll = true;
+  }
   effects.killerGridBroadcast = true;
   return { ok: true, room, effects };
 }
@@ -975,6 +1032,11 @@ export function kickPlayer(
     }
     if (room.night.killerLockedTargetId === targetPlayerId) {
       room.night.killerLockedTargetId = null;
+      room.night.killerConfirmedIds = [];
+    } else if (room.night.killerConfirmedIds) {
+      room.night.killerConfirmedIds = room.night.killerConfirmedIds.filter(
+        (id) => id !== targetPlayerId,
+      );
     }
     if (room.phase === 'KILLER_PHASE') {
       if (room.night.killerLockedTargetId === null) {

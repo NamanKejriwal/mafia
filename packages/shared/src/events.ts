@@ -30,6 +30,7 @@ export const CLIENT_EVENTS = {
   ROOM_PLAY_AGAIN: 'room:play_again',
   ROLE_ACK: 'role:ack',
   NIGHT_KILLER_SELECT: 'night:killer_select',
+  NIGHT_KILLER_CONFIRM: 'night:killer_confirm',
   NIGHT_DOCTOR_CONFIRM: 'night:doctor_confirm',
   NIGHT_POLICE_CONFIRM: 'night:police_confirm',
   DAY_VOTE_CONFIRM: 'day:vote_confirm',
@@ -69,6 +70,7 @@ export interface ClientToServerEvents {
   [CLIENT_EVENTS.ROOM_PLAY_AGAIN]: (payload: EmptyPayload, ack: AckCallback) => void;
   [CLIENT_EVENTS.ROLE_ACK]: (payload: EmptyPayload, ack: AckCallback) => void;
   [CLIENT_EVENTS.NIGHT_KILLER_SELECT]: (payload: KillerSelectPayload, ack: AckCallback) => void;
+  [CLIENT_EVENTS.NIGHT_KILLER_CONFIRM]: (payload: EmptyPayload, ack: AckCallback) => void;
   [CLIENT_EVENTS.NIGHT_DOCTOR_CONFIRM]: (payload: TargetIdPayload, ack: AckCallback) => void;
   [CLIENT_EVENTS.NIGHT_POLICE_CONFIRM]: (payload: TargetIdPayload, ack: AckCallback) => void;
   [CLIENT_EVENTS.DAY_VOTE_CONFIRM]: (payload: VoteConfirmPayload, ack: AckCallback) => void;

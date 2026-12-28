@@ -100,6 +100,7 @@ export interface ActiveNightState {
   nightNumber: number;
   killerSelections: Record<string, KillerSelection>;
   killerLockedTargetId: string | null;
+  killerConfirmedIds?: string[];
   resolvedKillerTargetId: string | null;
   doctorSaves: Record<string, string>;
   policeChecks: Record<string, string>;
@@ -192,6 +193,8 @@ export interface KillerGridDTO {
   selections: Record<string, { targetId: string; signal: KillerSignal | null; submitted?: boolean }>;
   isLocked: boolean;
   lockedTargetId: string | null;
+  confirmedIds?: string[];
+  allConfirmed?: boolean;
 }
 
 export interface PoliceResultDTO {

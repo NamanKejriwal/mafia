@@ -10,6 +10,7 @@ import {
 import {
   ackRole,
   doctorConfirm,
+  killerConfirm,
   killerSelect,
   policeConfirm,
   voteConfirm,
@@ -240,6 +241,45 @@ export class DemoBotRunner {
 
     const now = this.nowFn();
     const expectedVersion = room.phaseVersion;
+
+    // Live teammate final confirmation ("Yes, confirm kill") after lock
+    if (
+      room.phase === 'KILLER_PHASE' &&
+      room.night !== null &&
+      room.night.killerLockedTargetId !== null
+    ) {
+      const confirmedIds = room.night.killerConfirmedIds ?? [];
+      const hasLivingHumanKiller = room.playerOrder.some((id) => {
+        if (record.botIds.has(id)) return false;
+        const p = room.players[id];
+        return p?.isAlive === true && p.role === 'KILLER';
+      });
+      const humanConfirmed = confirmedIds.some((id) => !record.botIds.has(id));
+      if (!hasLivingHumanKiller || humanConfirmed) {
+        for (const botId of this.livingBotIdsByRole(room, record, 'KILLER')) {
+          if (confirmedIds.includes(botId)) continue;
+          const dedupKey = `${expectedVersion}:${botId}:confirm`;
+          if (record.killerFollowKeys.has(dedupKey)) continue;
+          record.killerFollowKeys.add(dedupKey);
+          const delay = this.fastMode ? 40 : 450;
+          this.schedule(record, delay, () => {
+            executeBotAction(code, (currentRoom, nowMs) => {
+              if (
+                currentRoom.phaseVersion !== expectedVersion ||
+                currentRoom.isPaused ||
+                currentRoom.phase !== 'KILLER_PHASE' ||
+                currentRoom.night === null ||
+                currentRoom.night.killerLockedTargetId === null
+              ) {
+                return { ok: false, code: 'WRONG_PHASE', message: 'Phase changed' };
+              }
+              return killerConfirm(currentRoom, botId, nowMs);
+            });
+          });
+        }
+      }
+      return;
+    }
 
     // Live teammate coordination: match human Killer highlight/submit with TRUST_ME
     if (

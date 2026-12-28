@@ -25,6 +25,8 @@ const FORBIDDEN_SNAPSHOT_KEYS = [
   'privateNightHistory',
   'resolvedKillerTargetId',
   'killerLockedTargetId',
+  'killerConfirmedIds',
+  'nextPhaseAfterSleep',
   'signal',
 ] as const;
 
@@ -193,6 +195,8 @@ describe('StateProjector', () => {
       selections: { [k1]: { targetId: v1, signal: 'DANGEROUS', submitted: false } },
       isLocked: false,
       lockedTargetId: null,
+      confirmedIds: [],
+      allConfirmed: false,
     });
     expect('updatedAt' in grid.selections[k1]!).toBe(false);
 
@@ -225,6 +229,8 @@ describe('StateProjector', () => {
       selections: {},
       isLocked: false,
       lockedTargetId: null,
+      confirmedIds: [],
+      allConfirmed: false,
     });
     expect(projectPoliceResult(room, p1)).toBeNull();
   });

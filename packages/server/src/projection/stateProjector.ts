@@ -219,6 +219,8 @@ export function projectKillerGrid(room: Readonly<RoomState>): KillerGridDTO {
       selections: {},
       isLocked: false,
       lockedTargetId: null,
+      confirmedIds: [],
+      allConfirmed: false,
     };
   }
 
@@ -231,11 +233,23 @@ export function projectKillerGrid(room: Readonly<RoomState>): KillerGridDTO {
     };
   }
 
+  const confirmedIds = night.killerConfirmedIds ? [...night.killerConfirmedIds] : [];
+  const livingKillerIds = room.playerOrder.filter((id) => {
+    const p = room.players[id];
+    return p?.isAlive === true && p.role === 'KILLER';
+  });
+  const allConfirmed =
+    night.killerLockedTargetId !== null &&
+    livingKillerIds.length > 0 &&
+    livingKillerIds.every((id) => confirmedIds.includes(id));
+
   return {
     nightNumber: night.nightNumber,
     selections,
     isLocked: night.killerLockedTargetId !== null,
     lockedTargetId: night.killerLockedTargetId,
+    confirmedIds,
+    allConfirmed,
   };
 }
 
