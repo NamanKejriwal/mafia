@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AlertCircle } from 'lucide-react';
-import { CLIENT_EVENTS, type ClientGameSnapshot } from '@mafia/shared';
+import { CLIENT_EVENTS, DOCTOR_POST_CONFIRM_MS, type ClientGameSnapshot } from '@mafia/shared';
 import { Button } from '../components/Button.js';
 import { CountdownTimer, TimeBar } from '../components/CountdownTimer.js';
 import { PlayerCard } from '../components/PlayerCard.js';
@@ -70,16 +70,21 @@ export function DoctorNightScreen({ snapshot }: DoctorNightScreenProps) {
   }
 
   if (me.hasSubmittedCurrentAction || confirmedName !== null) {
+    const postConfirmSec = DOCTOR_POST_CONFIRM_MS / 1000;
     return (
       <div className="flex h-full flex-col bg-[#090909]">
-        <TimeBar secondsLeft={secondsLeft} totalSeconds={totalActionSec} accent="sage" />
+        <TimeBar
+          secondsLeft={secondsLeft}
+          totalSeconds={secondsLeft <= postConfirmSec ? postConfirmSec : totalActionSec}
+          accent="sage"
+        />
         <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
           <CountdownTimer secondsLeft={secondsLeft} size="sm" isPaused={isPaused} />
           <h2 className="font-display mt-3 text-[44px] leading-none tracking-[-0.02em] text-[#f2ede4]">
             {confirmedName ? `Protecting ${confirmedName}.` : 'Save locked.'}
           </h2>
-          <p className="mt-3 max-w-[250px] text-[14px] leading-relaxed text-[#a19b91]">
-            Close your eyes and wait for the voice to end your turn.
+          <p className="mt-3 max-w-[260px] text-[14px] leading-relaxed text-[#a19b91]">
+            Save confirmed — put your phone down and close your eyes.
           </p>
         </div>
       </div>

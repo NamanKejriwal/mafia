@@ -341,6 +341,8 @@ describe('Integration: reconnect, dead-role timing, offline killer, host auto-pa
       expect((await emitAck(voter.socket, CLIENT_EVENTS.DAY_VOTE_CONFIRM, { targetId: pol.session.playerId })).ok).toBe(true);
     }
 
+    await waitForSnapshot(host, (s) => s.phase === 'VOTE_RESOLUTION', 'Day 1 VOTE_RESOLUTION');
+    timers.triggerPhaseExpiry(roomCode);
     await waitForSnapshot(host, (s) => s.phase === 'NIGHT_START' && s.roundNumber === 2, 'Night 2 start');
     expect(room.players[pol.session.playerId]!.isAlive).toBe(false);
 
@@ -612,7 +614,9 @@ describe('Integration: reconnect, dead-role timing, offline killer, host auto-pa
     for (const c of r1.clients.filter((x) => x !== k1)) {
       expect((await emitAck(c.socket, CLIENT_EVENTS.DAY_VOTE_CONFIRM, { targetId: 'SKIP' })).ok).toBe(true);
     }
-    timers.triggerPhaseExpiry(r1.roomCode); // VOTING timeout (5 SKIPs) -> NIGHT_START round 2
+    timers.triggerPhaseExpiry(r1.roomCode); // VOTING timeout (5 SKIPs) -> VOTE_RESOLUTION -> NIGHT_START round 2
+    await waitForSnapshot(k2, (s) => s.phase === 'VOTE_RESOLUTION', 'R1 Day 1 VOTE_RESOLUTION');
+    timers.triggerPhaseExpiry(r1.roomCode);
 
     await waitForSnapshot(k2, (s) => s.phase === 'NIGHT_START' && s.roundNumber === 2, 'R1 N2 start');
     timers.triggerPhaseExpiry(r1.roomCode);

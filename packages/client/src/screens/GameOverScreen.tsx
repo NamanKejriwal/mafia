@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { AlertCircle, Settings2 } from 'lucide-react';
+import { AlertCircle, ArrowLeft, Settings2 } from 'lucide-react';
 import { CLIENT_EVENTS, type ClientGameSnapshot } from '@mafia/shared';
 import { Button } from '../components/Button.js';
 import { emitAck, formatErrorCode } from '../net/socketClient.js';
@@ -7,6 +7,7 @@ import { emitAck, formatErrorCode } from '../net/socketClient.js';
 export interface GameOverScreenProps {
   snapshot: ClientGameSnapshot;
   onOpenHostMenu: () => void;
+  onLeaveRoom: () => Promise<void>;
 }
 
 function formatDuration(durationSec: number): string {
@@ -17,9 +18,10 @@ function formatDuration(durationSec: number): string {
   return secs === 0 ? `${mins}m` : `${mins}m ${secs}s`;
 }
 
-export function GameOverScreen({ snapshot, onOpenHostMenu }: GameOverScreenProps) {
+export function GameOverScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: GameOverScreenProps) {
   const { me, gameOver } = snapshot;
   const [restarting, setRestarting] = useState(false);
+  const [leaving, setLeaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   if (!gameOver) {
@@ -60,8 +62,24 @@ export function GameOverScreen({ snapshot, onOpenHostMenu }: GameOverScreenProps
 
   return (
     <div className="flex h-full flex-col bg-[#111110]">
-      <div className="flex items-center justify-between border-b border-[#282622] px-5 py-1.5">
-        <span className="text-[13px] font-medium text-[#a19b91]">Game over</span>
+      <div className="flex items-center justify-between gap-2 border-b border-[#282622] px-4 py-1.5">
+        <div className="flex min-w-0 items-center gap-2">
+          <button
+            type="button"
+            disabled={leaving}
+            aria-label="Leave room"
+            onClick={() => {
+              if (leaving) return;
+              setLeaving(true);
+              void onLeaveRoom().finally(() => setLeaving(false));
+            }}
+            className="tactile-press inline-flex min-h-[48px] shrink-0 cursor-pointer items-center gap-1 rounded-[8px] border border-[#33302b] px-2.5 text-[12px] font-semibold text-[#f2ede4] hover:bg-[#1a1917] disabled:opacity-45"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+            Leave
+          </button>
+          <span className="truncate text-[13px] font-medium text-[#a19b91]">Game over</span>
+        </div>
         {me.isHost ? (
           <button
             type="button"
@@ -223,8 +241,21 @@ export function GameOverScreen({ snapshot, onOpenHostMenu }: GameOverScreenProps
             Play again with same group
           </Button>
         ) : (
-          <div className="flex min-h-[52px] items-center justify-center text-[14px] text-[#a19b91]">
-            Waiting for host to start the next round.
+          <div className="space-y-2.5">
+            <p className="text-center text-[12px] text-[#a19b91]">
+              Waiting for host to start the next round.
+            </p>
+            <Button
+              variant="outline"
+              loading={leaving}
+              onClick={() => {
+                if (leaving) return;
+                setLeaving(true);
+                void onLeaveRoom().finally(() => setLeaving(false));
+              }}
+            >
+              Leave room
+            </Button>
           </div>
         )}
       </div>

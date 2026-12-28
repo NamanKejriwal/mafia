@@ -3,6 +3,7 @@ export type Team = 'MAFIA' | 'CITY';
 export type GameMode = 'CLASSIC' | 'ROLE_REVEAL' | 'KILLER_REVEAL';
 export type TieBreakRule = 'RUNOFF' | 'FULL_REVOTE';
 export type KillerSignal = 'POLICE_Q' | 'DOCTOR_Q' | 'DANGEROUS' | 'TRUST_ME';
+export type VoteNoEliminationReason = 'NO_VOTES' | 'SKIP' | 'DOUBLE_TIE';
 export type Winner = Team | 'HOST_ENDED';
 
 export type GamePhase =
@@ -17,6 +18,7 @@ export type GamePhase =
   | 'DAY_ANNOUNCEMENT'
   | 'DISCUSSION'
   | 'VOTING'
+  | 'VOTE_TIE_DEFENSE'
   | 'VOTE_TIE_ROUND'
   | 'VOTE_RESOLUTION'
   | 'GAME_OVER';
@@ -127,6 +129,7 @@ export interface PublicHistoryEntry {
   revealedIsKiller?: boolean;
   voteRound?: 1 | 2;
   voteTally?: Record<string, number>;
+  noEliminationReason?: VoteNoEliminationReason;
 }
 
 export interface PrivateNightRecord {
@@ -262,6 +265,7 @@ export interface ClientGameSnapshot {
     submittedCount: number;
     totalLivingCount: number;
     revealedTally: Record<string, number> | null;
+    tiedPlayerIds?: string[];
   } | null;
   publicHistory: PublicHistoryEntry[];
   gameOver: GameOverSummary | null;

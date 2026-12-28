@@ -25,11 +25,27 @@ function formatEliminatedReveal(
 }
 
 export function DiscussionScreen({ snapshot, onOpenHostMenu }: DiscussionScreenProps) {
-  const { roundNumber, players, config, me, phaseEndsAt, isPaused } = snapshot;
+  const { roundNumber, players, publicHistory, config, me, phaseEndsAt, isPaused } = snapshot;
   const { secondsLeft } = useCountdown(phaseEndsAt, isPaused);
 
   const [ending, setEnding] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const nightOutcome =
+    [...publicHistory]
+      .reverse()
+      .find((entry) => entry.kind === 'NIGHT_OUTCOME' && entry.number === roundNumber) ?? null;
+
+  const nightRevealLabel = (() => {
+    if (!nightOutcome?.eliminatedPlayerName) return null;
+    if (nightOutcome.revealedRole) {
+      return `${nightOutcome.revealedRole.charAt(0)}${nightOutcome.revealedRole.slice(1).toLowerCase()}`;
+    }
+    if (nightOutcome.revealedIsKiller !== undefined) {
+      return nightOutcome.revealedIsKiller ? 'Killer' : 'Not killer';
+    }
+    return null;
+  })();
 
   const alive = players.filter((p) => p.isAlive);
   const dead = players.filter((p) => !p.isAlive);
@@ -74,6 +90,29 @@ export function DiscussionScreen({ snapshot, onOpenHostMenu }: DiscussionScreenP
           <div className="h-12" />
         )}
       </div>
+
+      {nightOutcome && (
+        <div className="border-b border-[#282622] bg-[#161513] px-5 py-2.5 text-[13px]">
+          {nightOutcome.eliminatedPlayerName ? (
+            <p className="text-[#d8d2c8]">
+              <span className="text-[#a19b91]">Last night: </span>
+              <span className="font-medium text-[#f2ede4]">
+                {nightOutcome.eliminatedPlayerName} was eliminated
+              </span>
+              {nightRevealLabel && (
+                <span className="ml-1.5 text-[12px] font-medium text-[#c89b3c]">
+                  ({nightRevealLabel})
+                </span>
+              )}
+            </p>
+          ) : (
+            <p className="text-[#7dd3a2]">
+              <span className="text-[#a19b91]">Last night: </span>
+              Nobody died
+            </p>
+          )}
+        </div>
+      )}
 
       <div className="ledger-scroll flex-1 overflow-y-auto">
         <div className="border-b border-[#282622] px-5 py-7">

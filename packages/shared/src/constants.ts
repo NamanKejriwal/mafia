@@ -74,10 +74,13 @@ export const DEFAULT_HOST_DISCONNECT_PAUSE_MS = 10_000;
 export const DEFAULT_ROOM_TTL_MS = 7_200_000;
 export const DEFAULT_JANITOR_INTERVAL_MS = 300_000;
 export const WS_MAX_BUFFER_BYTES = 16_384;
-export const DAY_ANNOUNCEMENT_MS = 5_000;
+export const DAY_ANNOUNCEMENT_MS = 10_000;
+export const VOTE_RESOLUTION_MS = 10_000;
+export const VOTE_TIE_DEFENSE_MS = 90_000;
 export const NIGHT_START_MS = 8_000;
 export const NIGHT_SLEEP_MS = 8_000;
 export const KILLER_POST_CONFIRM_MS = 5_000;
+export const DOCTOR_POST_CONFIRM_MS = 5_000;
 export const SOCKET_PING_INTERVAL_MS = 10_000;
 export const SOCKET_PING_TIMEOUT_MS = 20_000;
 

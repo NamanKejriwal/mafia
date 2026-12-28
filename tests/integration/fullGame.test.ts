@@ -644,8 +644,26 @@ describe('Integration: full 8-player multi-match lifecycle (T5.2)', () => {
     expect(midVoteSnap.voteContext?.revealedTally).toBeNull();
     assertCleanSnapshot(midVoteSnap);
 
-    // 8th vote creates 2-way tie (k1: 3, v2: 3, SKIP: 2) -> VOTE_TIE_ROUND (RUNOFF, allowSkip: true)
+    // 8th vote creates 2-way tie (k1: 3, v2: 3, SKIP: 2) -> VOTE_TIE_DEFENSE -> VOTE_TIE_ROUND (RUNOFF, allowSkip: true)
+    clearEventBuffers(clients);
     expect((await emitAck(v4.socket, CLIENT_EVENTS.DAY_VOTE_CONFIRM, { targetId: 'SKIP' })).ok).toBe(true);
+    await Promise.all(
+      clients.map((c) => waitForSnapshot(c, (s) => s.phase === 'VOTE_TIE_DEFENSE', 'VOTE_TIE_DEFENSE')),
+    );
+    await waitForCondition(
+      () => host.audioCues.some((c) => c.cueId === 'CHIME_SOFT'),
+      'CHIME_SOFT cue on tie defense',
+    );
+    const defenseCtx = host.lastSnapshot!.voteContext!;
+    expect(defenseCtx.revealedTally).toEqual({
+      [k1.session.playerId]: 3,
+      [v2.session.playerId]: 3,
+      SKIP: 2,
+    });
+    expect([...(defenseCtx.tiedPlayerIds ?? [])].sort()).toEqual(
+      [k1.session.playerId, v2.session.playerId].sort(),
+    );
+    timers.triggerPhaseExpiry(roomCode);
     await Promise.all(
       clients.map((c) => waitForSnapshot(c, (s) => s.phase === 'VOTE_TIE_ROUND', 'VOTE_TIE_ROUND')),
     );
@@ -664,12 +682,30 @@ describe('Integration: full 8-player multi-match lifecycle (T5.2)', () => {
     });
     expect(badRunoff).toMatchObject({ ok: false, code: 'INVALID_TARGET' });
 
-    // SKIP is accepted in RUNOFF; eliminate k1 (6 vs 1 vs 1)
+    // SKIP is accepted in RUNOFF; eliminate k1 (6 vs 1 vs 1) -> VOTE_RESOLUTION -> NIGHT_START
+    clearEventBuffers(clients);
     expect((await emitAck(k1.socket, CLIENT_EVENTS.DAY_VOTE_CONFIRM, { targetId: 'SKIP' })).ok).toBe(true);
     expect((await emitAck(k2.socket, CLIENT_EVENTS.DAY_VOTE_CONFIRM, { targetId: v2.session.playerId })).ok).toBe(true);
     for (const voter of [doc, pol, v1, v2, v3, v4]) {
       expect((await emitAck(voter.socket, CLIENT_EVENTS.DAY_VOTE_CONFIRM, { targetId: k1.session.playerId })).ok).toBe(true);
     }
+
+    await Promise.all(
+      clients.map((c) => waitForSnapshot(c, (s) => s.phase === 'VOTE_RESOLUTION', 'Day 1 VOTE_RESOLUTION')),
+    );
+    expect(k1.lastSnapshot!.me.isAlive).toBe(false);
+    const day1Result = host.lastSnapshot!.publicHistory[host.lastSnapshot!.publicHistory.length - 1]!;
+    expect(day1Result.eliminatedPlayerId).toBe(k1.session.playerId);
+    expect(day1Result.voteTally).toEqual({
+      [k1.session.playerId]: 6,
+      [v2.session.playerId]: 1,
+      SKIP: 1,
+    });
+    await waitForCondition(
+      () => host.audioCues.some((c) => c.cueId === 'CHIME_SOFT'),
+      'CHIME_SOFT cue on Day 1 vote resolution',
+    );
+    timers.triggerPhaseExpiry(roomCode);
 
     await Promise.all(
       clients.map((c) =>
@@ -751,7 +787,17 @@ describe('Integration: full 8-player multi-match lifecycle (T5.2)', () => {
       expect((await emitAck(city.socket, CLIENT_EVENTS.DAY_VOTE_CONFIRM, { targetId: k2.session.playerId })).ok).toBe(true);
     }
 
-    // 5. Game Over privacy scan & consecutive match replay (Play Again -> Match 2)
+    // 5. Vote Resolution -> Game Over privacy scan & consecutive match replay (Play Again -> Match 2)
+    await Promise.all(
+      clients.map((c) => waitForSnapshot(c, (s) => s.phase === 'VOTE_RESOLUTION', 'Day 2 VOTE_RESOLUTION')),
+    );
+    await waitForCondition(
+      () => host.audioCues.some((c) => c.cueId === 'CHIME_SOFT'),
+      'CHIME_SOFT cue on Day 2 vote resolution',
+    );
+    clearEventBuffers(clients);
+    timers.triggerPhaseExpiry(roomCode);
+
     await Promise.all(
       clients.map((c) => waitForSnapshot(c, (s) => s.phase === 'GAME_OVER', 'GAME_OVER')),
     );

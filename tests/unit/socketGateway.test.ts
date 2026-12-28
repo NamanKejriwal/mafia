@@ -725,4 +725,35 @@ describe('SocketGateway', () => {
     customScheduler.clearAll();
     await new Promise<void>((resolve) => corsServer.close(() => resolve()));
   });
+
+  it('handles room:leave by transferring host in non-empty lobbies and deleting empty rooms', async () => {
+    // 1) Solo host leaves -> room deleted and socket detached
+    const soloHost = await connectClient();
+    const soloCreate = await emitAck<RoomSessionData>(soloHost, CLIENT_EVENTS.ROOM_CREATE, {
+      displayName: 'Solo',
+    });
+    expect(soloCreate.ok).toBe(true);
+    if (!soloCreate.ok || !soloCreate.data) throw new Error('room:create failed');
+    const soloCode = soloCreate.data.roomCode;
+    expect(store.get(soloCode)).toBeDefined();
+
+    const soloLeave = await emitAck(soloHost, CLIENT_EVENTS.ROOM_LEAVE, {});
+    expect(soloLeave.ok).toBe(true);
+    expect(store.get(soloCode)).toBeUndefined();
+    expect(sessionManager.getContextBySocket(soloHost.id!)).toBeUndefined();
+
+    // 2) Host leaves with another player in lobby -> promotes remaining player
+    const [host, p2] = await createAndJoin(2);
+    const roomCode = host!.session.roomCode;
+    const hostLeave = await emitAck(host!.socket, CLIENT_EVENTS.ROOM_LEAVE, {});
+    expect(hostLeave.ok).toBe(true);
+    await delay(25);
+
+    const room = store.get(roomCode);
+    expect(room).toBeDefined();
+    expect(room!.playerOrder).toEqual([p2!.session.playerId]);
+    expect(room!.players[p2!.session.playerId]?.isHost).toBe(true);
+    expect(p2!.lastSnapshot?.me.isHost).toBe(true);
+    expect(sessionManager.getContextBySocket(host!.socket.id!)).toBeUndefined();
+  });
 });

@@ -48,6 +48,9 @@ function projectPublicHistoryEntry(entry: Readonly<PublicHistoryEntry>): PublicH
     }
     projected.voteTally = tallyCopy;
   }
+  if (entry.noEliminationReason !== undefined) {
+    projected.noEliminationReason = entry.noEliminationReason;
+  }
   return projected;
 }
 
@@ -89,6 +92,7 @@ function hasSubmittedForPhase(room: Readonly<RoomState>, viewer: Readonly<Player
     case 'NIGHT_RESOLUTION':
     case 'DAY_ANNOUNCEMENT':
     case 'DISCUSSION':
+    case 'VOTE_TIE_DEFENSE':
     case 'VOTE_RESOLUTION':
     case 'GAME_OVER':
       return false;
@@ -168,7 +172,13 @@ export function projectRoomForPlayer(
   }
 
   let voteContext: ClientGameSnapshot['voteContext'] = null;
-  if (room.vote !== null && (room.phase === 'VOTING' || room.phase === 'VOTE_TIE_ROUND' || room.phase === 'VOTE_RESOLUTION')) {
+  if (
+    room.vote !== null &&
+    (room.phase === 'VOTING' ||
+      room.phase === 'VOTE_TIE_DEFENSE' ||
+      room.phase === 'VOTE_TIE_ROUND' ||
+      room.phase === 'VOTE_RESOLUTION')
+  ) {
     const revealedTally =
       room.vote.lastTally !== null
         ? (() => {
@@ -189,6 +199,9 @@ export function projectRoomForPlayer(
       totalLivingCount,
       revealedTally,
     };
+    if (room.vote.tiedPlayerIds.length > 0) {
+      voteContext.tiedPlayerIds = [...room.vote.tiedPlayerIds];
+    }
   }
 
   return {

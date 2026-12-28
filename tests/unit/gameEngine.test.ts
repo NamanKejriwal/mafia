@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { DAY_ANNOUNCEMENT_MS, NIGHT_START_MS } from '@mafia/shared';
+import {
+  DAY_ANNOUNCEMENT_MS,
+  DOCTOR_POST_CONFIRM_MS,
+  NIGHT_START_MS,
+  VOTE_RESOLUTION_MS,
+  VOTE_TIE_DEFENSE_MS,
+} from '@mafia/shared';
 import {
   DEFAULT_FIXTURE_NOW,
   makeLobbyRoom,
@@ -18,6 +24,7 @@ import {
   kickPlayer,
   killerConfirm,
   killerSelect,
+  leaveRoom,
   pauseGame,
   playAgain,
   policeConfirm,
@@ -269,7 +276,7 @@ describe('GameEngine', () => {
     expect(room.phase).toBe('VOTING');
     expect(room.vote!.mode).toBe('INITIAL');
 
-    // First vote ties killers[0] and villagers[1] (3 each, 1 skip) -> VOTE_TIE_ROUND (RUNOFF)
+    // First vote ties killers[0] and villagers[1] (3 each, 1 skip) -> VOTE_TIE_DEFENSE -> VOTE_TIE_ROUND (RUNOFF)
     const living = room.playerOrder.filter((id) => room.players[id]!.isAlive);
     expect(living).toHaveLength(7);
     const v2 = villagers[1]!;
@@ -281,7 +288,14 @@ describe('GameEngine', () => {
     voteConfirm(room, police[0]!, killers[0]!, now);
     const tieTrigger = voteConfirm(room, villagers[3]!, 'SKIP', now);
     expect(tieTrigger.ok).toBe(true);
-    expect(room.phase).toBe('VOTE_TIE_ROUND');
+    if (!tieTrigger.ok) return;
+    expect(room.phase).toBe('VOTE_TIE_DEFENSE');
+    expect(tieTrigger.effects.audioCues.map((c) => c.cueId)).toEqual(['CHIME_SOFT']);
+    expect(tieTrigger.effects.timerSpec).toEqual({
+      action: 'SCHEDULE',
+      phaseVersion: room.phaseVersion,
+      durationMs: VOTE_TIE_DEFENSE_MS,
+    });
     expect(room.publicHistory[room.publicHistory.length - 1]).toEqual({
       kind: 'DAY_VOTE',
       number: 1,
@@ -295,6 +309,11 @@ describe('GameEngine', () => {
     expect(room.vote!.allowSkip).toBe(true);
     expect(room.vote!.eligibleCandidateIds.sort()).toEqual([killers[0]!, v2].sort());
 
+    now += VOTE_TIE_DEFENSE_MS;
+    const toTieRound = advancePhaseOnTimeout(room, room.phaseVersion, now);
+    expect(toTieRound.ok).toBe(true);
+    expect(room.phase).toBe('VOTE_TIE_ROUND');
+
     // Ineligible candidate rejected in RUNOFF
     expect(voteConfirm(room, doctors[0]!, villagers[2]!, now)).toMatchObject({
       ok: false,
@@ -307,17 +326,30 @@ describe('GameEngine', () => {
       code: 'INVALID_TARGET',
     });
 
-    // Eliminate killers[0] in Runoff
+    // Eliminate killers[0] in Runoff -> VOTE_RESOLUTION -> NIGHT_START
+    let lastRunoffVote;
     for (const voterId of living) {
       const target = voterId === killers[0] ? 'SKIP' : killers[0]!;
-      expect(voteConfirm(room, voterId, target, now).ok).toBe(true);
+      lastRunoffVote = voteConfirm(room, voterId, target, now);
+      expect(lastRunoffVote.ok).toBe(true);
     }
     expect(room.players[killers[0]!]!.isAlive).toBe(false);
     expect(room.players[killers[0]!]!.eliminatedAtPhase).toBe('DAY');
+    expect(room.phase).toBe('VOTE_RESOLUTION');
+    if (lastRunoffVote && lastRunoffVote.ok) {
+      expect(lastRunoffVote.effects.audioCues.map((c) => c.cueId)).toEqual(['CHIME_SOFT']);
+      expect(lastRunoffVote.effects.timerSpec).toEqual({
+        action: 'SCHEDULE',
+        phaseVersion: room.phaseVersion,
+        durationMs: VOTE_RESOLUTION_MS,
+      });
+    }
+    now += VOTE_RESOLUTION_MS;
+    expect(advancePhaseOnTimeout(room, room.phaseVersion, now).ok).toBe(true);
     expect(room.phase).toBe('NIGHT_START');
     expect(room.roundNumber).toBe(2);
 
-    // Eliminate final Killer -> CITY wins -> GAME_OVER
+    // Eliminate final Killer -> VOTE_RESOLUTION -> CITY wins -> GAME_OVER
     room.phase = 'VOTING';
     room.phaseEndsAt = now + 60_000;
     room.vote = {
@@ -335,6 +367,9 @@ describe('GameEngine', () => {
       const res = voteConfirm(room, voterId, target, now + 10_000);
       expect(res.ok).toBe(true);
     }
+    expect(room.phase).toBe('VOTE_RESOLUTION');
+    const toGameOver = advancePhaseOnTimeout(room, room.phaseVersion, now + 10_000 + VOTE_RESOLUTION_MS);
+    expect(toGameOver.ok).toBe(true);
     expect(room.phase).toBe('GAME_OVER');
     expect(room.winner).toBe('CITY');
     expect(room.night).toBeNull();
@@ -810,10 +845,12 @@ describe('GameEngine', () => {
     expect(voteConfirm(krVote, a, b, now)).toMatchObject({ ok: false, code: 'WRONG_PHASE' });
     expect(resumeGame(krVote, a, now).ok).toBe(true);
 
-    // Timeout tie triggers FULL_REVOTE
+    // Timeout tie triggers VOTE_TIE_DEFENSE -> VOTE_TIE_ROUND (FULL_REVOTE)
     expect(voteConfirm(krVote, a, b, now).ok).toBe(true);
     expect(voteConfirm(krVote, a, c, now)).toMatchObject({ ok: false, code: 'ALREADY_SUBMITTED' });
     expect(voteConfirm(krVote, d, c, now).ok).toBe(true);
+    expect(advancePhaseOnTimeout(krVote, krVote.phaseVersion, krVote.phaseEndsAt!).ok).toBe(true);
+    expect(krVote.phase).toBe('VOTE_TIE_DEFENSE');
     expect(advancePhaseOnTimeout(krVote, krVote.phaseVersion, krVote.phaseEndsAt!).ok).toBe(true);
     expect(krVote.phase).toBe('VOTE_TIE_ROUND');
     expect(krVote.vote!.mode).toBe('FULL_REVOTE');
@@ -826,6 +863,8 @@ describe('GameEngine', () => {
     const lastDayEntry = krVote.publicHistory[krVote.publicHistory.length - 1]!;
     expect(lastDayEntry.eliminatedPlayerId).toBe(c);
     expect(lastDayEntry.revealedIsKiller).toBe(false);
+    expect(krVote.phase).toBe('VOTE_RESOLUTION');
+    expect(advancePhaseOnTimeout(krVote, krVote.phaseVersion, krVote.phaseEndsAt!).ok).toBe(true);
     expect(krVote.phase).toBe('NIGHT_START');
   });
 
@@ -855,24 +894,36 @@ describe('GameEngine', () => {
     voteConfirm(room, p4, p2, DEFAULT_FIXTURE_NOW);
     voteConfirm(room, p5, p3, DEFAULT_FIXTURE_NOW);
     voteConfirm(room, p6, p3, DEFAULT_FIXTURE_NOW);
-    voteConfirm(room, p2, 'SKIP', DEFAULT_FIXTURE_NOW);
-    const last = voteConfirm(room, p3, 'SKIP', DEFAULT_FIXTURE_NOW);
+    voteConfirm(room, p2, p3, DEFAULT_FIXTURE_NOW);
+    const last = voteConfirm(room, p3, p2, DEFAULT_FIXTURE_NOW);
 
     expect(last.ok).toBe(true);
+    expect(room.phase).toBe('VOTE_RESOLUTION');
+    expect(room.publicHistory[room.publicHistory.length - 1]).toMatchObject({
+      eliminatedPlayerId: null,
+      noEliminationReason: 'DOUBLE_TIE',
+    });
+    expect(advancePhaseOnTimeout(room, room.phaseVersion, room.phaseEndsAt!).ok).toBe(true);
     expect(room.phase).toBe('NIGHT_START');
     expect(room.roundNumber).toBe(2);
-    expect(room.publicHistory[room.publicHistory.length - 1]!.eliminatedPlayerId).toBeNull();
   });
 
-  it('SRS-ERR-001: accepts Doctor and Police submissions during the wake buffer without altering phaseEndsAt', () => {
+  it('SRS-ERR-001: accepts Doctor (shortening to 5s wind-down) and Police (fixed timer) during the wake buffer', () => {
     const roles = ['KILLER', 'DOCTOR', 'POLICE', 'VILLAGER'] as const;
 
     const docRoom = makeNightRoom(roles, 'DOCTOR_PHASE');
-    const docEndsAt = docRoom.phaseEndsAt!;
-    expect(docRoom.phaseStartedAt! + 1_000).toBeLessThan(docRoom.wakeBufferEndsAt!);
-    const docRes = doctorConfirm(docRoom, makePlayerId(2), makePlayerId(4), docRoom.phaseStartedAt! + 1_000);
+    const docActAt = docRoom.phaseStartedAt! + 1_000;
+    expect(docActAt).toBeLessThan(docRoom.wakeBufferEndsAt!);
+    const docRes = doctorConfirm(docRoom, makePlayerId(2), makePlayerId(4), docActAt);
     expect(docRes.ok).toBe(true);
-    expect(docRoom.phaseEndsAt).toBe(docEndsAt);
+    if (!docRes.ok) return;
+    expect(docRoom.wakeBufferEndsAt).toBeNull();
+    expect(docRoom.phaseEndsAt).toBe(docActAt + DOCTOR_POST_CONFIRM_MS);
+    expect(docRes.effects.timerSpec).toEqual({
+      action: 'SCHEDULE',
+      phaseVersion: docRoom.phaseVersion,
+      durationMs: DOCTOR_POST_CONFIRM_MS,
+    });
 
     const polRoom = makeNightRoom(roles, 'POLICE_PHASE');
     const polEndsAt = polRoom.phaseEndsAt!;
@@ -880,6 +931,42 @@ describe('GameEngine', () => {
     const polRes = policeConfirm(polRoom, makePlayerId(3), makePlayerId(1), polRoom.phaseStartedAt! + 1_000);
     expect(polRes.ok).toBe(true);
     expect(polRoom.phaseEndsAt).toBe(polEndsAt);
+  });
+
+  it('caps Doctor post-confirm wind-down to remaining time and waits for all living Doctors', () => {
+    // Single Doctor with 2s left -> never extends past phaseEndsAt
+    const single = makeNightRoom(['KILLER', 'DOCTOR', 'POLICE', 'VILLAGER'], 'DOCTOR_PHASE');
+    const lateNow = single.phaseEndsAt! - 2_000;
+    const lateRes = doctorConfirm(single, makePlayerId(2), makePlayerId(4), lateNow);
+    expect(lateRes.ok).toBe(true);
+    if (!lateRes.ok) return;
+    expect(single.phaseEndsAt).toBe(lateNow + 2_000);
+    expect(lateRes.effects.timerSpec).toEqual({
+      action: 'SCHEDULE',
+      phaseVersion: single.phaseVersion,
+      durationMs: 2_000,
+    });
+
+    // Two living Doctors -> only shortens to 5s once the second Doctor confirms
+    const multi = makeNightRoom(['KILLER', 'DOCTOR', 'DOCTOR', 'VILLAGER', 'VILLAGER'], 'DOCTOR_PHASE');
+    const originalEndsAt = multi.phaseEndsAt!;
+    const firstNow = multi.phaseStartedAt! + 6_000;
+    const first = doctorConfirm(multi, makePlayerId(2), makePlayerId(4), firstNow);
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    expect(multi.phaseEndsAt).toBe(originalEndsAt);
+    expect(first.effects.timerSpec).toBeNull();
+
+    const secondNow = multi.phaseStartedAt! + 7_000;
+    const second = doctorConfirm(multi, makePlayerId(3), makePlayerId(5), secondNow);
+    expect(second.ok).toBe(true);
+    if (!second.ok) return;
+    expect(multi.phaseEndsAt).toBe(secondNow + DOCTOR_POST_CONFIRM_MS);
+    expect(second.effects.timerSpec).toEqual({
+      action: 'SCHEDULE',
+      phaseVersion: multi.phaseVersion,
+      durationMs: DOCTOR_POST_CONFIRM_MS,
+    });
   });
 
   it('SRS-ERR-004 & SRS-ERR-005: keeps disconnected Killer in early-lock denominator and resolves 1v1 tie as NOBODY_DIED', () => {
@@ -981,26 +1068,32 @@ describe('GameEngine', () => {
       code: 'PLAYER_DEAD',
     });
 
-    // Zero votes cast on timeout -> no elimination, advances to NIGHT_START
+    // Zero votes cast on timeout -> VOTE_RESOLUTION with NO_VOTES -> NIGHT_START
     expect(advancePhaseOnTimeout(zeroVoteRoom, zeroVoteRoom.phaseVersion, zeroVoteRoom.phaseEndsAt!).ok).toBe(true);
-    expect(zeroVoteRoom.phase).toBe('NIGHT_START');
+    expect(zeroVoteRoom.phase).toBe('VOTE_RESOLUTION');
     expect(zeroVoteRoom.publicHistory[zeroVoteRoom.publicHistory.length - 1]).toMatchObject({
       kind: 'DAY_VOTE',
       eliminatedPlayerId: null,
       voteTally: {},
+      noEliminationReason: 'NO_VOTES',
     });
+    expect(advancePhaseOnTimeout(zeroVoteRoom, zeroVoteRoom.phaseVersion, zeroVoteRoom.phaseEndsAt!).ok).toBe(true);
+    expect(zeroVoteRoom.phase).toBe('NIGHT_START');
 
-    // All living players voting SKIP -> no elimination, advances to NIGHT_START
+    // All living players voting SKIP -> VOTE_RESOLUTION with SKIP -> NIGHT_START
     const skipRoom = makeVotingRoom(1, 'INITIAL', { playerCount: 6, deadIndices: [5] });
     for (const id of skipRoom.playerOrder.slice(0, 5)) {
       expect(voteConfirm(skipRoom, id, 'SKIP', DEFAULT_FIXTURE_NOW).ok).toBe(true);
     }
-    expect(skipRoom.phase).toBe('NIGHT_START');
+    expect(skipRoom.phase).toBe('VOTE_RESOLUTION');
     expect(skipRoom.publicHistory[skipRoom.publicHistory.length - 1]).toMatchObject({
       kind: 'DAY_VOTE',
       eliminatedPlayerId: null,
       voteTally: { SKIP: 5 },
+      noEliminationReason: 'SKIP',
     });
+    expect(advancePhaseOnTimeout(skipRoom, skipRoom.phaseVersion, skipRoom.phaseEndsAt!).ok).toBe(true);
+    expect(skipRoom.phase).toBe('NIGHT_START');
   });
 
   it('rejects killerConfirm before lock and caps post-confirm wind-down to remaining time', () => {
@@ -1023,5 +1116,132 @@ describe('GameEngine', () => {
       durationMs: 2_000,
     });
     expect(room.phaseEndsAt).toBe(now + 2_000);
+  });
+
+  it('allows unpaused forceAdvance and rejects votes during VOTE_TIE_DEFENSE and VOTE_RESOLUTION', () => {
+    const room = makeVotingRoom(1, 'INITIAL', { playerCount: 4 });
+    const [p1, p2, p3, p4] = room.playerOrder as [string, string, string, string];
+    // Make p1 the only Killer so voting p1 out triggers a CITY win after VOTE_RESOLUTION
+    room.players[p1]!.role = 'KILLER';
+    room.players[p1]!.team = 'MAFIA';
+    room.players[p2]!.role = 'DOCTOR';
+    room.players[p2]!.team = 'CITY';
+    room.players[p3]!.role = 'VILLAGER';
+    room.players[p3]!.team = 'CITY';
+    room.players[p4]!.role = 'VILLAGER';
+    room.players[p4]!.team = 'CITY';
+
+    const now = DEFAULT_FIXTURE_NOW;
+    expect(voteConfirm(room, p1, p2, now).ok).toBe(true);
+    expect(voteConfirm(room, p3, p2, now).ok).toBe(true);
+    expect(voteConfirm(room, p2, p1, now).ok).toBe(true);
+    expect(voteConfirm(room, p4, p1, now).ok).toBe(true);
+    expect(room.phase).toBe('VOTE_TIE_DEFENSE');
+
+    // Voting rejected during defense window
+    expect(voteConfirm(room, p2, p1, now)).toMatchObject({
+      ok: false,
+      code: 'WRONG_PHASE',
+    });
+
+    // Non-host cannot forceAdvance
+    expect(forceAdvance(room, p2, now)).toMatchObject({
+      ok: false,
+      code: 'FORBIDDEN_HOST_ONLY',
+    });
+
+    // Host can forceAdvance out of VOTE_TIE_DEFENSE without pausing
+    expect(forceAdvance(room, p1, now).ok).toBe(true);
+    expect(room.phase).toBe('VOTE_TIE_ROUND');
+
+    // Eliminate the last Killer (p1) -> enters VOTE_RESOLUTION before GAME_OVER
+    expect(voteConfirm(room, p1, 'SKIP', now).ok).toBe(true);
+    expect(voteConfirm(room, p2, p1, now).ok).toBe(true);
+    expect(voteConfirm(room, p3, p1, now).ok).toBe(true);
+    expect(voteConfirm(room, p4, p1, now).ok).toBe(true);
+    expect(room.phase).toBe('VOTE_RESOLUTION');
+    expect(room.winner).toBeNull();
+
+    // Voting rejected during vote result window
+    expect(voteConfirm(room, p2, p3, now)).toMatchObject({
+      ok: false,
+      code: 'WRONG_PHASE',
+    });
+
+    // Non-host cannot forceAdvance
+    expect(forceAdvance(room, p2, now)).toMatchObject({
+      ok: false,
+      code: 'FORBIDDEN_HOST_ONLY',
+    });
+
+    // Host forceAdvance finishes VOTE_RESOLUTION and emits winner cue
+    const finish = forceAdvance(room, p1, now);
+    expect(finish.ok).toBe(true);
+    if (!finish.ok) return;
+    expect(room.phase).toBe('GAME_OVER');
+    expect(room.winner).toBe('CITY');
+    expect(finish.effects.audioCues.map((c) => c.cueId)).toEqual(['CITY_WINS']);
+  });
+
+  it('supports leaveRoom in LOBBY and GAME_OVER, promotes next host, deletes empty/bot-only rooms, and blocks mid-game leave', () => {
+    const now = DEFAULT_FIXTURE_NOW;
+
+    // Non-host leaves LOBBY
+    const room = makeLobbyRoom(4, {}, now);
+    const p1 = makePlayerId(1);
+    const p2 = makePlayerId(2);
+    const p3 = makePlayerId(3);
+    const p4 = makePlayerId(4);
+    const nonHostLeave = leaveRoom(room, p4, now);
+    expect(nonHostLeave.ok).toBe(true);
+    if (!nonHostLeave.ok) return;
+    expect(nonHostLeave.roomDeleted).toBe(false);
+    expect(nonHostLeave.effects.snapshotAll).toBe(true);
+    expect(room.players[p4]).toBeUndefined();
+    expect(room.playerOrder).toEqual([p1, p2, p3]);
+    expect(room.players[p1]?.isHost).toBe(true);
+
+    // Host leaves LOBBY with other connected humans -> promotes p2
+    room.players[p2]!.isConnected = true;
+    const hostLeave = leaveRoom(room, p1, now);
+    expect(hostLeave.ok).toBe(true);
+    if (!hostLeave.ok) return;
+    expect(hostLeave.roomDeleted).toBe(false);
+    expect(room.players[p1]).toBeUndefined();
+    expect(room.players[p2]?.isHost).toBe(true);
+
+    // Leaving active match fails with WRONG_PHASE
+    const active = makeNightRoom(['KILLER', 'DOCTOR', 'POLICE', 'VILLAGER'], 'KILLER_PHASE');
+    expect(leaveRoom(active, makePlayerId(4), now)).toMatchObject({
+      ok: false,
+      code: 'WRONG_PHASE',
+    });
+
+    // Leaving in GAME_OVER succeeds and deletes room when only bots remain
+    active.phase = 'GAME_OVER';
+    const botIds = new Set([makePlayerId(2), makePlayerId(3), makePlayerId(4)]);
+    const lastHumanLeave = leaveRoom(active, makePlayerId(1), now, {
+      isBot: (id) => botIds.has(id),
+    });
+    expect(lastHumanLeave.ok).toBe(true);
+    if (!lastHumanLeave.ok) return;
+    expect(lastHumanLeave.roomDeleted).toBe(true);
+    expect(lastHumanLeave.effects.snapshotAll).toBe(false);
+    expect(lastHumanLeave.effects.timerSpec?.action).toBe('CANCEL');
+
+    // Solo host leaves LOBBY -> deletes room
+    const solo = makeLobbyRoom(4, {}, now);
+    solo.playerOrder = [p1];
+    solo.players = { [p1]: solo.players[p1]! };
+    const soloLeave = leaveRoom(solo, p1, now);
+    expect(soloLeave.ok).toBe(true);
+    if (!soloLeave.ok) return;
+    expect(soloLeave.roomDeleted).toBe(true);
+
+    // Unknown actor fails
+    expect(leaveRoom(room, makePlayerId(99), now)).toMatchObject({
+      ok: false,
+      code: 'UNAUTHORIZED',
+    });
   });
 });

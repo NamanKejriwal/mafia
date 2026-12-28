@@ -36,6 +36,7 @@ import {
   kickPlayer,
   killerConfirm,
   killerSelect,
+  leaveRoom,
   pauseGame,
   playAgain,
   policeConfirm,
@@ -524,6 +525,47 @@ export function attachSocketGateway(
         };
         replyOk(ack, sessionData);
         emitSnapshotToAll(joined.room);
+      });
+    });
+
+    socket.on(CLIENT_EVENTS.ROOM_LEAVE, (rawPayload, ack) => {
+      runSafe(CLIENT_EVENTS.ROOM_LEAVE, socket, ack, () => {
+        if (!checkRateLimit(socket, 'default', ack)) return;
+        const parsed = parsePayload(emptyPayloadSchema, rawPayload, ack, true);
+        if (!parsed.ok) return;
+
+        const ctx = sessionManager.getContextBySocket(socket.id);
+        if (!ctx) {
+          replyError(ack, 'UNAUTHORIZED', 'Not authenticated in any room');
+          return;
+        }
+        const room = roomStore.get(ctx.roomCode);
+        if (!room) {
+          replyError(ack, 'ROOM_NOT_FOUND', 'Room not found or expired');
+          return;
+        }
+
+        const result = leaveRoom(room, ctx.playerId, nowFn(), {
+          isBot: (id) => demoBotRunner.isBot(room.roomCode, id),
+        });
+        if (!result.ok) {
+          replyError(ack, result.code, result.message);
+          return;
+        }
+
+        sessionManager.removePlayerFromRoom(room.roomCode, ctx.playerId);
+        socket.leave(roomChannel(room.roomCode));
+        socket.leave(killersChannel(room.roomCode));
+
+        if (result.roomDeleted) {
+          demoBotRunner.cleanupRoom(room.roomCode);
+          timerScheduler.cancelRoom(room.roomCode);
+          roomStore.delete(room.roomCode);
+        } else {
+          applyEffects(result.room, result.effects);
+        }
+
+        replyOk(ack);
       });
     });
 

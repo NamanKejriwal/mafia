@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   AlertCircle,
+  ArrowLeft,
   Check,
   ChevronDown,
   Copy,
@@ -28,9 +29,10 @@ import { useGameStore } from '../store/useGameStore.js';
 export interface LobbyScreenProps {
   snapshot: ClientGameSnapshot;
   onOpenHostMenu: () => void;
+  onLeaveRoom: () => Promise<void>;
 }
 
-export function LobbyScreen({ snapshot, onOpenHostMenu }: LobbyScreenProps) {
+export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScreenProps) {
   const { roomCode, players, config, me } = snapshot;
   const isHost = me.isHost;
 
@@ -44,6 +46,7 @@ export function LobbyScreen({ snapshot, onOpenHostMenu }: LobbyScreenProps) {
   const [copied, setCopied] = useState(false);
   const [kickConfirm, setKickConfirm] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
+  const [leaving, setLeaving] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
 
   type TimerKey = 'wakeBufferSec' | 'nightActionSec' | 'discussionSec' | 'votingSec';
@@ -191,11 +194,27 @@ export function LobbyScreen({ snapshot, onOpenHostMenu }: LobbyScreenProps) {
 
   return (
     <div className="flex h-full flex-col bg-[#111110]">
-      <div className="flex items-center justify-between border-b border-[#282622] px-5 py-1.5">
-        <span className="text-[13px] font-medium text-[#a19b91]">
-          {players.length} of {config.maxPlayers} joined
-        </span>
-        <div className="flex items-center gap-2">
+      <div className="flex items-center justify-between gap-2 border-b border-[#282622] px-4 py-1.5">
+        <div className="flex min-w-0 items-center gap-2">
+          <button
+            type="button"
+            disabled={leaving}
+            aria-label="Leave room"
+            onClick={() => {
+              if (leaving) return;
+              setLeaving(true);
+              void onLeaveRoom().finally(() => setLeaving(false));
+            }}
+            className="tactile-press inline-flex min-h-[48px] shrink-0 cursor-pointer items-center gap-1 rounded-[8px] border border-[#33302b] px-2.5 text-[12px] font-semibold text-[#f2ede4] hover:bg-[#1a1917] disabled:opacity-45"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+            Leave
+          </button>
+          <span className="truncate text-[13px] font-medium text-[#a19b91]">
+            {players.length}/{config.maxPlayers} joined
+          </span>
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
           <button
             type="button"
             onClick={handleCopy}

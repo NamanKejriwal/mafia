@@ -1,7 +1,10 @@
-import { Settings2 } from 'lucide-react';
-import { DAY_ANNOUNCEMENT_MS, type ClientGameSnapshot } from '@mafia/shared';
+import { useState } from 'react';
+import { AlertCircle, Settings2 } from 'lucide-react';
+import { CLIENT_EVENTS, DAY_ANNOUNCEMENT_MS, type ClientGameSnapshot } from '@mafia/shared';
+import { Button } from '../components/Button.js';
 import { TimeBar } from '../components/CountdownTimer.js';
 import { useCountdown } from '../net/clockSync.js';
+import { emitAck, formatErrorCode } from '../net/socketClient.js';
 
 export interface DayAnnouncementScreenProps {
   snapshot: ClientGameSnapshot;
@@ -14,6 +17,23 @@ export function DayAnnouncementScreen({
 }: DayAnnouncementScreenProps) {
   const { publicHistory, roundNumber, config, me, phaseEndsAt, isPaused } = snapshot;
   const { secondsLeft } = useCountdown(phaseEndsAt, isPaused);
+
+  const [advancing, setAdvancing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const handleStartDiscussion = async () => {
+    if (advancing) return;
+    setError(null);
+    setAdvancing(true);
+    try {
+      const res = await emitAck(CLIENT_EVENTS.HOST_FORCE_ADVANCE, {});
+      if (!res.ok) {
+        setError(formatErrorCode(res.code, res.message));
+      }
+    } finally {
+      setAdvancing(false);
+    }
+  };
 
   const outcome =
     [...publicHistory]
@@ -85,9 +105,35 @@ export function DayAnnouncementScreen({
       </div>
 
       <div className="safe-bottom border-t border-[#282622] px-5 pt-4">
-        <span className="font-mono tabular-nums text-[12px] text-[#a19b91]">
-          Discussion in {secondsLeft}s
-        </span>
+        {error && (
+          <p
+            role="alert"
+            className="mb-2.5 flex items-center gap-1.5 text-[13px] font-medium text-[#ef8d82]"
+          >
+            <AlertCircle className="h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+            <span>{error}</span>
+          </p>
+        )}
+        {me.isHost ? (
+          <div className="space-y-2.5">
+            <Button
+              variant="bone"
+              loading={advancing}
+              onClick={() => {
+                void handleStartDiscussion();
+              }}
+            >
+              Start discussion
+            </Button>
+            <p className="font-mono tabular-nums text-center text-[12px] text-[#a19b91]">
+              Discussion in {secondsLeft}s
+            </p>
+          </div>
+        ) : (
+          <span className="font-mono tabular-nums text-[12px] text-[#a19b91]">
+            Discussion in {secondsLeft}s
+          </span>
+        )}
       </div>
     </div>
   );

@@ -162,13 +162,31 @@ export function VotingScreen({ snapshot, onOpenHostMenu }: VotingScreenProps) {
       </div>
 
       <div className="ledger-scroll flex-1 overflow-y-auto">
-        {mode !== 'INITIAL' && (
-          <div className="border-b border-[#282622] bg-[#1a1711] px-5 py-3 text-[13px] text-[#e6c373]">
-            {mode === 'RUNOFF'
-              ? 'Tie vote. Choose from tied players or skip.'
-              : 'Tie vote. Full revote among all living players.'}
-          </div>
-        )}
+        {mode !== 'INITIAL' && (() => {
+          const playerNameById = new Map(players.map((p) => [p.id, p.displayName]));
+          const tallyParts = voteContext?.revealedTally
+            ? Object.entries(voteContext.revealedTally)
+                .sort((a, b) => b[1] - a[1])
+                .map(([id, count]) => {
+                  const label = id === 'SKIP' ? 'Skip' : (playerNameById.get(id) ?? 'Unknown');
+                  return `${label} ${count}`;
+                })
+            : [];
+          return (
+            <div className="border-b border-[#282622] bg-[#1a1711] px-5 py-3 text-[13px] text-[#e6c373]">
+              <p>
+                {mode === 'RUNOFF'
+                  ? 'Tie vote. Choose from tied players or skip.'
+                  : 'Tie vote. Full revote among all living players.'}
+              </p>
+              {tallyParts.length > 0 && (
+                <p className="font-mono tabular-nums mt-1 text-[12px] text-[#c89b3c]">
+                  Round 1: {tallyParts.join(' · ')}
+                </p>
+              )}
+            </div>
+          );
+        })()}
 
         {candidates.map((p, idx) => (
           <PlayerCard

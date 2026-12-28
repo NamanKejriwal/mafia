@@ -1,9 +1,12 @@
 import {
   CONFIG_BOUNDS,
   DAY_ANNOUNCEMENT_MS,
+  DOCTOR_POST_CONFIRM_MS,
   KILLER_POST_CONFIRM_MS,
   NIGHT_SLEEP_MS,
   NIGHT_START_MS,
+  VOTE_RESOLUTION_MS,
+  VOTE_TIE_DEFENSE_MS,
   validateGameConfig,
   type ActiveNightState,
   type AudioCueDTO,
@@ -38,6 +41,10 @@ export interface EngineEffects {
 
 export type EngineResult =
   | { ok: true; room: RoomState; effects: EngineEffects }
+  | { ok: false; code: ErrorCode; message: string };
+
+export type LeaveRoomResult =
+  | { ok: true; room: RoomState; roomDeleted: boolean; effects: EngineEffects }
   | { ok: false; code: ErrorCode; message: string };
 
 const STATIC_AUDIO_TEXT: Readonly<Record<Exclude<AudioCueId, 'PLAYER_ELIMINATED_NIGHT'>, string>> = {
@@ -337,6 +344,48 @@ function enterVoting(room: RoomState, effects: EngineEffects, nowMs: number): vo
   effects.snapshotAll = true;
 }
 
+function enterVoteTieDefense(room: RoomState, effects: EngineEffects, nowMs: number): void {
+  clearPauseState(room);
+  room.phase = 'VOTE_TIE_DEFENSE';
+  room.phaseVersion += 1;
+  room.phaseStartedAt = nowMs;
+  room.wakeBufferEndsAt = null;
+  room.phaseEndsAt = nowMs + VOTE_TIE_DEFENSE_MS;
+  room.updatedAt = nowMs;
+
+  emitCue(room, effects, 'CHIME_SOFT', nowMs);
+  effects.timerSpec = { action: 'SCHEDULE', phaseVersion: room.phaseVersion, durationMs: VOTE_TIE_DEFENSE_MS };
+  effects.snapshotAll = true;
+}
+
+function enterVoteTieRound(room: RoomState, effects: EngineEffects, nowMs: number): void {
+  clearPauseState(room);
+  const durationMs = room.config.votingSec * 1000;
+  room.phase = 'VOTE_TIE_ROUND';
+  room.phaseVersion += 1;
+  room.phaseStartedAt = nowMs;
+  room.wakeBufferEndsAt = null;
+  room.phaseEndsAt = nowMs + durationMs;
+  room.updatedAt = nowMs;
+
+  effects.timerSpec = { action: 'SCHEDULE', phaseVersion: room.phaseVersion, durationMs };
+  effects.snapshotAll = true;
+}
+
+function enterVoteResolution(room: RoomState, effects: EngineEffects, nowMs: number): void {
+  clearPauseState(room);
+  room.phase = 'VOTE_RESOLUTION';
+  room.phaseVersion += 1;
+  room.phaseStartedAt = nowMs;
+  room.wakeBufferEndsAt = null;
+  room.phaseEndsAt = nowMs + VOTE_RESOLUTION_MS;
+  room.updatedAt = nowMs;
+
+  emitCue(room, effects, 'CHIME_SOFT', nowMs);
+  effects.timerSpec = { action: 'SCHEDULE', phaseVersion: room.phaseVersion, durationMs: VOTE_RESOLUTION_MS };
+  effects.snapshotAll = true;
+}
+
 function runVoteResolution(room: RoomState, effects: EngineEffects, nowMs: number): void {
   const vote = room.vote;
   if (vote === null) {
@@ -355,18 +404,8 @@ function runVoteResolution(room: RoomState, effects: EngineEffects, nowMs: numbe
       voteTally: { ...resolution.tally },
     });
 
-    clearPauseState(room);
-    const durationMs = room.config.votingSec * 1000;
-    room.phase = 'VOTE_TIE_ROUND';
-    room.phaseVersion += 1;
     room.vote = createNextTieVote(room, resolution.tiedPlayerIds, resolution.tally);
-    room.phaseStartedAt = nowMs;
-    room.wakeBufferEndsAt = null;
-    room.phaseEndsAt = nowMs + durationMs;
-    room.updatedAt = nowMs;
-
-    effects.timerSpec = { action: 'SCHEDULE', phaseVersion: room.phaseVersion, durationMs };
-    effects.snapshotAll = true;
+    enterVoteTieDefense(room, effects, nowMs);
     return;
   }
 
@@ -398,18 +437,14 @@ function runVoteResolution(room: RoomState, effects: EngineEffects, nowMs: numbe
         effects.killersLeave.push(eliminated.id);
       }
     }
+  } else {
+    entry.noEliminationReason = resolution.reason;
   }
 
   room.publicHistory.push(entry);
   room.vote = null;
 
-  const winner = evaluateWinCondition(room.players);
-  if (winner !== null) {
-    enterGameOver(room, effects, winner, nowMs);
-    return;
-  }
-
-  enterNightStart(room, effects, nowMs);
+  enterVoteResolution(room, effects, nowMs);
 }
 
 function advanceCurrentPhase(room: RoomState, effects: EngineEffects, nowMs: number): void {
@@ -462,9 +497,24 @@ function advanceCurrentPhase(room: RoomState, effects: EngineEffects, nowMs: num
     case 'VOTE_TIE_ROUND':
       runVoteResolution(room, effects, nowMs);
       return;
+    case 'VOTE_TIE_DEFENSE':
+      if (room.vote === null) {
+        enterNightStart(room, effects, nowMs);
+        return;
+      }
+      enterVoteTieRound(room, effects, nowMs);
+      return;
+    case 'VOTE_RESOLUTION': {
+      const winner = evaluateWinCondition(room.players);
+      if (winner !== null) {
+        enterGameOver(room, effects, winner, nowMs);
+        return;
+      }
+      enterNightStart(room, effects, nowMs);
+      return;
+    }
     case 'LOBBY':
     case 'NIGHT_RESOLUTION':
-    case 'VOTE_RESOLUTION':
     case 'GAME_OVER':
       return;
   }
@@ -771,7 +821,27 @@ export function doctorConfirm(
   room.night.doctorSaves[actorId] = target.id;
   room.updatedAt = nowMs;
 
+  const livingDoctorIds = getLivingIdsByRole(room, 'DOCTOR');
+  const allDoctorsSaved =
+    livingDoctorIds.length > 0 &&
+    livingDoctorIds.every((id) => hasOwn(room.night!.doctorSaves, id));
+
   const effects = emptyEffects();
+  if (allDoctorsSaved) {
+    const remainingMs =
+      room.phaseEndsAt !== null
+        ? Math.max(0, room.phaseEndsAt - nowMs)
+        : DOCTOR_POST_CONFIRM_MS;
+    const nextDurationMs = Math.min(remainingMs, DOCTOR_POST_CONFIRM_MS);
+    room.phaseVersion += 1;
+    room.wakeBufferEndsAt = null;
+    room.phaseEndsAt = nowMs + nextDurationMs;
+    effects.timerSpec = {
+      action: 'SCHEDULE',
+      phaseVersion: room.phaseVersion,
+      durationMs: nextDurationMs,
+    };
+  }
   effects.snapshotAll = true;
   return { ok: true, room, effects };
 }
@@ -969,6 +1039,8 @@ export function forceAdvance(room: RoomState, actorId: string, nowMs: number): E
   const allowed =
     room.phase === 'ROLE_REVEAL' ||
     room.phase === 'DAY_ANNOUNCEMENT' ||
+    room.phase === 'VOTE_TIE_DEFENSE' ||
+    room.phase === 'VOTE_RESOLUTION' ||
     (isActiveGamePhase(room) && room.isPaused);
   if (!allowed) {
     return fail('WRONG_PHASE', 'Force advance is only allowed during role reveal, announcement, or while paused');
@@ -1113,4 +1185,48 @@ export function playAgain(room: RoomState, actorId: string, nowMs: number): Engi
   const effects = emptyEffects();
   resetRoomToLobby(room, effects, nowMs);
   return { ok: true, room, effects };
+}
+
+export function leaveRoom(
+  room: RoomState,
+  actorId: string,
+  nowMs: number,
+  options?: { isBot?: (playerId: string) => boolean },
+): LeaveRoomResult {
+  const actor = getPlayer(room, actorId);
+  if (!actor) {
+    return { ok: false, code: 'UNAUTHORIZED', message: 'Player not in room' };
+  }
+  if (room.phase !== 'LOBBY' && room.phase !== 'GAME_OVER') {
+    return {
+      ok: false,
+      code: 'WRONG_PHASE',
+      message: 'You can only leave in the lobby or after the game ends',
+    };
+  }
+
+  const wasHost = actor.isHost;
+  delete room.players[actorId];
+  room.playerOrder = room.playerOrder.filter((id) => id !== actorId);
+
+  const remainingHumans = room.playerOrder.filter((id) => !options?.isBot?.(id));
+  const effects = emptyEffects();
+
+  if (remainingHumans.length === 0) {
+    effects.timerSpec = { action: 'CANCEL', phaseVersion: room.phaseVersion };
+    return { ok: true, room, roomDeleted: true, effects };
+  }
+
+  if (wasHost) {
+    const nextHostId =
+      remainingHumans.find((id) => room.players[id]?.isConnected) ?? remainingHumans[0]!;
+    const nextHost = room.players[nextHostId];
+    if (nextHost) {
+      nextHost.isHost = true;
+    }
+  }
+
+  room.updatedAt = nowMs;
+  effects.snapshotAll = true;
+  return { ok: true, room, roomDeleted: false, effects };
 }

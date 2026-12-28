@@ -58,7 +58,11 @@ export function HostControlsDrawer({
   const isActiveGame = phase !== 'LOBBY' && phase !== 'GAME_OVER';
   const canKick = phase === 'LOBBY' || isPaused;
   const canForceAdvance =
-    phase === 'ROLE_REVEAL' || phase === 'DAY_ANNOUNCEMENT' || isPaused;
+    phase === 'ROLE_REVEAL' ||
+    phase === 'DAY_ANNOUNCEMENT' ||
+    phase === 'VOTE_TIE_DEFENSE' ||
+    phase === 'VOTE_RESOLUTION' ||
+    isPaused;
 
   const runAction = async (
     key: string,

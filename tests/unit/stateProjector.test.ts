@@ -262,6 +262,7 @@ describe('StateProjector', () => {
       [makePlayerId(2)]: 2,
       [makePlayerId(3)]: 2,
     });
+    expect(snap.voteContext?.tiedPlayerIds).toEqual([makePlayerId(2), makePlayerId(3)]);
     expect(snap.publicHistory[0]?.revealedRole).toBe('VILLAGER');
     expect(snap.publicHistory[1]?.revealedIsKiller).toBe(false);
     expect(snap.publicHistory[1]?.voteRound).toBe(1);
@@ -269,6 +270,43 @@ describe('StateProjector', () => {
       [makePlayerId(2)]: 2,
       [makePlayerId(3)]: 2,
     });
+  });
+
+  it('projects VOTE_TIE_DEFENSE voteContext and VOTE_RESOLUTION noEliminationReason with zero leaks', () => {
+    const defenseRoom = makeVotingRoom(2, 'RUNOFF', { playerCount: 6, tiedIndices: [1, 2] });
+    defenseRoom.phase = 'VOTE_TIE_DEFENSE';
+    defenseRoom.vote!.lastTally = { [makePlayerId(2)]: 2, [makePlayerId(3)]: 2, SKIP: 2 };
+    defenseRoom.vote!.votes = { [makePlayerId(1)]: makePlayerId(2) };
+
+    const defenseSnap = projectRoomForPlayer(defenseRoom, makePlayerId(1), DEFAULT_FIXTURE_NOW);
+    assertNoForbiddenKeys(defenseSnap);
+    expect(defenseSnap.me.hasSubmittedCurrentAction).toBe(false);
+    expect(defenseSnap.voteContext).toMatchObject({
+      round: 2,
+      mode: 'RUNOFF',
+      revealedTally: { [makePlayerId(2)]: 2, [makePlayerId(3)]: 2, SKIP: 2 },
+      tiedPlayerIds: [makePlayerId(2), makePlayerId(3)],
+    });
+
+    const resultRoom = makeVotingRoom(1, 'INITIAL', { playerCount: 6 });
+    resultRoom.phase = 'VOTE_RESOLUTION';
+    resultRoom.vote = null;
+    resultRoom.publicHistory = [
+      {
+        kind: 'DAY_VOTE',
+        number: 1,
+        eliminatedPlayerId: null,
+        eliminatedPlayerName: null,
+        voteRound: 1,
+        voteTally: { SKIP: 4, [makePlayerId(2)]: 2 },
+        noEliminationReason: 'SKIP',
+      },
+    ];
+
+    const resultSnap = projectRoomForPlayer(resultRoom, makePlayerId(1), DEFAULT_FIXTURE_NOW);
+    assertNoForbiddenKeys(resultSnap);
+    expect(resultSnap.voteContext).toBeNull();
+    expect(resultSnap.publicHistory[0]?.noEliminationReason).toBe('SKIP');
   });
 
   it('handles null matchStartedAt, null winner, and null killerTargetId in GameOverSummary', () => {

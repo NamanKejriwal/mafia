@@ -98,6 +98,10 @@ export class DemoBotRunner {
     return this.rooms.has(roomCode.toUpperCase());
   }
 
+  isBot(roomCode: string, playerId: string): boolean {
+    return this.rooms.get(roomCode.toUpperCase())?.botIds.has(playerId) ?? false;
+  }
+
   createBotsForRoom(
     room: RoomState,
     botCount: number,
@@ -437,7 +441,9 @@ export class DemoBotRunner {
     }
 
     if (room.phase === 'DOCTOR_PHASE' && room.night !== null) {
-      const doctorBots = this.livingBotIdsByRole(room, record, 'DOCTOR');
+      const doctorBots = this.livingBotIdsByRole(room, record, 'DOCTOR').filter(
+        (id) => !Object.prototype.hasOwnProperty.call(room.night!.doctorSaves, id),
+      );
       const livingAll = room.playerOrder.filter((id) => room.players[id]?.isAlive === true);
       doctorBots.forEach((botId, idx) => {
         const targetId = pickRandom(livingAll);

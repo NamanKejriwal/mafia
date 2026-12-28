@@ -24,6 +24,8 @@ import { LobbyScreen } from './screens/LobbyScreen.js';
 import { PoliceNightScreen } from './screens/PoliceNightScreen.js';
 import { RoleRevealScreen } from './screens/RoleRevealScreen.js';
 import { SleepingScreen } from './screens/SleepingScreen.js';
+import { VoteResultScreen } from './screens/VoteResultScreen.js';
+import { VoteTieDefenseScreen } from './screens/VoteTieDefenseScreen.js';
 import { VotingScreen } from './screens/VotingScreen.js';
 import { useGameStore } from './store/useGameStore.js';
 
@@ -136,6 +138,21 @@ export function App() {
     }
   };
 
+  const handleLeaveRoom = async () => {
+    setActionError(null);
+    const res = await emitAck(CLIENT_EVENTS.ROOM_LEAVE, {});
+    if (
+      res.ok ||
+      res.code === 'ROOM_NOT_FOUND' ||
+      res.code === 'UNAUTHORIZED' ||
+      res.code === 'TIME_EXPIRED'
+    ) {
+      handleBackHome({ clearStoredSession: true });
+      return;
+    }
+    setActionError(formatErrorCode(res.code, res.message));
+  };
+
   const handleResumeFromPause = async () => {
     if (resuming) return;
     setActionError(null);
@@ -164,7 +181,11 @@ export function App() {
     switch (snapshot.phase) {
       case 'LOBBY':
         return (
-          <LobbyScreen snapshot={snapshot} onOpenHostMenu={() => setHostMenuOpen(true)} />
+          <LobbyScreen
+            snapshot={snapshot}
+            onOpenHostMenu={() => setHostMenuOpen(true)}
+            onLeaveRoom={handleLeaveRoom}
+          />
         );
       case 'ROLE_REVEAL':
         return (
@@ -209,15 +230,32 @@ export function App() {
             onOpenHostMenu={() => setHostMenuOpen(true)}
           />
         );
+      case 'VOTE_TIE_DEFENSE':
+        return (
+          <VoteTieDefenseScreen
+            snapshot={snapshot}
+            onOpenHostMenu={() => setHostMenuOpen(true)}
+          />
+        );
       case 'VOTING':
       case 'VOTE_TIE_ROUND':
-      case 'VOTE_RESOLUTION':
         return (
           <VotingScreen snapshot={snapshot} onOpenHostMenu={() => setHostMenuOpen(true)} />
         );
+      case 'VOTE_RESOLUTION':
+        return (
+          <VoteResultScreen
+            snapshot={snapshot}
+            onOpenHostMenu={() => setHostMenuOpen(true)}
+          />
+        );
       case 'GAME_OVER':
         return (
-          <GameOverScreen snapshot={snapshot} onOpenHostMenu={() => setHostMenuOpen(true)} />
+          <GameOverScreen
+            snapshot={snapshot}
+            onOpenHostMenu={() => setHostMenuOpen(true)}
+            onLeaveRoom={handleLeaveRoom}
+          />
         );
     }
   };
