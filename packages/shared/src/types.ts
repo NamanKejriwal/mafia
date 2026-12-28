@@ -9,6 +9,7 @@ export type GamePhase =
   | 'LOBBY'
   | 'ROLE_REVEAL'
   | 'NIGHT_START'
+  | 'NIGHT_SLEEP'
   | 'KILLER_PHASE'
   | 'DOCTOR_PHASE'
   | 'POLICE_PHASE'
@@ -91,6 +92,7 @@ export interface PlayerState {
 export interface KillerSelection {
   targetId: string;
   signal: KillerSignal | null;
+  submitted?: boolean;
   updatedAt: number;
 }
 
@@ -102,6 +104,7 @@ export interface ActiveNightState {
   doctorSaves: Record<string, string>;
   policeChecks: Record<string, string>;
   policeResults: Record<string, { targetId: string; isKiller: boolean }>;
+  nextPhaseAfterSleep?: 'DOCTOR_PHASE' | 'POLICE_PHASE' | 'NIGHT_RESOLUTION' | null;
 }
 
 export interface ActiveVoteState {
@@ -186,7 +189,7 @@ export interface PublicPlayerDTO {
 
 export interface KillerGridDTO {
   nightNumber: number;
-  selections: Record<string, { targetId: string; signal: KillerSignal | null }>;
+  selections: Record<string, { targetId: string; signal: KillerSignal | null; submitted?: boolean }>;
   isLocked: boolean;
   lockedTargetId: string | null;
 }

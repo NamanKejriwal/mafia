@@ -420,3 +420,46 @@ describe('WakeLockManager', () => {
     await expect(rejected.disable()).resolves.toBeUndefined();
   });
 });
+
+describe('AudioController night ambient bed', () => {
+  it('enables night ambient only for Host, updates volume, ducks during cues, and stops for non-Host', async () => {
+    const ambientCalls: Array<{ active: boolean; volume: number }> = [];
+    const duckCalls: boolean[] = [];
+    const controller = new AudioController({
+      playClip: vi.fn(async () => {}),
+      preloadUrl: vi.fn(),
+      speak: vi.fn((_t, _v, onEnd) => onEnd()),
+      cancelSpeech: vi.fn(),
+      setNightAmbient: (active, volume) => {
+        ambientCalls.push({ active, volume });
+      },
+      setAmbientDucked: (ducked) => {
+        duckCalls.push(ducked);
+      },
+    });
+
+    // Non-Host cannot enable ambient
+    controller.setHostMode(false);
+    controller.setNightAmbient(true);
+    expect(ambientCalls).toEqual([{ active: false, volume: 0.85 }]);
+
+    // Host enables ambient and ducks around cue playback
+    controller.setHostMode(true);
+    controller.setChimeEnabled(false);
+    controller.setNightAmbient(true);
+    controller.setVolume(0.5);
+    controller.enqueueCue(makeCue({ seq: 1, cueId: 'NIGHT_FALL' }));
+    await flushMicrotasks();
+
+    expect(ambientCalls).toEqual([
+      { active: false, volume: 0.85 },
+      { active: true, volume: 0.85 },
+      { active: true, volume: 0.5 },
+    ]);
+    expect(duckCalls).toEqual([true, false]);
+
+    // Switching off Host stops ambient
+    controller.setHostMode(false);
+    expect(ambientCalls[ambientCalls.length - 1]).toEqual({ active: false, volume: 0.5 });
+  });
+});

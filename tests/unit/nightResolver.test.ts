@@ -14,43 +14,49 @@ describe('checkKillerUnanimity', () => {
   const t1 = makePlayerId(5);
   const t2 = makePlayerId(6);
 
-  it('returns targetId when 1, 2, 3, or 4 living Killers select the same target', () => {
-    expect(checkKillerUnanimity([k1], { [k1]: { targetId: t1, signal: null, updatedAt: 1 } })).toBe(t1);
+  it('returns targetId when 1, 2, 3, or 4 living Killers submit the same target', () => {
+    expect(checkKillerUnanimity([k1], { [k1]: { targetId: t1, signal: null, submitted: true, updatedAt: 1 } })).toBe(t1);
     expect(
       checkKillerUnanimity([k1, k2], {
-        [k1]: { targetId: t1, signal: 'POLICE_Q', updatedAt: 1 },
-        [k2]: { targetId: t1, signal: null, updatedAt: 2 },
+        [k1]: { targetId: t1, signal: 'POLICE_Q', submitted: true, updatedAt: 1 },
+        [k2]: { targetId: t1, signal: null, submitted: true, updatedAt: 2 },
       }),
     ).toBe(t1);
     expect(
       checkKillerUnanimity([k1, k2, k3], {
-        [k1]: { targetId: t1, signal: null, updatedAt: 1 },
-        [k2]: { targetId: t1, signal: 'DANGEROUS', updatedAt: 2 },
-        [k3]: { targetId: t1, signal: null, updatedAt: 3 },
+        [k1]: { targetId: t1, signal: null, submitted: true, updatedAt: 1 },
+        [k2]: { targetId: t1, signal: 'DANGEROUS', submitted: true, updatedAt: 2 },
+        [k3]: { targetId: t1, signal: null, submitted: true, updatedAt: 3 },
       }),
     ).toBe(t1);
     expect(
       checkKillerUnanimity([k1, k2, k3, k4], {
-        [k1]: { targetId: t1, signal: null, updatedAt: 1 },
-        [k2]: { targetId: t1, signal: null, updatedAt: 2 },
-        [k3]: { targetId: t1, signal: null, updatedAt: 3 },
-        [k4]: { targetId: t1, signal: null, updatedAt: 4 },
+        [k1]: { targetId: t1, signal: null, submitted: true, updatedAt: 1 },
+        [k2]: { targetId: t1, signal: null, submitted: true, updatedAt: 2 },
+        [k3]: { targetId: t1, signal: null, submitted: true, updatedAt: 3 },
+        [k4]: { targetId: t1, signal: null, submitted: true, updatedAt: 4 },
       }),
     ).toBe(t1);
   });
 
-  it('returns null on split picks, missing pick (e.g. offline Killer per U-01), or zero living Killers', () => {
+  it('returns null on unsubmitted picks, split picks, missing pick (e.g. offline Killer per U-01), or zero living Killers', () => {
     expect(
       checkKillerUnanimity([k1, k2], {
-        [k1]: { targetId: t1, signal: null, updatedAt: 1 },
-        [k2]: { targetId: t2, signal: null, updatedAt: 2 },
+        [k1]: { targetId: t1, signal: null, submitted: true, updatedAt: 1 },
+        [k2]: { targetId: t1, signal: null, submitted: false, updatedAt: 2 },
+      }),
+    ).toBeNull();
+    expect(
+      checkKillerUnanimity([k1, k2], {
+        [k1]: { targetId: t1, signal: null, submitted: true, updatedAt: 1 },
+        [k2]: { targetId: t2, signal: null, submitted: true, updatedAt: 2 },
       }),
     ).toBeNull();
 
     // Disconnected living Killer stays in denominator (U-01)
     expect(
       checkKillerUnanimity([k1, k2], {
-        [k1]: { targetId: t1, signal: null, updatedAt: 1 },
+        [k1]: { targetId: t1, signal: null, submitted: true, updatedAt: 1 },
       }),
     ).toBeNull();
 
@@ -83,6 +89,16 @@ describe('resolveKillerTarget', () => {
       [k3]: { targetId: t2, signal: null, updatedAt: 3 },
     };
     expect(resolveKillerTarget(room.night!)).toBe(t1);
+  });
+
+  it('prefers submitted selections over unsubmitted highlights', () => {
+    const room = makeNightRoom(['KILLER', 'KILLER', 'KILLER', 'DOCTOR', 'VILLAGER', 'VILLAGER'], 'KILLER_PHASE');
+    room.night!.killerSelections = {
+      [k1]: { targetId: t1, signal: null, submitted: false, updatedAt: 1 },
+      [k2]: { targetId: t1, signal: null, submitted: false, updatedAt: 2 },
+      [k3]: { targetId: t2, signal: null, submitted: true, updatedAt: 3 },
+    };
+    expect(resolveKillerTarget(room.night!)).toBe(t2);
   });
 
   it('returns null on 1 vs 1 tie, 2 vs 2 tie, or 0 taps', () => {

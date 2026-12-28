@@ -416,7 +416,7 @@ describe('Integration: full 8-player multi-match lifecycle (T5.2)', () => {
       expect(c.audioCues).toHaveLength(0);
     }
     const room = server.roomStore.get(roomCode)!;
-    expect(timers.pending.get(roomCode)?.durationMs).toBe(3_000);
+    expect(timers.pending.get(roomCode)?.durationMs).toBe(8_000);
 
     // 3. Night 1: Killer grid + chips + early unanimous lock (no early exit), Doctor self-save, Police check
     clearEventBuffers(clients);
@@ -440,10 +440,11 @@ describe('Integration: full 8-player multi-match lifecycle (T5.2)', () => {
     // Clear initial grid broadcast emitted on entering KILLER_PHASE
     clearEventBuffers(clients);
 
-    // Killer 1 selects Doctor with POLICE_Q signal
+    // Killer 1 highlights Doctor with POLICE_Q signal (not submitted yet)
     const k1Sel = await emitAck(k1.socket, CLIENT_EVENTS.NIGHT_KILLER_SELECT, {
       targetId: doc.session.playerId,
       signal: 'POLICE_Q',
+      submit: false,
     });
     expect(k1Sel.ok).toBe(true);
     await waitForCondition(
@@ -453,16 +454,43 @@ describe('Integration: full 8-player multi-match lifecycle (T5.2)', () => {
     expect(k1.killerGrids[k1.killerGrids.length - 1]).toEqual({
       nightNumber: 1,
       selections: {
-        [k1.session.playerId]: { targetId: doc.session.playerId, signal: 'POLICE_Q' },
+        [k1.session.playerId]: { targetId: doc.session.playerId, signal: 'POLICE_Q', submitted: false },
       },
       isLocked: false,
       lockedTargetId: null,
     });
 
-    // Killer 2 matches Doctor with DANGEROUS signal -> triggers early unanimous lock
+    // Matching highlight alone does NOT lock until both Killers explicitly click Submit
+    const k2Pick = await emitAck(k2.socket, CLIENT_EVENTS.NIGHT_KILLER_SELECT, {
+      targetId: doc.session.playerId,
+      signal: 'DANGEROUS',
+      submit: false,
+    });
+    expect(k2Pick.ok).toBe(true);
+    await waitForCondition(
+      () => k1.killerGrids.some((g) => Boolean(g.selections[k2.session.playerId])),
+      'k1 sees k2 highlight',
+    );
+    expect(k1.killerGrids[k1.killerGrids.length - 1]?.isLocked).toBe(false);
+
+    // Killer 1 submits -> still unlocked until Killer 2 also submits
+    const k1Submit = await emitAck(k1.socket, CLIENT_EVENTS.NIGHT_KILLER_SELECT, {
+      targetId: doc.session.playerId,
+      signal: 'POLICE_Q',
+      submit: true,
+    });
+    expect(k1Submit.ok).toBe(true);
+    await waitForCondition(
+      () => k2.killerGrids.some((g) => g.selections[k1.session.playerId]?.submitted === true),
+      'k2 sees k1 submitted',
+    );
+    expect(k2.killerGrids[k2.killerGrids.length - 1]?.isLocked).toBe(false);
+
+    // Killer 2 submits matching Doctor -> triggers early unanimous lock
     const k2Sel = await emitAck(k2.socket, CLIENT_EVENTS.NIGHT_KILLER_SELECT, {
       targetId: doc.session.playerId,
       signal: 'DANGEROUS',
+      submit: true,
     });
     expect(k2Sel.ok).toBe(true);
     await waitForCondition(
@@ -492,15 +520,20 @@ describe('Integration: full 8-player multi-match lifecycle (T5.2)', () => {
       expect(nonKiller.killerGrids).toHaveLength(0);
     }
 
-    // Advance KILLER_PHASE -> DOCTOR_PHASE (killerSelections wiped immediately)
+    // Advance KILLER_PHASE -> NIGHT_SLEEP (8s, KILLERS_SLEEP) -> DOCTOR_PHASE (DOCTOR_WAKE)
     clearEventBuffers(clients);
     resetRateLimits(server, clients);
     timers.triggerPhaseExpiry(roomCode);
     await Promise.all(
-      clients.map((c) => waitForSnapshot(c, (s) => s.phase === 'DOCTOR_PHASE', 'DOCTOR_PHASE')),
+      clients.map((c) => waitForSnapshot(c, (s) => s.phase === 'NIGHT_SLEEP', 'KILLER NIGHT_SLEEP')),
     );
     expect(room.night!.killerSelections).toEqual({});
     expect(room.night!.killerLockedTargetId).toBeNull();
+    expect(timers.pending.get(roomCode)?.durationMs).toBe(8_000);
+    timers.triggerPhaseExpiry(roomCode);
+    await Promise.all(
+      clients.map((c) => waitForSnapshot(c, (s) => s.phase === 'DOCTOR_PHASE', 'DOCTOR_PHASE')),
+    );
     expect(host.audioCues.map((c) => c.cueId)).toEqual(['KILLERS_SLEEP', 'DOCTOR_WAKE']);
 
     // Doctor self-save (also saves Killers' target!) + duplicate rejected
@@ -513,8 +546,12 @@ describe('Integration: full 8-player multi-match lifecycle (T5.2)', () => {
     });
     expect(docDup).toMatchObject({ ok: false, code: 'ALREADY_SUBMITTED' });
 
-    // Advance DOCTOR_PHASE -> POLICE_PHASE
+    // Advance DOCTOR_PHASE -> NIGHT_SLEEP (8s) -> POLICE_PHASE
     clearEventBuffers(clients);
+    timers.triggerPhaseExpiry(roomCode);
+    await Promise.all(
+      clients.map((c) => waitForSnapshot(c, (s) => s.phase === 'NIGHT_SLEEP', 'DOCTOR NIGHT_SLEEP')),
+    );
     timers.triggerPhaseExpiry(roomCode);
     await Promise.all(
       clients.map((c) => waitForSnapshot(c, (s) => s.phase === 'POLICE_PHASE', 'POLICE_PHASE')),
@@ -545,6 +582,10 @@ describe('Integration: full 8-player multi-match lifecycle (T5.2)', () => {
 
     // 4. Dawn resolution (saved!), Discussion, Day 1 Voting tie -> RUNOFF w/ SKIP
     clearEventBuffers(clients);
+    timers.triggerPhaseExpiry(roomCode);
+    await Promise.all(
+      clients.map((c) => waitForSnapshot(c, (s) => s.phase === 'NIGHT_SLEEP', 'POLICE NIGHT_SLEEP')),
+    );
     timers.triggerPhaseExpiry(roomCode);
     await Promise.all(
       clients.map((c) => waitForSnapshot(c, (s) => s.phase === 'DAY_ANNOUNCEMENT', 'DAY_ANNOUNCEMENT')),
@@ -652,16 +693,19 @@ describe('Integration: full 8-player multi-match lifecycle (T5.2)', () => {
     expect(deadKillerAct).toMatchObject({ ok: false, code: 'PLAYER_DEAD' });
 
     // Finish Night 2 -> v1 eliminated at dawn
-    timers.triggerPhaseExpiry(roomCode);
+    timers.triggerPhaseExpiry(roomCode); // KILLER NIGHT_SLEEP
+    timers.triggerPhaseExpiry(roomCode); // DOCTOR_PHASE
     await waitForSnapshot(doc, (s) => s.phase === 'DOCTOR_PHASE' && s.roundNumber === 2, 'Night 2 DOCTOR_PHASE');
     expect((await emitAck(doc.socket, CLIENT_EVENTS.NIGHT_DOCTOR_CONFIRM, { targetId: v2.session.playerId })).ok).toBe(true);
 
-    timers.triggerPhaseExpiry(roomCode);
+    timers.triggerPhaseExpiry(roomCode); // DOCTOR NIGHT_SLEEP
+    timers.triggerPhaseExpiry(roomCode); // POLICE_PHASE
     await waitForSnapshot(pol, (s) => s.phase === 'POLICE_PHASE' && s.roundNumber === 2, 'Night 2 POLICE_PHASE');
     expect((await emitAck(pol.socket, CLIENT_EVENTS.NIGHT_POLICE_CONFIRM, { targetId: k2.session.playerId })).ok).toBe(true);
 
     clearEventBuffers(clients);
-    timers.triggerPhaseExpiry(roomCode);
+    timers.triggerPhaseExpiry(roomCode); // POLICE NIGHT_SLEEP
+    timers.triggerPhaseExpiry(roomCode); // DAY_ANNOUNCEMENT
     await Promise.all(
       clients.map((c) => waitForSnapshot(c, (s) => s.phase === 'DAY_ANNOUNCEMENT' && s.roundNumber === 2, 'Day 2 announcement')),
     );

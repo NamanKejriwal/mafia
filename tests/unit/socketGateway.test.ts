@@ -280,10 +280,11 @@ describe('SocketGateway', () => {
     // Clear initial grid notifications
     for (const arr of killerGridsByPlayer.values()) arr.length = 0;
 
-    // Killer selects Villager with signal chip
+    // Killer selects & submits Villager with signal chip
     const kSel = await emitAck(killerEntry.socket, CLIENT_EVENTS.NIGHT_KILLER_SELECT, {
       targetId: villagerEntry.session.playerId,
       signal: 'POLICE_Q',
+      submit: true,
     });
     expect(kSel.ok).toBe(true);
     await delay(25);
@@ -317,11 +318,18 @@ describe('SocketGateway', () => {
     const activeHostSocket =
       killerEntry.session.playerId === host.session.playerId ? killerTab2 : host.socket;
 
-    // Advance to DOCTOR_PHASE -> POLICE_PHASE
+    // Advance through 8s NIGHT_SLEEP to DOCTOR_PHASE -> NIGHT_SLEEP -> POLICE_PHASE
     rateLimitNow += 2_000;
     await emitAck(activeHostSocket, CLIENT_EVENTS.HOST_PAUSE, {});
     await emitAck(activeHostSocket, CLIENT_EVENTS.HOST_FORCE_ADVANCE, {});
+    expect(room.phase).toBe('NIGHT_SLEEP');
+    await emitAck(activeHostSocket, CLIENT_EVENTS.HOST_PAUSE, {});
+    await emitAck(activeHostSocket, CLIENT_EVENTS.HOST_FORCE_ADVANCE, {});
     expect(room.phase).toBe('DOCTOR_PHASE');
+    rateLimitNow += 2_000;
+    await emitAck(activeHostSocket, CLIENT_EVENTS.HOST_PAUSE, {});
+    await emitAck(activeHostSocket, CLIENT_EVENTS.HOST_FORCE_ADVANCE, {});
+    expect(room.phase).toBe('NIGHT_SLEEP');
     await emitAck(activeHostSocket, CLIENT_EVENTS.HOST_PAUSE, {});
     await emitAck(activeHostSocket, CLIENT_EVENTS.HOST_FORCE_ADVANCE, {});
     expect(room.phase).toBe('POLICE_PHASE');
@@ -555,11 +563,15 @@ describe('SocketGateway', () => {
     const doctorEntry = players.find((p) => p.lastSnapshot?.me.role === 'DOCTOR')!;
     const nonDoctorEntry = players.find((p) => p.session.playerId !== doctorEntry.session.playerId)!;
 
-    // Advance to DOCTOR_PHASE
+    // Advance through NIGHT_SLEEP to DOCTOR_PHASE
     rateLimitNow += 2_000;
     for (const p of players) await emitAck(p.socket, CLIENT_EVENTS.ROLE_ACK, {});
     await emitAck(host.socket, CLIENT_EVENTS.HOST_PAUSE, {});
     await emitAck(host.socket, CLIENT_EVENTS.HOST_FORCE_ADVANCE, {});
+    rateLimitNow += 2_000;
+    await emitAck(host.socket, CLIENT_EVENTS.HOST_PAUSE, {});
+    await emitAck(host.socket, CLIENT_EVENTS.HOST_FORCE_ADVANCE, {});
+    expect(room.phase).toBe('NIGHT_SLEEP');
     rateLimitNow += 2_000;
     await emitAck(host.socket, CLIENT_EVENTS.HOST_PAUSE, {});
     await emitAck(host.socket, CLIENT_EVENTS.HOST_FORCE_ADVANCE, {});
@@ -570,12 +582,22 @@ describe('SocketGateway', () => {
     });
     expect(docRes.ok).toBe(true);
 
-    // Advance to POLICE_PHASE -> DAY_ANNOUNCEMENT -> DISCUSSION
+    // Advance through NIGHT_SLEEP to POLICE_PHASE -> NIGHT_SLEEP -> DAY_ANNOUNCEMENT -> DISCUSSION
     rateLimitNow += 2_000;
     await emitAck(host.socket, CLIENT_EVENTS.HOST_PAUSE, {});
     await emitAck(host.socket, CLIENT_EVENTS.HOST_FORCE_ADVANCE, {});
+    rateLimitNow += 2_000;
     await emitAck(host.socket, CLIENT_EVENTS.HOST_PAUSE, {});
     await emitAck(host.socket, CLIENT_EVENTS.HOST_FORCE_ADVANCE, {});
+    expect(room.phase).toBe('POLICE_PHASE');
+    rateLimitNow += 2_000;
+    await emitAck(host.socket, CLIENT_EVENTS.HOST_PAUSE, {});
+    await emitAck(host.socket, CLIENT_EVENTS.HOST_FORCE_ADVANCE, {});
+    expect(room.phase).toBe('NIGHT_SLEEP');
+    rateLimitNow += 2_000;
+    await emitAck(host.socket, CLIENT_EVENTS.HOST_PAUSE, {});
+    await emitAck(host.socket, CLIENT_EVENTS.HOST_FORCE_ADVANCE, {});
+    expect(room.phase).toBe('DAY_ANNOUNCEMENT');
     rateLimitNow += 2_000;
     await emitAck(host.socket, CLIENT_EVENTS.HOST_FORCE_ADVANCE, {});
     expect(room.phase).toBe('DISCUSSION');

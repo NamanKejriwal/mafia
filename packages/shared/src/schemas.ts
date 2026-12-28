@@ -111,6 +111,7 @@ export const killerSelectSchema = z
   .object({
     targetId: uuidSchema,
     signal: killerSignalSchema.optional(),
+    submit: z.boolean().optional(),
   })
   .strict();
 
@@ -139,6 +140,7 @@ export type EmptyPayload = z.infer<typeof emptyPayloadSchema>;
 export type KillerSelectPayload = {
   targetId: string;
   signal?: z.infer<typeof killerSignalSchema> | undefined;
+  submit?: boolean | undefined;
 };
 export type TargetIdPayload = z.infer<typeof targetIdSchema>;
 export type VoteConfirmPayload = z.infer<typeof voteConfirmSchema>;

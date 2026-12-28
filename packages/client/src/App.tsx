@@ -30,6 +30,7 @@ import { useGameStore } from './store/useGameStore.js';
 function isNightPhase(phase: ClientGameSnapshot['phase']): boolean {
   return (
     phase === 'NIGHT_START' ||
+    phase === 'NIGHT_SLEEP' ||
     phase === 'KILLER_PHASE' ||
     phase === 'DOCTOR_PHASE' ||
     phase === 'POLICE_PHASE' ||
@@ -67,6 +68,7 @@ export function App() {
     const detachVisibility = attachVisibilityReconnect();
     return () => {
       detachVisibility();
+      audioController.setNightAmbient(false);
       audioController.setOnAudioBlocked(null);
       void wakeLockManager.disable();
     };
@@ -97,6 +99,14 @@ export function App() {
     }
   }, [isHost, roomCode, phase]);
 
+  // Host-only subtle ambient audio during night phases (never on non-Host phones)
+  const isPaused = snapshot?.isPaused === true;
+  useEffect(() => {
+    audioController.setNightAmbient(
+      isHost && audioUnlocked && !isPaused && phase !== null && isNightPhase(phase),
+    );
+  }, [isHost, audioUnlocked, isPaused, phase]);
+
   // Proactively prompt Host to unlock speaker audio on mid-game refresh (SRS-ERR-007)
   useEffect(() => {
     if (isHost && phase !== null && isActiveMatchPhase(phase) && !audioUnlocked) {
@@ -115,6 +125,7 @@ export function App() {
     if (clearStoredSession) {
       clearSession();
     }
+    audioController.setNightAmbient(false);
     audioController.resetSeq();
     clockSync.reset();
     resetSession();
@@ -163,6 +174,7 @@ export function App() {
           />
         );
       case 'NIGHT_START':
+      case 'NIGHT_SLEEP':
       case 'NIGHT_RESOLUTION':
         return <SleepingScreen />;
       case 'KILLER_PHASE':
@@ -213,6 +225,7 @@ export function App() {
   const isOnSleepingScreen =
     snapshot !== null &&
     (snapshot.phase === 'NIGHT_START' ||
+      snapshot.phase === 'NIGHT_SLEEP' ||
       snapshot.phase === 'NIGHT_RESOLUTION' ||
       (snapshot.phase === 'KILLER_PHASE' &&
         !(snapshot.me.isAlive && snapshot.me.role === 'KILLER')) ||

@@ -361,10 +361,11 @@ describe('Integration: Demo Mode (passcode gate & server-side bots)', () => {
         return p?.isAlive && p.role !== 'KILLER';
       })!;
 
-      // Wait until bots have acted or push human tap right through socket
+      // Wait until bots have acted or push human explicit submit through socket
       const selectRes = await emitAck(host.socket, CLIENT_EVENTS.NIGHT_KILLER_SELECT, {
         targetId: nonKillerTarget,
         signal: 'DANGEROUS',
+        submit: true,
       });
       expect(selectRes.ok).toBe(true);
 
@@ -379,15 +380,23 @@ describe('Integration: Demo Mode (passcode gate & server-side bots)', () => {
         lockedGrid.selections[fellowKillerId]?.signal,
       );
 
-      // Advance KILLER_PHASE -> DOCTOR_PHASE -> POLICE_PHASE -> DAY_ANNOUNCEMENT -> DISCUSSION -> VOTING
+      // Advance KILLER_PHASE -> NIGHT_SLEEP -> DOCTOR_PHASE -> NIGHT_SLEEP -> POLICE_PHASE -> NIGHT_SLEEP -> DAY_ANNOUNCEMENT -> DISCUSSION -> VOTING
       const killerRoom = roomStore.get(roomCode)!;
       expect(killerRoom.players[humanKillerId]?.role).toBe('KILLER');
       timerScheduler.cancel(roomCode);
-      const toDoctor = advancePhaseOnTimeout(
+      const toKillerSleep = advancePhaseOnTimeout(
         killerRoom,
         killerRoom.phaseVersion,
         (killerRoom.phaseEndsAt ?? Date.now()) + 1,
       );
+      expect(toKillerSleep.ok).toBe(true);
+      const toDoctor = toKillerSleep.ok
+        ? advancePhaseOnTimeout(
+            toKillerSleep.room,
+            toKillerSleep.room.phaseVersion,
+            (toKillerSleep.room.phaseEndsAt ?? Date.now()) + 1,
+          )
+        : toKillerSleep;
       expect(toDoctor.ok).toBe(true);
       if (toDoctor.ok) {
         demoBotRunner.onRoomUpdated(toDoctor.room, (_rc, fn) => {
@@ -402,11 +411,19 @@ describe('Integration: Demo Mode (passcode gate & server-side bots)', () => {
         );
 
         const doctorRoom = roomStore.get(roomCode)!;
-        const toPolice = advancePhaseOnTimeout(
+        const toDoctorSleep = advancePhaseOnTimeout(
           doctorRoom,
           doctorRoom.phaseVersion,
           (doctorRoom.phaseEndsAt ?? Date.now()) + 1,
         );
+        expect(toDoctorSleep.ok).toBe(true);
+        const toPolice = toDoctorSleep.ok
+          ? advancePhaseOnTimeout(
+              toDoctorSleep.room,
+              toDoctorSleep.room.phaseVersion,
+              (toDoctorSleep.room.phaseEndsAt ?? Date.now()) + 1,
+            )
+          : toDoctorSleep;
         expect(toPolice.ok).toBe(true);
         if (toPolice.ok) {
           demoBotRunner.onRoomUpdated(toPolice.room, (_rc, fn) => {
@@ -421,11 +438,19 @@ describe('Integration: Demo Mode (passcode gate & server-side bots)', () => {
           );
 
           const policeRoom = roomStore.get(roomCode)!;
-          const toDay = advancePhaseOnTimeout(
+          const toPoliceSleep = advancePhaseOnTimeout(
             policeRoom,
             policeRoom.phaseVersion,
             (policeRoom.phaseEndsAt ?? Date.now()) + 1,
           );
+          expect(toPoliceSleep.ok).toBe(true);
+          const toDay = toPoliceSleep.ok
+            ? advancePhaseOnTimeout(
+                toPoliceSleep.room,
+                toPoliceSleep.room.phaseVersion,
+                (toPoliceSleep.room.phaseEndsAt ?? Date.now()) + 1,
+              )
+            : toPoliceSleep;
           expect(toDay.ok).toBe(true);
           if (toDay.ok && toDay.room.phase === 'DAY_ANNOUNCEMENT') {
             const toDiscussion = advancePhaseOnTimeout(

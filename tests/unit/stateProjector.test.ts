@@ -190,7 +190,7 @@ describe('StateProjector', () => {
     const grid = projectKillerGrid(room);
     expect(grid).toEqual({
       nightNumber: 1,
-      selections: { [k1]: { targetId: v1, signal: 'DANGEROUS' } },
+      selections: { [k1]: { targetId: v1, signal: 'DANGEROUS', submitted: false } },
       isLocked: false,
       lockedTargetId: null,
     });

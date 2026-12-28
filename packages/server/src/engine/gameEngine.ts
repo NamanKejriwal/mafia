@@ -1,6 +1,7 @@
 import {
   CONFIG_BOUNDS,
   DAY_ANNOUNCEMENT_MS,
+  NIGHT_SLEEP_MS,
   NIGHT_START_MS,
   validateGameConfig,
   type ActiveNightState,
@@ -153,7 +154,31 @@ function createNightState(nightNumber: number): ActiveNightState {
     doctorSaves: {},
     policeChecks: {},
     policeResults: {},
+    nextPhaseAfterSleep: null,
   };
+}
+
+function enterNightSleep(
+  room: RoomState,
+  effects: EngineEffects,
+  sleepCue: AudioCueId,
+  nextPhase: 'DOCTOR_PHASE' | 'POLICE_PHASE' | 'NIGHT_RESOLUTION',
+  nowMs: number,
+): void {
+  clearPauseState(room);
+  room.phase = 'NIGHT_SLEEP';
+  room.phaseVersion += 1;
+  room.phaseStartedAt = nowMs;
+  room.wakeBufferEndsAt = null;
+  room.phaseEndsAt = nowMs + NIGHT_SLEEP_MS;
+  room.updatedAt = nowMs;
+  if (room.night) {
+    room.night.nextPhaseAfterSleep = nextPhase;
+  }
+
+  emitCue(room, effects, sleepCue, nowMs);
+  effects.timerSpec = { action: 'SCHEDULE', phaseVersion: room.phaseVersion, durationMs: NIGHT_SLEEP_MS };
+  effects.snapshotAll = true;
 }
 
 function enterNightStart(room: RoomState, effects: EngineEffects, nowMs: number): void {
@@ -401,17 +426,28 @@ function advanceCurrentPhase(room: RoomState, effects: EngineEffects, nowMs: num
         room.night.killerSelections = {};
         room.night.killerLockedTargetId = null;
       }
-      emitCue(room, effects, 'KILLERS_SLEEP', nowMs);
-      enterNightRolePhase(room, effects, 'DOCTOR_PHASE', 'DOCTOR_WAKE', nowMs);
+      enterNightSleep(room, effects, 'KILLERS_SLEEP', 'DOCTOR_PHASE', nowMs);
       return;
     case 'DOCTOR_PHASE':
-      emitCue(room, effects, 'DOCTOR_SLEEP', nowMs);
-      enterNightRolePhase(room, effects, 'POLICE_PHASE', 'POLICE_WAKE', nowMs);
+      enterNightSleep(room, effects, 'DOCTOR_SLEEP', 'POLICE_PHASE', nowMs);
       return;
     case 'POLICE_PHASE':
-      emitCue(room, effects, 'POLICE_SLEEP', nowMs);
-      runNightResolution(room, effects, nowMs);
+      enterNightSleep(room, effects, 'POLICE_SLEEP', 'NIGHT_RESOLUTION', nowMs);
       return;
+    case 'NIGHT_SLEEP': {
+      const next = room.night?.nextPhaseAfterSleep ?? 'NIGHT_RESOLUTION';
+      if (room.night) {
+        room.night.nextPhaseAfterSleep = null;
+      }
+      if (next === 'DOCTOR_PHASE') {
+        enterNightRolePhase(room, effects, 'DOCTOR_PHASE', 'DOCTOR_WAKE', nowMs);
+      } else if (next === 'POLICE_PHASE') {
+        enterNightRolePhase(room, effects, 'POLICE_PHASE', 'POLICE_WAKE', nowMs);
+      } else {
+        runNightResolution(room, effects, nowMs);
+      }
+      return;
+    }
     case 'DAY_ANNOUNCEMENT':
       enterDiscussion(room, effects, nowMs);
       return;
@@ -631,6 +667,7 @@ export function killerSelect(
   room.night.killerSelections[actorId] = {
     targetId: target.id,
     signal: payload.signal ?? null,
+    submitted: payload.submit === true,
     updatedAt: nowMs,
   };
   room.updatedAt = nowMs;

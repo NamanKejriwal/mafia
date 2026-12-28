@@ -85,6 +85,7 @@ function hasSubmittedForPhase(room: Readonly<RoomState>, viewer: Readonly<Player
       );
     case 'LOBBY':
     case 'NIGHT_START':
+    case 'NIGHT_SLEEP':
     case 'NIGHT_RESOLUTION':
     case 'DAY_ANNOUNCEMENT':
     case 'DISCUSSION':
@@ -226,6 +227,7 @@ export function projectKillerGrid(room: Readonly<RoomState>): KillerGridDTO {
     selections[killerId] = {
       targetId: sel.targetId,
       signal: sel.signal,
+      submitted: sel.submitted === true,
     };
   }
 

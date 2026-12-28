@@ -241,31 +241,40 @@ export class DemoBotRunner {
     const now = this.nowFn();
     const expectedVersion = room.phaseVersion;
 
-    // Live teammate coordination: follow a human Killer's tap with TRUST_ME
+    // Live teammate coordination: match human Killer highlight/submit with TRUST_ME
     if (
       room.phase === 'KILLER_PHASE' &&
       room.night !== null &&
       room.night.killerLockedTargetId === null
     ) {
       let humanTargetId: string | null = null;
+      let humanSubmitted = false;
       for (const [selectorId, selection] of Object.entries(room.night.killerSelections)) {
         if (!record.botIds.has(selectorId)) {
           const p = room.players[selectorId];
           if (p?.isAlive && p.role === 'KILLER') {
             humanTargetId = selection.targetId;
+            humanSubmitted = selection.submitted === true;
             break;
           }
         }
       }
       if (humanTargetId !== null) {
         for (const botId of this.livingBotIdsByRole(room, record, 'KILLER')) {
-          const current = room.night.killerSelections[botId]?.targetId;
-          if (current === humanTargetId) continue;
-          const dedupKey = `${expectedVersion}:${botId}:${humanTargetId}`;
+          const current = room.night.killerSelections[botId];
+          const actionKind = humanSubmitted ? 'submit' : 'pick';
+          if (
+            current?.targetId === humanTargetId &&
+            (humanSubmitted ? current.submitted === true : true)
+          ) {
+            continue;
+          }
+          const dedupKey = `${expectedVersion}:${botId}:${actionKind}:${humanTargetId}`;
           if (record.killerFollowKeys.has(dedupKey)) continue;
           record.killerFollowKeys.add(dedupKey);
           const targetId = humanTargetId;
-          const delay = this.fastMode ? 50 : 700;
+          const shouldSubmit = humanSubmitted;
+          const delay = this.fastMode ? 50 : humanSubmitted ? 500 : 700;
           this.schedule(record, delay, () => {
             executeBotAction(code, (currentRoom, nowMs) => {
               if (
@@ -277,7 +286,12 @@ export class DemoBotRunner {
               ) {
                 return { ok: false, code: 'WRONG_PHASE', message: 'Phase changed' };
               }
-              return killerSelect(currentRoom, botId, { targetId, signal: 'TRUST_ME' }, nowMs);
+              return killerSelect(
+                currentRoom,
+                botId,
+                { targetId, signal: 'TRUST_ME', submit: shouldSubmit },
+                nowMs,
+              );
             });
           });
         }
@@ -351,16 +365,31 @@ export class DemoBotRunner {
             }
             // Respect a human Killer's active selection if they tapped first
             let targetToTap = chosenTargetId;
+            let submitFlag = true;
+            const hasLivingHumanKiller = room.playerOrder.some((id) => {
+              if (record.botIds.has(id)) return false;
+              const p = currentRoom.players[id];
+              return p?.isAlive === true && p.role === 'KILLER';
+            });
+            if (hasLivingHumanKiller) {
+              submitFlag = false;
+            }
             for (const [selectorId, sel] of Object.entries(currentRoom.night.killerSelections)) {
               if (!record.botIds.has(selectorId)) {
                 const p = currentRoom.players[selectorId];
                 if (p?.isAlive && p.role === 'KILLER') {
                   targetToTap = sel.targetId;
+                  submitFlag = sel.submitted === true;
                   break;
                 }
               }
             }
-            return killerSelect(currentRoom, botId, { targetId: targetToTap, signal }, nowMs);
+            return killerSelect(
+              currentRoom,
+              botId,
+              { targetId: targetToTap, signal, submit: submitFlag },
+              nowMs,
+            );
           });
         });
       });

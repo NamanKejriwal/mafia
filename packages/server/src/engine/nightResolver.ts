@@ -27,7 +27,7 @@ export function checkKillerUnanimity(
     const selection = Object.prototype.hasOwnProperty.call(selections, killerId)
       ? selections[killerId]
       : undefined;
-    if (!selection) {
+    if (!selection || selection.submitted !== true) {
       return null;
     }
     if (agreedTargetId === null) {
@@ -45,12 +45,16 @@ export function resolveKillerTarget(night: Readonly<ActiveNightState>): string |
     return night.killerLockedTargetId;
   }
 
+  const allSelections = Object.values(night.killerSelections);
+  const submittedSelections = allSelections.filter((sel) => sel.submitted === true);
+  const effectiveSelections = submittedSelections.length > 0 ? submittedSelections : allSelections;
+
   const counts = new Map<string, number>();
   let maxCount = 0;
   let leader: string | null = null;
   let isTie = false;
 
-  for (const selection of Object.values(night.killerSelections)) {
+  for (const selection of effectiveSelections) {
     const next = (counts.get(selection.targetId) ?? 0) + 1;
     counts.set(selection.targetId, next);
     if (next > maxCount) {

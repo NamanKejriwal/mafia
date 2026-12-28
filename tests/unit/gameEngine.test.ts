@@ -126,14 +126,14 @@ describe('GameEngine', () => {
 
     // Accept killer action during wake buffer; unanimity locks early WITHOUT shortening timer
     const targetV1 = villagers[0]!;
-    const ks1 = killerSelect(room, killers[0]!, { targetId: targetV1, signal: 'POLICE_Q' }, now + 1_000);
+    const ks1 = killerSelect(room, killers[0]!, { targetId: targetV1, signal: 'POLICE_Q', submit: true }, now + 1_000);
     expect(ks1.ok).toBe(true);
     if (!ks1.ok) return;
     expect(ks1.effects.killerGridBroadcast).toBe(true);
     expect(room.night!.killerLockedTargetId).toBeNull();
 
     const savedPhaseEndsAt = room.phaseEndsAt;
-    const ks2 = killerSelect(room, killers[1]!, { targetId: targetV1 }, now + 6_000);
+    const ks2 = killerSelect(room, killers[1]!, { targetId: targetV1, submit: true }, now + 6_000);
     expect(ks2.ok).toBe(true);
     expect(room.night!.killerLockedTargetId).toBe(targetV1);
     expect(room.phaseEndsAt).toBe(savedPhaseEndsAt); // fixed clock preserved
@@ -142,21 +142,33 @@ describe('GameEngine', () => {
     const ksLate = killerSelect(room, killers[0]!, { targetId: villagers[1]! }, now + 7_000);
     expect(ksLate).toMatchObject({ ok: false, code: 'ALREADY_SUBMITTED' });
 
-    // KILLER_PHASE timeout commits target and wipes killerSelections & killerLockedTargetId
+    // KILLER_PHASE timeout commits target, wipes selections, enters 8s NIGHT_SLEEP with KILLERS_SLEEP
     now = savedPhaseEndsAt!;
+    const toKillerSleep = advancePhaseOnTimeout(room, room.phaseVersion, now);
+    expect(toKillerSleep.ok).toBe(true);
+    if (!toKillerSleep.ok) return;
+    expect(room.phase).toBe('NIGHT_SLEEP');
+    expect(room.night!.resolvedKillerTargetId).toBe(targetV1);
+    expect(room.night!.killerSelections).toEqual({});
+    expect(room.night!.killerLockedTargetId).toBeNull();
+    expect(toKillerSleep.effects.timerSpec).toEqual({
+      action: 'SCHEDULE',
+      phaseVersion: room.phaseVersion,
+      durationMs: 8_000,
+    });
+    expect(toKillerSleep.effects.audioCues.map((c) => c.cueId)).toEqual(['KILLERS_SLEEP']);
+
+    now = room.phaseEndsAt!;
     const toDoctor = advancePhaseOnTimeout(room, room.phaseVersion, now);
     expect(toDoctor.ok).toBe(true);
     if (!toDoctor.ok) return;
     expect(room.phase).toBe('DOCTOR_PHASE');
-    expect(room.night!.resolvedKillerTargetId).toBe(targetV1);
-    expect(room.night!.killerSelections).toEqual({});
-    expect(room.night!.killerLockedTargetId).toBeNull();
     expect(toDoctor.effects.timerSpec).toEqual({
       action: 'SCHEDULE',
       phaseVersion: room.phaseVersion,
       durationMs: 35_000,
     });
-    expect(toDoctor.effects.audioCues.map((c) => c.cueId)).toEqual(['KILLERS_SLEEP', 'DOCTOR_WAKE']);
+    expect(toDoctor.effects.audioCues.map((c) => c.cueId)).toEqual(['DOCTOR_WAKE']);
 
     // Doctor self-save succeeds; duplicate rejected
     const docSave = doctorConfirm(room, doctors[0]!, doctors[0]!, now + 8_000);
@@ -166,13 +178,20 @@ describe('GameEngine', () => {
       code: 'ALREADY_SUBMITTED',
     });
 
-    // DOCTOR_PHASE -> POLICE_PHASE
+    // DOCTOR_PHASE -> NIGHT_SLEEP (8s) -> POLICE_PHASE
+    now = room.phaseEndsAt!;
+    const toDoctorSleep = advancePhaseOnTimeout(room, room.phaseVersion, now);
+    expect(toDoctorSleep.ok).toBe(true);
+    if (!toDoctorSleep.ok) return;
+    expect(room.phase).toBe('NIGHT_SLEEP');
+    expect(toDoctorSleep.effects.audioCues.map((c) => c.cueId)).toEqual(['DOCTOR_SLEEP']);
+
     now = room.phaseEndsAt!;
     const toPolice = advancePhaseOnTimeout(room, room.phaseVersion, now);
     expect(toPolice.ok).toBe(true);
     if (!toPolice.ok) return;
     expect(room.phase).toBe('POLICE_PHASE');
-    expect(toPolice.effects.audioCues.map((c) => c.cueId)).toEqual(['DOCTOR_SLEEP', 'POLICE_WAKE']);
+    expect(toPolice.effects.audioCues.map((c) => c.cueId)).toEqual(['POLICE_WAKE']);
 
     // Police self-check rejected
     expect(policeConfirm(room, police[0]!, police[0]!, now + 2_000)).toMatchObject({
@@ -194,7 +213,14 @@ describe('GameEngine', () => {
       },
     });
 
-    // POLICE_PHASE -> NIGHT_RESOLUTION -> DAY_ANNOUNCEMENT (targetV1 eliminated)
+    // POLICE_PHASE -> NIGHT_SLEEP (8s) -> DAY_ANNOUNCEMENT (targetV1 eliminated)
+    now = room.phaseEndsAt!;
+    const toPoliceSleep = advancePhaseOnTimeout(room, room.phaseVersion, now);
+    expect(toPoliceSleep.ok).toBe(true);
+    if (!toPoliceSleep.ok) return;
+    expect(room.phase).toBe('NIGHT_SLEEP');
+    expect(toPoliceSleep.effects.audioCues.map((c) => c.cueId)).toEqual(['POLICE_SLEEP']);
+
     now = room.phaseEndsAt!;
     const toDawn = advancePhaseOnTimeout(room, room.phaseVersion, now);
     expect(toDawn.ok).toBe(true);
@@ -209,11 +235,10 @@ describe('GameEngine', () => {
       durationMs: DAY_ANNOUNCEMENT_MS,
     });
     expect(toDawn.effects.audioCues.map((c) => c.cueId)).toEqual([
-      'POLICE_SLEEP',
       'DAWN_WAKE',
       'PLAYER_ELIMINATED_NIGHT',
     ]);
-    expect(toDawn.effects.audioCues[2]!.playerName).toBe(room.players[targetV1]!.displayName);
+    expect(toDawn.effects.audioCues[1]!.playerName).toBe(room.players[targetV1]!.displayName);
 
     // DAY_ANNOUNCEMENT -> DISCUSSION -> Host ends early -> VOTING
     now += DAY_ANNOUNCEMENT_MS;
@@ -321,6 +346,13 @@ describe('GameEngine', () => {
     );
     let now = room.phaseEndsAt!;
 
+    const toKillerSleep = advancePhaseOnTimeout(room, room.phaseVersion, now);
+    expect(toKillerSleep.ok).toBe(true);
+    if (!toKillerSleep.ok) return;
+    expect(room.phase).toBe('NIGHT_SLEEP');
+    expect(toKillerSleep.effects.audioCues.map((c) => c.cueId)).toEqual(['KILLERS_SLEEP']);
+    now = room.phaseEndsAt!;
+
     const toDoc = advancePhaseOnTimeout(room, room.phaseVersion, now);
     expect(toDoc.ok).toBe(true);
     if (!toDoc.ok) return;
@@ -330,9 +362,16 @@ describe('GameEngine', () => {
       phaseVersion: room.phaseVersion,
       durationMs: 35_000,
     });
-    expect(toDoc.effects.audioCues.map((c) => c.cueId)).toEqual(['KILLERS_SLEEP', 'DOCTOR_WAKE']);
+    expect(toDoc.effects.audioCues.map((c) => c.cueId)).toEqual(['DOCTOR_WAKE']);
 
     now = room.phaseEndsAt!;
+    const toDocSleep = advancePhaseOnTimeout(room, room.phaseVersion, now);
+    expect(toDocSleep.ok).toBe(true);
+    if (!toDocSleep.ok) return;
+    expect(room.phase).toBe('NIGHT_SLEEP');
+    expect(toDocSleep.effects.audioCues.map((c) => c.cueId)).toEqual(['DOCTOR_SLEEP']);
+    now = room.phaseEndsAt!;
+
     const toPol = advancePhaseOnTimeout(room, room.phaseVersion, now);
     expect(toPol.ok).toBe(true);
     if (!toPol.ok) return;
@@ -342,15 +381,21 @@ describe('GameEngine', () => {
       phaseVersion: room.phaseVersion,
       durationMs: 35_000,
     });
-    expect(toPol.effects.audioCues.map((c) => c.cueId)).toEqual(['DOCTOR_SLEEP', 'POLICE_WAKE']);
+    expect(toPol.effects.audioCues.map((c) => c.cueId)).toEqual(['POLICE_WAKE']);
 
     now = room.phaseEndsAt!;
+    const toPolSleep = advancePhaseOnTimeout(room, room.phaseVersion, now);
+    expect(toPolSleep.ok).toBe(true);
+    if (!toPolSleep.ok) return;
+    expect(room.phase).toBe('NIGHT_SLEEP');
+    expect(toPolSleep.effects.audioCues.map((c) => c.cueId)).toEqual(['POLICE_SLEEP']);
+    now = room.phaseEndsAt!;
+
     const toDawn = advancePhaseOnTimeout(room, room.phaseVersion, now);
     expect(toDawn.ok).toBe(true);
     if (!toDawn.ok) return;
     expect(room.phase).toBe('DAY_ANNOUNCEMENT');
     expect(toDawn.effects.audioCues.map((c) => c.cueId)).toEqual([
-      'POLICE_SLEEP',
       'DAWN_WAKE',
       'NOBODY_DIED',
     ]);
@@ -359,6 +404,11 @@ describe('GameEngine', () => {
   it('triggers MAFIA win at dawn parity and emits MAFIA_WINS cue', () => {
     const room = makeNightRoom(['KILLER', 'VILLAGER', 'VILLAGER'], 'POLICE_PHASE');
     room.night!.resolvedKillerTargetId = makePlayerId(2);
+    const sleep = advancePhaseOnTimeout(room, room.phaseVersion, room.phaseEndsAt!);
+    expect(sleep.ok).toBe(true);
+    if (!sleep.ok) return;
+    expect(room.phase).toBe('NIGHT_SLEEP');
+    expect(sleep.effects.audioCues.map((c) => c.cueId)).toEqual(['POLICE_SLEEP']);
     const res = advancePhaseOnTimeout(room, room.phaseVersion, room.phaseEndsAt!);
     expect(res.ok).toBe(true);
     if (!res.ok) return;
@@ -367,7 +417,7 @@ describe('GameEngine', () => {
     expect(room.night).toBeNull();
     expect(room.vote).toBeNull();
     expect(res.effects.timerSpec).toEqual({ action: 'CANCEL', phaseVersion: room.phaseVersion });
-    expect(res.effects.audioCues.map((c) => c.cueId)).toEqual(['POLICE_SLEEP', 'MAFIA_WINS']);
+    expect(res.effects.audioCues.map((c) => c.cueId)).toEqual(['MAFIA_WINS']);
     expect(res.effects.killersLeave).toContain(makePlayerId(1));
   });
 
@@ -478,11 +528,14 @@ describe('GameEngine', () => {
       durationMs: originalEndsAt - (DEFAULT_FIXTURE_NOW + 2_000),
     });
 
-    // Force advance works when paused
+    // Force advance works when paused (advances into NIGHT_SLEEP, then DOCTOR_PHASE)
     pauseGame(room, hostId, resumeNow + 1_000);
     const forced = forceAdvance(room, hostId, resumeNow + 2_000);
     expect(forced.ok).toBe(true);
     expect(room.isPaused).toBe(false);
+    expect(room.phase).toBe('NIGHT_SLEEP');
+    pauseGame(room, hostId, resumeNow + 2_500);
+    expect(forceAdvance(room, hostId, resumeNow + 3_000).ok).toBe(true);
     expect(room.phase).toBe('DOCTOR_PHASE');
 
     // Kick player while paused in active game (kicking Doctor leaves game running)
@@ -538,9 +591,9 @@ describe('GameEngine', () => {
       'KILLER_PHASE',
     );
     nightRoom.night!.killerSelections = {
-      [k1]: { targetId: v1, signal: null, updatedAt: DEFAULT_FIXTURE_NOW },
-      [k2]: { targetId: v2, signal: 'DANGEROUS', updatedAt: DEFAULT_FIXTURE_NOW },
-      [k3]: { targetId: v1, signal: null, updatedAt: DEFAULT_FIXTURE_NOW },
+      [k1]: { targetId: v1, signal: null, submitted: true, updatedAt: DEFAULT_FIXTURE_NOW },
+      [k2]: { targetId: v2, signal: 'DANGEROUS', submitted: true, updatedAt: DEFAULT_FIXTURE_NOW },
+      [k3]: { targetId: v1, signal: null, submitted: true, updatedAt: DEFAULT_FIXTURE_NOW },
     };
     nightRoom.night!.doctorSaves = { [d1]: v1 };
     nightRoom.night!.policeChecks = { [p1]: k2 };
@@ -713,6 +766,9 @@ describe('GameEngine', () => {
     pauseGame(docRoom, k1, now);
     expect(doctorConfirm(docRoom, d1, k1, now)).toMatchObject({ ok: false, code: 'WRONG_PHASE' });
     expect(forceAdvance(docRoom, k1, now).ok).toBe(true);
+    expect(docRoom.phase).toBe('NIGHT_SLEEP');
+    pauseGame(docRoom, k1, now + 50);
+    expect(forceAdvance(docRoom, k1, now + 100).ok).toBe(true);
     expect(docRoom.phase).toBe('POLICE_PHASE');
 
     expect(policeConfirm(docRoom, makePlayerId(99), k1, now)).toMatchObject({ ok: false, code: 'UNAUTHORIZED' });
@@ -828,13 +884,28 @@ describe('GameEngine', () => {
 
     let now = room.phaseEndsAt!;
     expect(advancePhaseOnTimeout(room, room.phaseVersion, now).ok).toBe(true);
-    expect(room.phase).toBe('DOCTOR_PHASE');
+    expect(room.phase).toBe('NIGHT_SLEEP');
     expect(room.night!.resolvedKillerTargetId).toBeNull();
     expect(room.night!.killerSelections).toEqual({});
 
     now = room.phaseEndsAt!;
     expect(advancePhaseOnTimeout(room, room.phaseVersion, now).ok).toBe(true);
+    expect(room.phase).toBe('DOCTOR_PHASE');
+
+    now = room.phaseEndsAt!;
+    expect(advancePhaseOnTimeout(room, room.phaseVersion, now).ok).toBe(true);
+    expect(room.phase).toBe('NIGHT_SLEEP');
+
+    now = room.phaseEndsAt!;
+    expect(advancePhaseOnTimeout(room, room.phaseVersion, now).ok).toBe(true);
     expect(room.phase).toBe('POLICE_PHASE');
+
+    now = room.phaseEndsAt!;
+    const polSleep = advancePhaseOnTimeout(room, room.phaseVersion, now);
+    expect(polSleep.ok).toBe(true);
+    if (!polSleep.ok) return;
+    expect(room.phase).toBe('NIGHT_SLEEP');
+    expect(polSleep.effects.audioCues.map((c) => c.cueId)).toEqual(['POLICE_SLEEP']);
 
     now = room.phaseEndsAt!;
     const dawn = advancePhaseOnTimeout(room, room.phaseVersion, now);
@@ -842,7 +913,6 @@ describe('GameEngine', () => {
     if (!dawn.ok) return;
     expect(room.phase).toBe('DAY_ANNOUNCEMENT');
     expect(dawn.effects.audioCues.map((c) => c.cueId)).toEqual([
-      'POLICE_SLEEP',
       'DAWN_WAKE',
       'NOBODY_DIED',
     ]);
@@ -862,10 +932,14 @@ describe('GameEngine', () => {
     // Only Doctor 1 submits; Doctor 2 times out
     expect(doctorConfirm(room, d1, v1, DEFAULT_FIXTURE_NOW + 6_000).ok).toBe(true);
     expect(advancePhaseOnTimeout(room, room.phaseVersion, room.phaseEndsAt!).ok).toBe(true);
+    expect(room.phase).toBe('NIGHT_SLEEP');
+    expect(advancePhaseOnTimeout(room, room.phaseVersion, room.phaseEndsAt!).ok).toBe(true);
     expect(room.phase).toBe('POLICE_PHASE');
 
     // Only Police 1 submits; Police 2 times out
     expect(policeConfirm(room, p1, k1, room.phaseStartedAt! + 6_000).ok).toBe(true);
+    expect(advancePhaseOnTimeout(room, room.phaseVersion, room.phaseEndsAt!).ok).toBe(true);
+    expect(room.phase).toBe('NIGHT_SLEEP');
     const dawn = advancePhaseOnTimeout(room, room.phaseVersion, room.phaseEndsAt!);
     expect(dawn.ok).toBe(true);
     if (!dawn.ok) return;

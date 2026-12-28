@@ -315,14 +315,17 @@ describe('Integration: reconnect, dead-role timing, offline killer, host auto-pa
     await waitForSnapshot(k1, (s) => s.phase === 'KILLER_PHASE', 'N1 KILLER_PHASE');
     expect((await emitAck(k1.socket, CLIENT_EVENTS.NIGHT_KILLER_SELECT, { targetId: doc.session.playerId })).ok).toBe(true);
 
-    timers.triggerPhaseExpiry(roomCode);
+    timers.triggerPhaseExpiry(roomCode); // KILLER NIGHT_SLEEP
+    timers.triggerPhaseExpiry(roomCode); // DOCTOR_PHASE
     await waitForSnapshot(doc, (s) => s.phase === 'DOCTOR_PHASE', 'N1 DOCTOR_PHASE');
     expect((await emitAck(doc.socket, CLIENT_EVENTS.NIGHT_DOCTOR_CONFIRM, { targetId: villagers[0]!.session.playerId })).ok).toBe(true);
 
-    timers.triggerPhaseExpiry(roomCode);
+    timers.triggerPhaseExpiry(roomCode); // DOCTOR NIGHT_SLEEP
+    timers.triggerPhaseExpiry(roomCode); // POLICE_PHASE
     await waitForSnapshot(pol, (s) => s.phase === 'POLICE_PHASE', 'N1 POLICE_PHASE');
 
-    timers.triggerPhaseExpiry(roomCode);
+    timers.triggerPhaseExpiry(roomCode); // POLICE NIGHT_SLEEP
+    timers.triggerPhaseExpiry(roomCode); // DAY_ANNOUNCEMENT
     await waitForSnapshot(host, (s) => s.phase === 'DAY_ANNOUNCEMENT', 'Day 1 announcement');
     expect(room.players[doc.session.playerId]!.isAlive).toBe(false);
 
@@ -354,19 +357,22 @@ describe('Integration: reconnect, dead-role timing, offline killer, host auto-pa
     timers.triggerPhaseExpiry(roomCode);
     await waitForSnapshot(host, (s) => s.phase === 'KILLER_PHASE' && s.roundNumber === 2, 'N2 KILLER_PHASE');
 
-    timers.triggerPhaseExpiry(roomCode);
+    timers.triggerPhaseExpiry(roomCode); // KILLER NIGHT_SLEEP
+    timers.triggerPhaseExpiry(roomCode); // DOCTOR_PHASE
     await waitForSnapshot(host, (s) => s.phase === 'DOCTOR_PHASE' && s.roundNumber === 2, 'N2 DOCTOR_PHASE');
     expect(room.phaseEndsAt! - room.phaseStartedAt!).toBe(35_000);
     expect(room.wakeBufferEndsAt! - room.phaseStartedAt!).toBe(5_000);
     expect(timers.history.find((h) => h.phaseVersion === room.phaseVersion)?.durationMs).toBe(35_000);
 
-    timers.triggerPhaseExpiry(roomCode);
+    timers.triggerPhaseExpiry(roomCode); // DOCTOR NIGHT_SLEEP
+    timers.triggerPhaseExpiry(roomCode); // POLICE_PHASE
     await waitForSnapshot(host, (s) => s.phase === 'POLICE_PHASE' && s.roundNumber === 2, 'N2 POLICE_PHASE');
     expect(room.phaseEndsAt! - room.phaseStartedAt!).toBe(35_000);
     expect(room.wakeBufferEndsAt! - room.phaseStartedAt!).toBe(5_000);
     expect(timers.history.find((h) => h.phaseVersion === room.phaseVersion)?.durationMs).toBe(35_000);
 
-    timers.triggerPhaseExpiry(roomCode);
+    timers.triggerPhaseExpiry(roomCode); // POLICE NIGHT_SLEEP
+    timers.triggerPhaseExpiry(roomCode); // DAY_ANNOUNCEMENT
     await waitForSnapshot(host, (s) => s.phase === 'DAY_ANNOUNCEMENT' && s.roundNumber === 2, 'Day 2 announcement');
     await delay(20);
 
@@ -408,7 +414,7 @@ describe('Integration: reconnect, dead-role timing, offline killer, host auto-pa
     // 1) Killer disconnects mid-KILLER_PHASE and reconnects
     timers.triggerPhaseExpiry(roomCode);
     await waitForSnapshot(k1, (s) => s.phase === 'KILLER_PHASE', 'KILLER_PHASE');
-    expect((await emitAck(k1.socket, CLIENT_EVENTS.NIGHT_KILLER_SELECT, { targetId: v1.session.playerId })).ok).toBe(true);
+    expect((await emitAck(k1.socket, CLIENT_EVENTS.NIGHT_KILLER_SELECT, { targetId: v1.session.playerId, submit: true })).ok).toBe(true);
     k1.socket.disconnect();
     await waitForCondition(() => !room.players[k1.session.playerId]!.isConnected, 'k1 disconnected');
 
@@ -435,12 +441,14 @@ describe('Integration: reconnect, dead-role timing, offline killer, host auto-pa
 
     // 2) Police submits check, disconnects mid-POLICE_PHASE, reconnects and re-receives private result
     const hostAfterKiller = host === k1 ? k1Recon : host;
+    timers.triggerPhaseExpiry(roomCode); // KILLER NIGHT_SLEEP
     timers.triggerPhaseExpiry(roomCode); // DOCTOR_PHASE
     await waitForSnapshot(hostAfterKiller, (s) => s.phase === 'DOCTOR_PHASE', 'DOCTOR_PHASE');
     // Save v1 so game continues to voting
     const doc = clients.find((c) => c.lastSnapshot!.me.role === 'DOCTOR')!;
     expect((await emitAck(doc.socket, CLIENT_EVENTS.NIGHT_DOCTOR_CONFIRM, { targetId: v1.session.playerId })).ok).toBe(true);
 
+    timers.triggerPhaseExpiry(roomCode); // DOCTOR NIGHT_SLEEP
     timers.triggerPhaseExpiry(roomCode); // POLICE_PHASE
     await waitForSnapshot(pol, (s) => s.phase === 'POLICE_PHASE', 'POLICE_PHASE');
     expect((await emitAck(pol.socket, CLIENT_EVENTS.NIGHT_POLICE_CONFIRM, { targetId: k1.session.playerId })).ok).toBe(true);
@@ -464,6 +472,7 @@ describe('Integration: reconnect, dead-role timing, offline killer, host auto-pa
     expect(polSnap.me.hasSubmittedCurrentAction).toBe(true);
 
     // 3) Living player disconnects mid-VOTING, reconnects, recovers state + accurate phaseEndsAt, and casts vote
+    timers.triggerPhaseExpiry(roomCode); // POLICE NIGHT_SLEEP
     timers.triggerPhaseExpiry(roomCode); // DAY_ANNOUNCEMENT
     timers.triggerPhaseExpiry(roomCode); // DISCUSSION
     resetRateLimits(server, clients);
@@ -568,12 +577,12 @@ describe('Integration: reconnect, dead-role timing, offline killer, host auto-pa
     timers.triggerPhaseExpiry(r1.roomCode);
     await waitForSnapshot(k1, (s) => s.phase === 'KILLER_PHASE', 'R1 N1 KILLER_PHASE');
 
-    expect((await emitAck(k1.socket, CLIENT_EVENTS.NIGHT_KILLER_SELECT, { targetId: v1.session.playerId })).ok).toBe(true);
+    expect((await emitAck(k1.socket, CLIENT_EVENTS.NIGHT_KILLER_SELECT, { targetId: v1.session.playerId, submit: true })).ok).toBe(true);
     k1.socket.disconnect();
     await waitForCondition(() => !room1.players[k1.session.playerId]!.isConnected, 'k1 offline');
 
     k2.killerGrids.length = 0;
-    expect((await emitAck(k2.socket, CLIENT_EVENTS.NIGHT_KILLER_SELECT, { targetId: v2.session.playerId })).ok).toBe(true);
+    expect((await emitAck(k2.socket, CLIENT_EVENTS.NIGHT_KILLER_SELECT, { targetId: v2.session.playerId, submit: true })).ok).toBe(true);
     await waitForCondition(() => k2.killerGrids.length >= 1, 'k2 grid after split tap');
     expect(k2.killerGrids[k2.killerGrids.length - 1]).toMatchObject({
       isLocked: false,
@@ -582,8 +591,11 @@ describe('Integration: reconnect, dead-role timing, offline killer, host auto-pa
 
     // Advance Night 1 to dawn -> 1v1 tie = NOBODY_DIED
     r1.host.audioCues.length = 0;
+    timers.triggerPhaseExpiry(r1.roomCode); // KILLER NIGHT_SLEEP
     timers.triggerPhaseExpiry(r1.roomCode); // DOCTOR_PHASE
+    timers.triggerPhaseExpiry(r1.roomCode); // DOCTOR NIGHT_SLEEP
     timers.triggerPhaseExpiry(r1.roomCode); // POLICE_PHASE
+    timers.triggerPhaseExpiry(r1.roomCode); // POLICE NIGHT_SLEEP
     timers.triggerPhaseExpiry(r1.roomCode); // DAY_ANNOUNCEMENT
     await waitForSnapshot(r1.host, (s) => s.phase === 'DAY_ANNOUNCEMENT', 'R1 Day 1 announcement');
     await waitForCondition(
@@ -635,9 +647,12 @@ describe('Integration: reconnect, dead-role timing, offline killer, host auto-pa
     r2k1.socket.disconnect();
     await waitForCondition(() => !room2.players[r2k1.session.playerId]!.isConnected, 'r2k1 offline');
 
-    expect((await emitAck(r2k2.socket, CLIENT_EVENTS.NIGHT_KILLER_SELECT, { targetId: targetA.session.playerId })).ok).toBe(true);
+    expect((await emitAck(r2k2.socket, CLIENT_EVENTS.NIGHT_KILLER_SELECT, { targetId: targetA.session.playerId, submit: true })).ok).toBe(true);
+    timers.triggerPhaseExpiry(r2.roomCode); // KILLER NIGHT_SLEEP
     timers.triggerPhaseExpiry(r2.roomCode); // DOCTOR_PHASE
+    timers.triggerPhaseExpiry(r2.roomCode); // DOCTOR NIGHT_SLEEP
     timers.triggerPhaseExpiry(r2.roomCode); // POLICE_PHASE
+    timers.triggerPhaseExpiry(r2.roomCode); // POLICE NIGHT_SLEEP
     timers.triggerPhaseExpiry(r2.roomCode); // DAY_ANNOUNCEMENT
 
     await waitForSnapshot(targetA, (s) => s.phase === 'DAY_ANNOUNCEMENT', 'R2 Day 1 announcement');

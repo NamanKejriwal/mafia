@@ -34,6 +34,9 @@ export interface AudioControllerDeps {
   preloadUrl(url: string): void;
   speak(text: string, volume: number, onEnd: () => void, onError: () => void): void;
   cancelSpeech(): void;
+  unlockContext?(): Promise<void>;
+  setNightAmbient?(active: boolean, volume: number): void;
+  setAmbientDucked?(ducked: boolean): void;
 }
 
 function isNotAllowedError(err: unknown): boolean {
@@ -43,6 +46,133 @@ function isNotAllowedError(err: unknown): boolean {
 
 function createBrowserAudioDeps(): AudioControllerDeps {
   const cache = new Map<string, HTMLAudioElement>();
+  let sharedCtx: AudioContext | null = null;
+  let ambientGain: GainNode | null = null;
+  let ambientStopTimer: number | null = null;
+  let ambientActive = false;
+  let ambientDucked = false;
+  let ambientVolume = 0.85;
+  let ambientSources: Array<{ stop(): void; disconnect(): void }> = [];
+
+  const getAudioContextCtor = (): typeof AudioContext | undefined => {
+    if (typeof window === 'undefined') return undefined;
+    return (
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+    );
+  };
+
+  const ensureAudioContext = (): AudioContext | null => {
+    const Ctor = getAudioContextCtor();
+    if (!Ctor) return null;
+    if (!sharedCtx || sharedCtx.state === 'closed') {
+      sharedCtx = new Ctor();
+    }
+    return sharedCtx;
+  };
+
+  const computeAmbientTarget = (): number => {
+    if (!ambientActive) return 0.0001;
+    const base = ambientDucked ? 0.06 : 0.22;
+    return Math.max(0.0001, base * Math.max(0, Math.min(1, ambientVolume)));
+  };
+
+  const stopAmbientNodes = (): void => {
+    for (const node of ambientSources) {
+      try {
+        node.stop();
+      } catch {
+        // Ignore already-stopped nodes
+      }
+      try {
+        node.disconnect();
+      } catch {
+        // Ignore disconnect errors
+      }
+    }
+    ambientSources = [];
+    if (ambientGain) {
+      try {
+        ambientGain.disconnect();
+      } catch {
+        // Ignore disconnect errors
+      }
+      ambientGain = null;
+    }
+  };
+
+  const startAmbientNodes = (): void => {
+    const ctx = ensureAudioContext();
+    if (!ctx || ctx.state !== 'running') return;
+    if (ambientStopTimer !== null) {
+      window.clearTimeout(ambientStopTimer);
+      ambientStopTimer = null;
+    }
+    if (ambientGain && ambientSources.length > 0) {
+      ambientGain.gain.setTargetAtTime(computeAmbientTarget(), ctx.currentTime, 0.25);
+      return;
+    }
+
+    const masterGain = ctx.createGain();
+    masterGain.gain.setValueAtTime(0.0001, ctx.currentTime);
+    masterGain.connect(ctx.destination);
+    ambientGain = masterGain;
+
+    // 4-second click-free warm brown/pink noise loop through 280 Hz low-pass filter
+    const sampleRate = ctx.sampleRate;
+    const length = sampleRate * 4;
+    const buffer = ctx.createBuffer(1, length, sampleRate);
+    const data = buffer.getChannelData(0);
+    let lastOut = 0;
+    for (let i = 0; i < length; i += 1) {
+      const white = Math.random() * 2 - 1;
+      lastOut = (lastOut + 0.02 * white) / 1.02;
+      data[i] = lastOut * 2.2;
+    }
+    const fadeSamples = Math.min(Math.floor(sampleRate * 0.25), Math.floor(length / 4));
+    for (let i = 0; i < fadeSamples; i += 1) {
+      const t = i / fadeSamples;
+      data[i] = (data[i] ?? 0) * t + (data[length - fadeSamples + i] ?? 0) * (1 - t);
+    }
+
+    const noiseSrc = ctx.createBufferSource();
+    noiseSrc.buffer = buffer;
+    noiseSrc.loop = true;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(280, ctx.currentTime);
+    filter.Q.setValueAtTime(0.7, ctx.currentTime);
+
+    const noiseGain = ctx.createGain();
+    noiseGain.gain.setValueAtTime(0.55, ctx.currentTime);
+    noiseSrc.connect(filter);
+    filter.connect(noiseGain);
+    noiseGain.connect(masterGain);
+
+    // Subtle dark-room fifth drone (A2 + E3)
+    const osc1 = ctx.createOscillator();
+    osc1.type = 'sine';
+    osc1.frequency.setValueAtTime(110, ctx.currentTime);
+    const osc1Gain = ctx.createGain();
+    osc1Gain.gain.setValueAtTime(0.11, ctx.currentTime);
+    osc1.connect(osc1Gain);
+    osc1Gain.connect(masterGain);
+
+    const osc2 = ctx.createOscillator();
+    osc2.type = 'sine';
+    osc2.frequency.setValueAtTime(164.81, ctx.currentTime);
+    const osc2Gain = ctx.createGain();
+    osc2Gain.gain.setValueAtTime(0.06, ctx.currentTime);
+    osc2.connect(osc2Gain);
+    osc2Gain.connect(masterGain);
+
+    noiseSrc.start();
+    osc1.start();
+    osc2.start();
+    ambientSources = [noiseSrc, osc1, osc2];
+    masterGain.gain.setTargetAtTime(computeAmbientTarget(), ctx.currentTime, 0.5);
+  };
 
   const getElement = (url: string): HTMLAudioElement => {
     const existing = cache.get(url);
@@ -138,6 +268,58 @@ function createBrowserAudioDeps(): AudioControllerDeps {
         // Ignore cancel failures
       }
     },
+
+    unlockContext: async () => {
+      try {
+        const ctx = ensureAudioContext();
+        if (ctx && ctx.state === 'suspended') {
+          await ctx.resume();
+        }
+      } catch {
+        // Ignore AudioContext resume errors in restricted browsers
+      }
+    },
+
+    setNightAmbient: (active, volume) => {
+      ambientActive = active;
+      ambientVolume = volume;
+      const ctx = sharedCtx;
+      if (active) {
+        if (ctx && ctx.state === 'suspended') {
+          void ctx.resume().then(() => {
+            if (ambientActive) startAmbientNodes();
+          }).catch(() => {});
+          return;
+        }
+        startAmbientNodes();
+        return;
+      }
+      if (ambientGain && ctx && ctx.state === 'running') {
+        ambientGain.gain.setTargetAtTime(0.0001, ctx.currentTime, 0.12);
+        if (ambientStopTimer !== null) {
+          window.clearTimeout(ambientStopTimer);
+        }
+        ambientStopTimer = window.setTimeout(() => {
+          ambientStopTimer = null;
+          if (!ambientActive) {
+            stopAmbientNodes();
+          }
+        }, 400);
+      } else {
+        stopAmbientNodes();
+      }
+    },
+
+    setAmbientDucked: (ducked) => {
+      ambientDucked = ducked;
+      if (ambientGain && sharedCtx && sharedCtx.state === 'running' && ambientActive) {
+        ambientGain.gain.setTargetAtTime(
+          computeAmbientTarget(),
+          sharedCtx.currentTime,
+          ducked ? 0.08 : 0.2,
+        );
+      }
+    },
   };
 }
 
@@ -147,6 +329,7 @@ export class AudioController {
   private volume = 0.85;
   private chimeEnabled = true;
   private unlocked = false;
+  private ambientActive = false;
   private highestSeenSeq = 0;
   private queue: AudioCueDTO[] = [];
   private processing = false;
@@ -161,14 +344,26 @@ export class AudioController {
     this.isHost = isHost;
     if (!isHost) {
       this.clearQueue();
+      this.ambientActive = false;
+      this.deps.setNightAmbient?.(false, this.volume);
     } else if (!this.preloaded) {
       this.preloadClips();
     }
   }
 
+  setNightAmbient(active: boolean): void {
+    const next = this.isHost && active;
+    if (this.ambientActive === next) return;
+    this.ambientActive = next;
+    this.deps.setNightAmbient?.(next, this.volume);
+  }
+
   setVolume(volume: number): void {
     if (!Number.isFinite(volume)) return;
     this.volume = Math.max(0, Math.min(1, volume));
+    if (this.ambientActive && this.isHost) {
+      this.deps.setNightAmbient?.(true, this.volume);
+    }
   }
 
   setChimeEnabled(enabled: boolean): void {
@@ -193,9 +388,13 @@ export class AudioController {
 
   async unlockAudio(): Promise<boolean> {
     try {
+      await this.deps.unlockContext?.();
       await this.deps.playClip(CHIME_URL, this.volume);
       this.unlocked = true;
       this.onAudioBlocked?.(false);
+      if (this.ambientActive && this.isHost) {
+        this.deps.setNightAmbient?.(true, this.volume);
+      }
       return true;
     } catch (err) {
       if (isNotAllowedError(err)) {
@@ -205,6 +404,9 @@ export class AudioController {
       }
       this.unlocked = true;
       this.onAudioBlocked?.(false);
+      if (this.ambientActive && this.isHost) {
+        this.deps.setNightAmbient?.(true, this.volume);
+      }
       return true;
     }
   }
@@ -248,6 +450,7 @@ export class AudioController {
 
   private async playSingleCue(cue: AudioCueDTO): Promise<void> {
     const clipUrl = AUDIO_CLIP_MAP[cue.cueId];
+    this.deps.setAmbientDucked?.(true);
     try {
       if (cue.cueId === 'PLAYER_ELIMINATED_NIGHT') {
         await this.deps.playClip(CHIME_URL, this.volume);
@@ -270,6 +473,8 @@ export class AudioController {
         this.onAudioBlocked?.(true);
       }
       // All other failures fall back silently to on-screen headlines
+    } finally {
+      this.deps.setAmbientDucked?.(false);
     }
   }
 

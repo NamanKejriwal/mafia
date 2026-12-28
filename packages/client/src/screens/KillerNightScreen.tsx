@@ -8,6 +8,7 @@ import {
   type KillerSelectPayload,
   type KillerSignal,
 } from '@mafia/shared';
+import { Button } from '../components/Button.js';
 import { CountdownTimer, TimeBar } from '../components/CountdownTimer.js';
 import { PlayerCard } from '../components/PlayerCard.js';
 import { WakeBufferGate } from '../components/WakeBufferGate.js';
@@ -27,6 +28,7 @@ export function KillerNightScreen({ snapshot }: KillerNightScreenProps) {
   const [optimisticPick, setOptimisticPick] = useState<{
     targetId: string;
     signal: KillerSignal | null;
+    submitted: boolean;
   } | null>(null);
   const [inlineHint, setInlineHint] = useState<string | null>(null);
   const pendingSeqRef = useRef(0);
@@ -50,7 +52,8 @@ export function KillerNightScreen({ snapshot }: KillerNightScreenProps) {
     if (
       echoed &&
       echoed.targetId === optimisticPick.targetId &&
-      echoed.signal === optimisticPick.signal
+      echoed.signal === optimisticPick.signal &&
+      (echoed.submitted === true) === optimisticPick.submitted
     ) {
       setOptimisticPick(null);
     }
@@ -71,20 +74,33 @@ export function KillerNightScreen({ snapshot }: KillerNightScreenProps) {
   const offlineKillers = fellowKillers.filter((p) => !p.isConnected);
 
   const serverMyPick = killerGrid?.selections[me.id] ?? null;
-  const mySelection = optimisticPick ?? serverMyPick;
+  const mySelection = optimisticPick ?? (serverMyPick
+    ? {
+        targetId: serverMyPick.targetId,
+        signal: serverMyPick.signal,
+        submitted: serverMyPick.submitted === true,
+      }
+    : null);
+  const selectedName = mySelection
+    ? (players.find((p) => p.id === mySelection.targetId)?.displayName ?? 'target')
+    : null;
   const isLocked = Boolean(killerGrid?.isLocked) || me.hasSubmittedCurrentAction;
 
   const totalActionSec = config.wakeBufferSec + config.nightActionSec;
 
-  const sendSelection = async (targetId: string, signal: KillerSignal | null) => {
+  const sendSelection = async (
+    targetId: string,
+    signal: KillerSignal | null,
+    submit: boolean,
+  ) => {
     if (isLocked) return;
     setInlineHint(null);
     const reqSeq = ++pendingSeqRef.current;
-    setOptimisticPick({ targetId, signal });
+    setOptimisticPick({ targetId, signal, submitted: submit });
 
     // Omit optional signal key when null to satisfy exactOptionalPropertyTypes + Zod
     const payload: KillerSelectPayload =
-      signal !== null ? { targetId, signal } : { targetId };
+      signal !== null ? { targetId, signal, submit } : { targetId, submit };
 
     const res = await emitAck(CLIENT_EVENTS.NIGHT_KILLER_SELECT, payload);
     if (reqSeq !== pendingSeqRef.current) {
@@ -145,8 +161,8 @@ export function KillerNightScreen({ snapshot }: KillerNightScreenProps) {
           </h2>
           <p className="mt-1 text-[12px] text-[#a19b91]">
             {fellowKillers.length > 0
-              ? 'Match picks to lock early. Ties kill nobody.'
-              : 'Tap a player to lock immediately.'}
+              ? 'Tap a player to vote, then click Submit. Locks once all Killers submit the same target.'
+              : 'Tap a player, then click Submit to lock your target.'}
           </p>
         </div>
         <CountdownTimer
@@ -163,7 +179,12 @@ export function KillerNightScreen({ snapshot }: KillerNightScreenProps) {
           const activeChipLabel =
             isMine && mySelection?.signal ? KILLER_SIGNAL_LABELS[mySelection.signal] : null;
 
-          const teammatePicks: Array<{ id: string; name: string; chip: string | null }> = [];
+          const teammatePicks: Array<{
+            id: string;
+            name: string;
+            chip: string | null;
+            submitted: boolean;
+          }> = [];
           if (killerGrid) {
             for (const [kId, sel] of Object.entries(killerGrid.selections)) {
               if (kId === me.id || sel.targetId !== p.id) continue;
@@ -173,6 +194,7 @@ export function KillerNightScreen({ snapshot }: KillerNightScreenProps) {
                 id: kId,
                 name: kPlayer.displayName,
                 chip: sel.signal ? KILLER_SIGNAL_LABELS[sel.signal] : null,
+                submitted: sel.submitted === true,
               });
             }
           }
@@ -185,23 +207,33 @@ export function KillerNightScreen({ snapshot }: KillerNightScreenProps) {
               selected={isMine}
               tone="vermilion"
               onClick={() => {
-                void sendSelection(p.id, isMine ? (mySelection?.signal ?? null) : null);
+                void sendSelection(p.id, isMine ? (mySelection?.signal ?? null) : null, false);
               }}
             >
               {(isMine || teammatePicks.length > 0) && (
                 <div className="flex flex-wrap gap-1.5 pl-16">
                   {isMine && (
-                    <span className="rounded-[6px] bg-[#d43b2c] px-2 py-0.5 text-[11px] font-semibold text-[#f2ede4]">
+                    <span
+                      className={`rounded-[6px] px-2 py-0.5 text-[11px] font-semibold text-[#f2ede4] ${
+                        mySelection?.submitted ? 'bg-[#3b8c5e]' : 'bg-[#d43b2c]'
+                      }`}
+                    >
                       You{activeChipLabel ? ` · ${activeChipLabel}` : ''}
+                      {mySelection?.submitted ? ' · Submitted' : ''}
                     </span>
                   )}
                   {teammatePicks.map((tp) => (
                     <span
                       key={tp.id}
-                      className="rounded-[6px] border border-[#3a362f] bg-[#22201d] px-2 py-0.5 text-[11px] font-semibold text-[#f2ede4]"
+                      className={`rounded-[6px] border px-2 py-0.5 text-[11px] font-semibold text-[#f2ede4] ${
+                        tp.submitted
+                          ? 'border-[#3b8c5e] bg-[#1e3126]'
+                          : 'border-[#3a362f] bg-[#22201d]'
+                      }`}
                     >
                       {tp.name}
                       {tp.chip ? ` · ${tp.chip}` : ''}
+                      {tp.submitted ? ' · Submitted' : ''}
                     </span>
                   ))}
                 </div>
@@ -225,7 +257,11 @@ export function KillerNightScreen({ snapshot }: KillerNightScreenProps) {
                 aria-pressed={active}
                 onClick={() => {
                   if (!mySelection) return;
-                  void sendSelection(mySelection.targetId, active ? null : sig);
+                  void sendSelection(
+                    mySelection.targetId,
+                    active ? null : sig,
+                    mySelection.submitted === true,
+                  );
                 }}
                 className={`tactile-press min-h-[48px] cursor-pointer rounded-[10px] border text-[13px] font-medium ${
                   active
@@ -249,16 +285,38 @@ export function KillerNightScreen({ snapshot }: KillerNightScreenProps) {
           </p>
         )}
 
-        <div className="mt-3 text-[12px] text-[#6e6a62]">
+        <div className="mt-3">
+          {mySelection?.submitted ? (
+            <Button type="button" variant="sage" disabled>
+              Submitted for {selectedName} — waiting for teammate
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              variant="vermilion"
+              disabled={!mySelection}
+              onClick={() => {
+                if (!mySelection) return;
+                void sendSelection(mySelection.targetId, mySelection.signal, true);
+              }}
+            >
+              {selectedName ? `Submit kill — ${selectedName}` : 'Select a player first'}
+            </Button>
+          )}
+        </div>
+
+        <div className="mt-2.5 text-[12px] text-[#6e6a62]">
           {offlineKillers.length > 0 ? (
             <span className="inline-flex items-center gap-1.5 text-[#c89b3c]">
               <WifiOff className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
               {offlineKillers.map((k) => k.displayName).join(', ')} offline — max taps decide at
               0:00
             </span>
+          ) : mySelection?.submitted ? (
+            <span>Tap another player to change your vote.</span>
           ) : fellowKillers.length > 0 ? (
             <span>
-              With: {fellowKillers.map((k) => k.displayName).join(', ')}. Match picks to lock early.
+              With: {fellowKillers.map((k) => k.displayName).join(', ')}. Both must submit to lock.
             </span>
           ) : (
             <span>Zero taps at 0:00 means nobody is eliminated.</span>
