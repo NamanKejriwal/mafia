@@ -1,0 +1,1017 @@
+import {
+  CONFIG_BOUNDS,
+  DAY_ANNOUNCEMENT_MS,
+  NIGHT_START_MS,
+  validateGameConfig,
+  type ActiveNightState,
+  type AudioCueDTO,
+  type AudioCueId,
+  type ErrorCode,
+  type KillerSelectPayload,
+  type PlayerState,
+  type PoliceResultDTO,
+  type PublicHistoryEntry,
+  type RoomConfigUpdatePayload,
+  type RoomState,
+  type Winner,
+} from '@mafia/shared';
+import { assignRoles } from './roleAssigner.js';
+import { checkKillerUnanimity, resolveKillerTarget, resolveNight } from './nightResolver.js';
+import { createInitialVote, createNextTieVote, resolveVotes } from './voteResolver.js';
+import { evaluateWinCondition } from './winChecker.js';
+
+export type TimerSpec =
+  | { action: 'SCHEDULE'; phaseVersion: number; durationMs: number }
+  | { action: 'CANCEL'; phaseVersion: number };
+
+export interface EngineEffects {
+  snapshotAll: boolean;
+  killerGridBroadcast: boolean;
+  policeResultTo: { playerId: string; dto: PoliceResultDTO } | null;
+  audioCues: AudioCueDTO[];
+  timerSpec: TimerSpec | null;
+  killersJoin: string[];
+  killersLeave: string[];
+}
+
+export type EngineResult =
+  | { ok: true; room: RoomState; effects: EngineEffects }
+  | { ok: false; code: ErrorCode; message: string };
+
+const STATIC_AUDIO_TEXT: Readonly<Record<Exclude<AudioCueId, 'PLAYER_ELIMINATED_NIGHT'>, string>> = {
+  NIGHT_FALL: 'Night has fallen. Everyone, close your eyes and go to sleep.',
+  KILLERS_WAKE: 'Killers, wake up.',
+  KILLERS_SLEEP: 'Killers, go back to sleep.',
+  DOCTOR_WAKE: 'Doctor, wake up.',
+  DOCTOR_SLEEP: 'Doctor, go back to sleep.',
+  POLICE_WAKE: 'Police, wake up.',
+  POLICE_SLEEP: 'Police, go back to sleep.',
+  DAWN_WAKE: 'Everyone, wake up.',
+  NOBODY_DIED: 'Nobody was eliminated last night.',
+  CITY_WINS: 'The City wins!',
+  MAFIA_WINS: 'The Mafia wins!',
+  CHIME_SOFT: 'Attention.',
+};
+
+export function getAudioCueFallbackText(cueId: AudioCueId, playerName?: string): string {
+  if (cueId === 'PLAYER_ELIMINATED_NIGHT') {
+    return playerName
+      ? `Last night, ${playerName} was eliminated.`
+      : 'A player was eliminated last night.';
+  }
+  return STATIC_AUDIO_TEXT[cueId];
+}
+
+function emptyEffects(): EngineEffects {
+  return {
+    snapshotAll: false,
+    killerGridBroadcast: false,
+    policeResultTo: null,
+    audioCues: [],
+    timerSpec: null,
+    killersJoin: [],
+    killersLeave: [],
+  };
+}
+
+function fail(code: ErrorCode, message: string): EngineResult {
+  return { ok: false, code, message };
+}
+
+function hasOwn(obj: object, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(obj, key);
+}
+
+function getPlayer(room: RoomState, playerId: string): PlayerState | undefined {
+  return hasOwn(room.players, playerId) ? room.players[playerId] : undefined;
+}
+
+function isActiveGamePhase(room: RoomState): boolean {
+  return room.phase !== 'LOBBY' && room.phase !== 'GAME_OVER';
+}
+
+function isNightRolePhase(phase: RoomState['phase']): boolean {
+  return phase === 'KILLER_PHASE' || phase === 'DOCTOR_PHASE' || phase === 'POLICE_PHASE';
+}
+
+function emitCue(
+  room: RoomState,
+  effects: EngineEffects,
+  cueId: AudioCueId,
+  nowMs: number,
+  playerName?: string,
+): void {
+  room.lastAudioSeq += 1;
+  const cue: AudioCueDTO = {
+    seq: room.lastAudioSeq,
+    cueId,
+    fallbackText: getAudioCueFallbackText(cueId, playerName),
+    phaseVersion: room.phaseVersion,
+    timestamp: nowMs,
+  };
+  if (playerName !== undefined) {
+    cue.playerName = playerName;
+  }
+  room.lastAudioCue = cue;
+  effects.audioCues.push(cue);
+}
+
+function getLivingIdsByRole(room: RoomState, role?: PlayerState['role']): string[] {
+  const ids: string[] = [];
+  for (const id of room.playerOrder) {
+    const p = room.players[id];
+    if (!p?.isAlive) continue;
+    if (role !== undefined && p.role !== role) continue;
+    ids.push(id);
+  }
+  return ids;
+}
+
+function getAllKillerIds(room: RoomState): string[] {
+  const ids: string[] = [];
+  for (const id of room.playerOrder) {
+    if (room.players[id]?.role === 'KILLER') {
+      ids.push(id);
+    }
+  }
+  return ids;
+}
+
+function clearPauseState(room: RoomState): void {
+  room.isPaused = false;
+  room.pausedByHostDisconnect = false;
+  room.pausedRemainingMs = null;
+  room.pausedWakeBufferRemainingMs = null;
+}
+
+function createNightState(nightNumber: number): ActiveNightState {
+  return {
+    nightNumber,
+    killerSelections: {},
+    killerLockedTargetId: null,
+    resolvedKillerTargetId: null,
+    doctorSaves: {},
+    policeChecks: {},
+    policeResults: {},
+  };
+}
+
+function enterNightStart(room: RoomState, effects: EngineEffects, nowMs: number): void {
+  clearPauseState(room);
+  room.roundNumber += 1;
+  room.phase = 'NIGHT_START';
+  room.phaseVersion += 1;
+  room.phaseStartedAt = nowMs;
+  room.wakeBufferEndsAt = null;
+  room.phaseEndsAt = nowMs + NIGHT_START_MS;
+  room.vote = null;
+  room.night = null;
+  room.updatedAt = nowMs;
+
+  emitCue(room, effects, 'NIGHT_FALL', nowMs);
+  effects.timerSpec = { action: 'SCHEDULE', phaseVersion: room.phaseVersion, durationMs: NIGHT_START_MS };
+  effects.snapshotAll = true;
+}
+
+function enterNightRolePhase(
+  room: RoomState,
+  effects: EngineEffects,
+  phase: 'KILLER_PHASE' | 'DOCTOR_PHASE' | 'POLICE_PHASE',
+  wakeCue: AudioCueId,
+  nowMs: number,
+): void {
+  clearPauseState(room);
+  const wakeMs = room.config.wakeBufferSec * 1000;
+  const actionMs = room.config.nightActionSec * 1000;
+  const totalMs = wakeMs + actionMs;
+
+  room.phase = phase;
+  room.phaseVersion += 1;
+  room.phaseStartedAt = nowMs;
+  room.wakeBufferEndsAt = nowMs + wakeMs;
+  room.phaseEndsAt = nowMs + totalMs;
+  room.updatedAt = nowMs;
+
+  emitCue(room, effects, wakeCue, nowMs);
+  effects.timerSpec = { action: 'SCHEDULE', phaseVersion: room.phaseVersion, durationMs: totalMs };
+  effects.snapshotAll = true;
+}
+
+function enterGameOver(
+  room: RoomState,
+  effects: EngineEffects,
+  winner: Winner,
+  nowMs: number,
+): void {
+  clearPauseState(room);
+  room.phase = 'GAME_OVER';
+  room.phaseVersion += 1;
+  room.winner = winner;
+  room.phaseStartedAt = null;
+  room.wakeBufferEndsAt = null;
+  room.phaseEndsAt = null;
+  room.updatedAt = nowMs;
+
+  // Wipe ephemeral night & vote state on GAME_OVER
+  if (room.night) {
+    room.night.killerSelections = {};
+    room.night.killerLockedTargetId = null;
+  }
+  room.night = null;
+  room.vote = null;
+
+  for (const killerId of getAllKillerIds(room)) {
+    effects.killersLeave.push(killerId);
+  }
+
+  if (winner === 'CITY') {
+    emitCue(room, effects, 'CITY_WINS', nowMs);
+  } else if (winner === 'MAFIA') {
+    emitCue(room, effects, 'MAFIA_WINS', nowMs);
+  }
+
+  effects.timerSpec = { action: 'CANCEL', phaseVersion: room.phaseVersion };
+  effects.snapshotAll = true;
+}
+
+function runNightResolution(room: RoomState, effects: EngineEffects, nowMs: number): void {
+  const result = resolveNight(room);
+  room.privateNightHistory.push(result.privateRecord);
+  room.publicHistory.push(result.publicEntry);
+
+  let eliminatedName: string | undefined;
+  if (result.eliminatedPlayerId !== null) {
+    const eliminated = room.players[result.eliminatedPlayerId];
+    if (eliminated) {
+      eliminated.isAlive = false;
+      eliminated.eliminatedAtNight = room.roundNumber;
+      eliminated.eliminatedAtPhase = 'NIGHT';
+      eliminatedName = eliminated.displayName;
+      if (eliminated.role === 'KILLER') {
+        effects.killersLeave.push(eliminated.id);
+      }
+    }
+  }
+
+  room.night = null;
+
+  const winner = evaluateWinCondition(room.players);
+  if (winner !== null) {
+    enterGameOver(room, effects, winner, nowMs);
+    return;
+  }
+
+  clearPauseState(room);
+  room.phase = 'DAY_ANNOUNCEMENT';
+  room.phaseVersion += 1;
+  room.phaseStartedAt = nowMs;
+  room.wakeBufferEndsAt = null;
+  room.phaseEndsAt = nowMs + DAY_ANNOUNCEMENT_MS;
+  room.updatedAt = nowMs;
+
+  emitCue(room, effects, 'DAWN_WAKE', nowMs);
+  if (eliminatedName !== undefined) {
+    emitCue(room, effects, 'PLAYER_ELIMINATED_NIGHT', nowMs, eliminatedName);
+  } else {
+    emitCue(room, effects, 'NOBODY_DIED', nowMs);
+  }
+
+  effects.timerSpec = { action: 'SCHEDULE', phaseVersion: room.phaseVersion, durationMs: DAY_ANNOUNCEMENT_MS };
+  effects.snapshotAll = true;
+}
+
+function enterDiscussion(room: RoomState, effects: EngineEffects, nowMs: number): void {
+  clearPauseState(room);
+  const durationMs = room.config.discussionSec * 1000;
+  room.phase = 'DISCUSSION';
+  room.phaseVersion += 1;
+  room.phaseStartedAt = nowMs;
+  room.wakeBufferEndsAt = null;
+  room.phaseEndsAt = nowMs + durationMs;
+  room.updatedAt = nowMs;
+
+  effects.timerSpec = { action: 'SCHEDULE', phaseVersion: room.phaseVersion, durationMs };
+  effects.snapshotAll = true;
+}
+
+function enterVoting(room: RoomState, effects: EngineEffects, nowMs: number): void {
+  clearPauseState(room);
+  const durationMs = room.config.votingSec * 1000;
+  room.phase = 'VOTING';
+  room.phaseVersion += 1;
+  room.vote = createInitialVote(room);
+  room.phaseStartedAt = nowMs;
+  room.wakeBufferEndsAt = null;
+  room.phaseEndsAt = nowMs + durationMs;
+  room.updatedAt = nowMs;
+
+  effects.timerSpec = { action: 'SCHEDULE', phaseVersion: room.phaseVersion, durationMs };
+  effects.snapshotAll = true;
+}
+
+function runVoteResolution(room: RoomState, effects: EngineEffects, nowMs: number): void {
+  const vote = room.vote;
+  if (vote === null) {
+    enterNightStart(room, effects, nowMs);
+    return;
+  }
+
+  const resolution = resolveVotes(vote);
+  if (resolution.outcome === 'TIE_ROUND') {
+    room.publicHistory.push({
+      kind: 'DAY_VOTE',
+      number: room.roundNumber,
+      eliminatedPlayerId: null,
+      eliminatedPlayerName: null,
+      voteRound: vote.round,
+      voteTally: { ...resolution.tally },
+    });
+
+    clearPauseState(room);
+    const durationMs = room.config.votingSec * 1000;
+    room.phase = 'VOTE_TIE_ROUND';
+    room.phaseVersion += 1;
+    room.vote = createNextTieVote(room, resolution.tiedPlayerIds, resolution.tally);
+    room.phaseStartedAt = nowMs;
+    room.wakeBufferEndsAt = null;
+    room.phaseEndsAt = nowMs + durationMs;
+    room.updatedAt = nowMs;
+
+    effects.timerSpec = { action: 'SCHEDULE', phaseVersion: room.phaseVersion, durationMs };
+    effects.snapshotAll = true;
+    return;
+  }
+
+  const entry: PublicHistoryEntry = {
+    kind: 'DAY_VOTE',
+    number: room.roundNumber,
+    eliminatedPlayerId: null,
+    eliminatedPlayerName: null,
+    voteRound: vote.round,
+    voteTally: { ...resolution.tally },
+  };
+
+  if (resolution.outcome === 'ELIMINATE') {
+    const eliminated = room.players[resolution.playerId];
+    if (eliminated) {
+      eliminated.isAlive = false;
+      eliminated.eliminatedAtNight = room.roundNumber;
+      eliminated.eliminatedAtPhase = 'DAY';
+      entry.eliminatedPlayerId = eliminated.id;
+      entry.eliminatedPlayerName = eliminated.displayName;
+      if (eliminated.role !== null) {
+        if (room.config.gameMode === 'ROLE_REVEAL') {
+          entry.revealedRole = eliminated.role;
+        } else if (room.config.gameMode === 'KILLER_REVEAL') {
+          entry.revealedIsKiller = eliminated.role === 'KILLER';
+        }
+      }
+      if (eliminated.role === 'KILLER') {
+        effects.killersLeave.push(eliminated.id);
+      }
+    }
+  }
+
+  room.publicHistory.push(entry);
+  room.vote = null;
+
+  const winner = evaluateWinCondition(room.players);
+  if (winner !== null) {
+    enterGameOver(room, effects, winner, nowMs);
+    return;
+  }
+
+  enterNightStart(room, effects, nowMs);
+}
+
+function advanceCurrentPhase(room: RoomState, effects: EngineEffects, nowMs: number): void {
+  switch (room.phase) {
+    case 'ROLE_REVEAL':
+      enterNightStart(room, effects, nowMs);
+      return;
+    case 'NIGHT_START':
+      room.night = createNightState(room.roundNumber);
+      enterNightRolePhase(room, effects, 'KILLER_PHASE', 'KILLERS_WAKE', nowMs);
+      effects.killerGridBroadcast = true;
+      return;
+    case 'KILLER_PHASE':
+      if (room.night) {
+        room.night.resolvedKillerTargetId = resolveKillerTarget(room.night);
+        // Zero-retention wipe of Killer taps and Signal Chips immediately on phase exit
+        room.night.killerSelections = {};
+        room.night.killerLockedTargetId = null;
+      }
+      emitCue(room, effects, 'KILLERS_SLEEP', nowMs);
+      enterNightRolePhase(room, effects, 'DOCTOR_PHASE', 'DOCTOR_WAKE', nowMs);
+      return;
+    case 'DOCTOR_PHASE':
+      emitCue(room, effects, 'DOCTOR_SLEEP', nowMs);
+      enterNightRolePhase(room, effects, 'POLICE_PHASE', 'POLICE_WAKE', nowMs);
+      return;
+    case 'POLICE_PHASE':
+      emitCue(room, effects, 'POLICE_SLEEP', nowMs);
+      runNightResolution(room, effects, nowMs);
+      return;
+    case 'DAY_ANNOUNCEMENT':
+      enterDiscussion(room, effects, nowMs);
+      return;
+    case 'DISCUSSION':
+      enterVoting(room, effects, nowMs);
+      return;
+    case 'VOTING':
+    case 'VOTE_TIE_ROUND':
+      runVoteResolution(room, effects, nowMs);
+      return;
+    case 'LOBBY':
+    case 'NIGHT_RESOLUTION':
+    case 'VOTE_RESOLUTION':
+    case 'GAME_OVER':
+      return;
+  }
+}
+
+function resetRoomToLobby(room: RoomState, effects: EngineEffects, nowMs: number): void {
+  for (const killerId of getAllKillerIds(room)) {
+    effects.killersLeave.push(killerId);
+  }
+
+  clearPauseState(room);
+  room.phase = 'LOBBY';
+  room.phaseVersion += 1;
+  room.roundNumber = 0;
+  room.matchStartedAt = null;
+  room.phaseStartedAt = null;
+  room.wakeBufferEndsAt = null;
+  room.phaseEndsAt = null;
+  room.night = null;
+  room.vote = null;
+  room.publicHistory = [];
+  room.privateNightHistory = [];
+  room.winner = null;
+  room.updatedAt = nowMs;
+
+  const retainedOrder: string[] = [];
+  for (const id of room.playerOrder) {
+    const p = room.players[id];
+    if (!p) continue;
+    // Prune players explicitly kicked during an active match
+    if (p.sessionTokenHash === '') {
+      delete room.players[id];
+      continue;
+    }
+    p.isAlive = true;
+    p.role = null;
+    p.team = null;
+    p.roleAcked = false;
+    p.eliminatedAtNight = null;
+    p.eliminatedAtPhase = null;
+    retainedOrder.push(id);
+  }
+  room.playerOrder = retainedOrder;
+
+  effects.timerSpec = { action: 'CANCEL', phaseVersion: room.phaseVersion };
+  effects.snapshotAll = true;
+}
+
+function isIntInBounds(value: number, bounds: { min: number; max: number }): boolean {
+  return Number.isInteger(value) && value >= bounds.min && value <= bounds.max;
+}
+
+export function updateConfig(
+  room: RoomState,
+  actorId: string,
+  patch: RoomConfigUpdatePayload,
+  nowMs: number,
+): EngineResult {
+  const actor = getPlayer(room, actorId);
+  if (!actor) return fail('UNAUTHORIZED', 'Player not in room');
+  if (!actor.isHost) return fail('FORBIDDEN_HOST_ONLY', 'Only the Host can update settings');
+  if (room.phase !== 'LOBBY') return fail('WRONG_PHASE', 'Settings can only be changed in the lobby');
+
+  if (patch.killerCount !== undefined && !isIntInBounds(patch.killerCount, CONFIG_BOUNDS.killerCount)) {
+    return fail('INVALID_CONFIG', 'Killer count is out of bounds');
+  }
+  if (patch.doctorCount !== undefined && !isIntInBounds(patch.doctorCount, CONFIG_BOUNDS.doctorCount)) {
+    return fail('INVALID_CONFIG', 'Doctor count is out of bounds');
+  }
+  if (patch.policeCount !== undefined && !isIntInBounds(patch.policeCount, CONFIG_BOUNDS.policeCount)) {
+    return fail('INVALID_CONFIG', 'Police count is out of bounds');
+  }
+  if (patch.wakeBufferSec !== undefined && !isIntInBounds(patch.wakeBufferSec, CONFIG_BOUNDS.wakeBufferSec)) {
+    return fail('INVALID_CONFIG', 'Wake buffer timer is out of bounds');
+  }
+  if (patch.nightActionSec !== undefined && !isIntInBounds(patch.nightActionSec, CONFIG_BOUNDS.nightActionSec)) {
+    return fail('INVALID_CONFIG', 'Night action timer is out of bounds');
+  }
+  if (patch.discussionSec !== undefined && !isIntInBounds(patch.discussionSec, CONFIG_BOUNDS.discussionSec)) {
+    return fail('INVALID_CONFIG', 'Discussion timer is out of bounds');
+  }
+  if (patch.votingSec !== undefined && !isIntInBounds(patch.votingSec, CONFIG_BOUNDS.votingSec)) {
+    return fail('INVALID_CONFIG', 'Voting timer is out of bounds');
+  }
+
+  if (patch.killerCount !== undefined) room.config.killerCount = patch.killerCount;
+  if (patch.doctorCount !== undefined) room.config.doctorCount = patch.doctorCount;
+  if (patch.policeCount !== undefined) room.config.policeCount = patch.policeCount;
+  if (patch.gameMode !== undefined) room.config.gameMode = patch.gameMode;
+  if (patch.tieBreakRule !== undefined) room.config.tieBreakRule = patch.tieBreakRule;
+  if (patch.wakeBufferSec !== undefined) room.config.wakeBufferSec = patch.wakeBufferSec;
+  if (patch.nightActionSec !== undefined) room.config.nightActionSec = patch.nightActionSec;
+  if (patch.discussionSec !== undefined) room.config.discussionSec = patch.discussionSec;
+  if (patch.votingSec !== undefined) room.config.votingSec = patch.votingSec;
+
+  room.updatedAt = nowMs;
+  const effects = emptyEffects();
+  effects.snapshotAll = true;
+  return { ok: true, room, effects };
+}
+
+export function startGame(room: RoomState, actorId: string, nowMs: number): EngineResult {
+  const actor = getPlayer(room, actorId);
+  if (!actor) return fail('UNAUTHORIZED', 'Player not in room');
+  if (!actor.isHost) return fail('FORBIDDEN_HOST_ONLY', 'Only the Host can start the game');
+  if (room.phase !== 'LOBBY') return fail('WRONG_PHASE', 'Game has already started');
+
+  const validation = validateGameConfig(room.playerOrder.length, room.config);
+  if (!validation.valid) {
+    return fail('INVALID_CONFIG', validation.reason);
+  }
+
+  const assignments = assignRoles(room.playerOrder, room.config);
+  const effects = emptyEffects();
+
+  clearPauseState(room);
+  room.matchStartedAt = nowMs;
+  room.phase = 'ROLE_REVEAL';
+  room.phaseVersion += 1;
+  room.roundNumber = 0;
+  room.phaseStartedAt = nowMs;
+  room.wakeBufferEndsAt = null;
+  room.phaseEndsAt = null;
+  room.night = null;
+  room.vote = null;
+  room.publicHistory = [];
+  room.privateNightHistory = [];
+  room.winner = null;
+  room.updatedAt = nowMs;
+
+  for (const id of room.playerOrder) {
+    const player = room.players[id];
+    const assigned = assignments[id];
+    if (!player || !assigned) continue;
+    player.isAlive = true;
+    player.role = assigned.role;
+    player.team = assigned.team;
+    player.roleAcked = false;
+    player.eliminatedAtNight = null;
+    player.eliminatedAtPhase = null;
+    if (assigned.role === 'KILLER') {
+      effects.killersJoin.push(id);
+    }
+  }
+
+  effects.snapshotAll = true;
+  return { ok: true, room, effects };
+}
+
+export function ackRole(room: RoomState, actorId: string, nowMs: number): EngineResult {
+  const actor = getPlayer(room, actorId);
+  if (!actor) return fail('UNAUTHORIZED', 'Player not in room');
+  if (room.phase !== 'ROLE_REVEAL') return fail('WRONG_PHASE', 'Not in role reveal phase');
+  if (!actor.isAlive) return fail('PLAYER_DEAD', 'Eliminated players cannot acknowledge roles');
+
+  const effects = emptyEffects();
+  if (actor.roleAcked) {
+    return { ok: true, room, effects };
+  }
+
+  actor.roleAcked = true;
+  room.updatedAt = nowMs;
+
+  const allAcked = room.playerOrder.every((id) => {
+    const p = room.players[id];
+    return !p?.isAlive || p.roleAcked;
+  });
+
+  if (allAcked) {
+    enterNightStart(room, effects, nowMs);
+  } else {
+    effects.snapshotAll = true;
+  }
+
+  return { ok: true, room, effects };
+}
+
+export function killerSelect(
+  room: RoomState,
+  actorId: string,
+  payload: KillerSelectPayload,
+  nowMs: number,
+): EngineResult {
+  const actor = getPlayer(room, actorId);
+  if (!actor) return fail('UNAUTHORIZED', 'Player not in room');
+  if (room.phase !== 'KILLER_PHASE' || room.night === null) {
+    return fail('WRONG_PHASE', 'Not in Killer phase');
+  }
+  if (!actor.isAlive) return fail('PLAYER_DEAD', 'Eliminated players cannot act');
+  if (actor.role !== 'KILLER') return fail('FORBIDDEN_ROLE', 'Only Killers can select a target');
+  if (room.isPaused) return fail('WRONG_PHASE', 'Game is currently paused');
+  if (room.phaseEndsAt !== null && nowMs > room.phaseEndsAt) {
+    return fail('TIME_EXPIRED', 'Action window has expired');
+  }
+  if (room.night.killerLockedTargetId !== null) {
+    return fail('ALREADY_SUBMITTED', 'Target is already locked for this night');
+  }
+
+  const target = getPlayer(room, payload.targetId);
+  if (!target || !target.isAlive || target.role === 'KILLER') {
+    return fail('INVALID_TARGET', 'Must select a living non-Killer player');
+  }
+
+  room.night.killerSelections[actorId] = {
+    targetId: target.id,
+    signal: payload.signal ?? null,
+    updatedAt: nowMs,
+  };
+  room.updatedAt = nowMs;
+
+  const livingKillerIds = getLivingIdsByRole(room, 'KILLER');
+  const unanimousTargetId = checkKillerUnanimity(livingKillerIds, room.night.killerSelections);
+
+  const effects = emptyEffects();
+  if (unanimousTargetId !== null) {
+    room.night.killerLockedTargetId = unanimousTargetId;
+    effects.snapshotAll = true;
+  }
+  // Early unanimous lock does NOT shorten the shared phase timer
+  effects.killerGridBroadcast = true;
+  return { ok: true, room, effects };
+}
+
+export function doctorConfirm(
+  room: RoomState,
+  actorId: string,
+  targetId: string,
+  nowMs: number,
+): EngineResult {
+  const actor = getPlayer(room, actorId);
+  if (!actor) return fail('UNAUTHORIZED', 'Player not in room');
+  if (room.phase !== 'DOCTOR_PHASE' || room.night === null) {
+    return fail('WRONG_PHASE', 'Not in Doctor phase');
+  }
+  if (!actor.isAlive) return fail('PLAYER_DEAD', 'Eliminated players cannot act');
+  if (actor.role !== 'DOCTOR') return fail('FORBIDDEN_ROLE', 'Only Doctors can protect players');
+  if (room.isPaused) return fail('WRONG_PHASE', 'Game is currently paused');
+  if (room.phaseEndsAt !== null && nowMs > room.phaseEndsAt) {
+    return fail('TIME_EXPIRED', 'Action window has expired');
+  }
+  if (hasOwn(room.night.doctorSaves, actorId)) {
+    return fail('ALREADY_SUBMITTED', 'You have already submitted your save');
+  }
+
+  const target = getPlayer(room, targetId);
+  if (!target || !target.isAlive) {
+    return fail('INVALID_TARGET', 'Must select a living player');
+  }
+
+  room.night.doctorSaves[actorId] = target.id;
+  room.updatedAt = nowMs;
+
+  const effects = emptyEffects();
+  effects.snapshotAll = true;
+  return { ok: true, room, effects };
+}
+
+export function policeConfirm(
+  room: RoomState,
+  actorId: string,
+  targetId: string,
+  nowMs: number,
+): EngineResult {
+  const actor = getPlayer(room, actorId);
+  if (!actor) return fail('UNAUTHORIZED', 'Player not in room');
+  if (room.phase !== 'POLICE_PHASE' || room.night === null) {
+    return fail('WRONG_PHASE', 'Not in Police phase');
+  }
+  if (!actor.isAlive) return fail('PLAYER_DEAD', 'Eliminated players cannot act');
+  if (actor.role !== 'POLICE') return fail('FORBIDDEN_ROLE', 'Only Police can investigate players');
+  if (room.isPaused) return fail('WRONG_PHASE', 'Game is currently paused');
+  if (room.phaseEndsAt !== null && nowMs > room.phaseEndsAt) {
+    return fail('TIME_EXPIRED', 'Action window has expired');
+  }
+  if (hasOwn(room.night.policeChecks, actorId)) {
+    return fail('ALREADY_SUBMITTED', 'You have already submitted your investigation');
+  }
+
+  const target = getPlayer(room, targetId);
+  if (!target || !target.isAlive || target.id === actorId) {
+    return fail('INVALID_TARGET', 'Must select a living player other than yourself');
+  }
+
+  const isKiller = target.role === 'KILLER';
+  room.night.policeChecks[actorId] = target.id;
+  room.night.policeResults[actorId] = { targetId: target.id, isKiller };
+  room.updatedAt = nowMs;
+
+  const effects = emptyEffects();
+  effects.snapshotAll = true;
+  effects.policeResultTo = {
+    playerId: actorId,
+    dto: {
+      nightNumber: room.night.nightNumber,
+      targetId: target.id,
+      targetName: target.displayName,
+      isKiller,
+    },
+  };
+  return { ok: true, room, effects };
+}
+
+export function voteConfirm(
+  room: RoomState,
+  actorId: string,
+  targetId: string | 'SKIP',
+  nowMs: number,
+): EngineResult {
+  const actor = getPlayer(room, actorId);
+  if (!actor) return fail('UNAUTHORIZED', 'Player not in room');
+  if ((room.phase !== 'VOTING' && room.phase !== 'VOTE_TIE_ROUND') || room.vote === null) {
+    return fail('WRONG_PHASE', 'Not in voting phase');
+  }
+  if (!actor.isAlive) return fail('PLAYER_DEAD', 'Eliminated players cannot vote');
+  if (room.isPaused) return fail('WRONG_PHASE', 'Game is currently paused');
+  if (room.phaseEndsAt !== null && nowMs > room.phaseEndsAt) {
+    return fail('TIME_EXPIRED', 'Voting time has expired');
+  }
+  if (hasOwn(room.vote.votes, actorId)) {
+    return fail('ALREADY_SUBMITTED', 'Your vote is already locked');
+  }
+
+  if (targetId !== 'SKIP') {
+    const target = getPlayer(room, targetId);
+    if (!target || !target.isAlive || target.id === actorId) {
+      return fail('INVALID_TARGET', 'Must vote for another living player or SKIP');
+    }
+    if (!room.vote.eligibleCandidateIds.includes(target.id)) {
+      return fail('INVALID_TARGET', 'Target is not eligible in this voting round');
+    }
+  }
+
+  room.vote.votes[actorId] = targetId;
+  room.updatedAt = nowMs;
+
+  const effects = emptyEffects();
+  const livingIds = getLivingIdsByRole(room);
+  const allVoted = livingIds.every((id) => hasOwn(room.vote!.votes, id));
+
+  if (allVoted) {
+    runVoteResolution(room, effects, nowMs);
+  } else {
+    effects.snapshotAll = true;
+  }
+
+  return { ok: true, room, effects };
+}
+
+export function advancePhaseOnTimeout(
+  room: RoomState,
+  expectedPhaseVersion: number,
+  nowMs: number,
+): EngineResult {
+  const effects = emptyEffects();
+  if (room.isPaused || room.phaseVersion !== expectedPhaseVersion) {
+    return { ok: true, room, effects };
+  }
+  advanceCurrentPhase(room, effects, nowMs);
+  return { ok: true, room, effects };
+}
+
+export function pauseGame(
+  room: RoomState,
+  actorId: string,
+  nowMs: number,
+  options?: { byHostDisconnect?: boolean },
+): EngineResult {
+  const actor = getPlayer(room, actorId);
+  if (!actor) return fail('UNAUTHORIZED', 'Player not in room');
+  if (!actor.isHost) return fail('FORBIDDEN_HOST_ONLY', 'Only the Host can pause the game');
+  if (!isActiveGamePhase(room)) return fail('WRONG_PHASE', 'No active game to pause');
+  if (room.isPaused) {
+    if (options?.byHostDisconnect === true) {
+      const effects = emptyEffects();
+      if (!room.pausedByHostDisconnect) {
+        room.pausedByHostDisconnect = true;
+        room.updatedAt = nowMs;
+        effects.snapshotAll = true;
+      }
+      return { ok: true, room, effects };
+    }
+    return fail('WRONG_PHASE', 'Game is already paused');
+  }
+
+  room.isPaused = true;
+  room.pausedByHostDisconnect = options?.byHostDisconnect === true;
+  room.pausedRemainingMs =
+    room.phaseEndsAt !== null ? Math.max(0, room.phaseEndsAt - nowMs) : null;
+  room.pausedWakeBufferRemainingMs =
+    room.wakeBufferEndsAt !== null && room.wakeBufferEndsAt > nowMs
+      ? room.wakeBufferEndsAt - nowMs
+      : null;
+  room.phaseVersion += 1;
+  room.updatedAt = nowMs;
+
+  const effects = emptyEffects();
+  effects.timerSpec = { action: 'CANCEL', phaseVersion: room.phaseVersion };
+  effects.snapshotAll = true;
+  return { ok: true, room, effects };
+}
+
+export function resumeGame(room: RoomState, actorId: string, nowMs: number): EngineResult {
+  const actor = getPlayer(room, actorId);
+  if (!actor) return fail('UNAUTHORIZED', 'Player not in room');
+  if (!actor.isHost) return fail('FORBIDDEN_HOST_ONLY', 'Only the Host can resume the game');
+  if (!isActiveGamePhase(room) || !room.isPaused) {
+    return fail('WRONG_PHASE', 'Game is not paused');
+  }
+
+  const remainingMs = room.pausedRemainingMs;
+  const wakeRemainingMs = room.pausedWakeBufferRemainingMs;
+
+  clearPauseState(room);
+  room.phaseVersion += 1;
+  room.updatedAt = nowMs;
+
+  const effects = emptyEffects();
+  if (remainingMs !== null) {
+    room.phaseEndsAt = nowMs + remainingMs;
+    room.wakeBufferEndsAt =
+      wakeRemainingMs !== null
+        ? nowMs + wakeRemainingMs
+        : isNightRolePhase(room.phase)
+          ? nowMs
+          : null;
+    effects.timerSpec = { action: 'SCHEDULE', phaseVersion: room.phaseVersion, durationMs: remainingMs };
+  }
+  effects.snapshotAll = true;
+  return { ok: true, room, effects };
+}
+
+export function endDiscussionEarly(room: RoomState, actorId: string, nowMs: number): EngineResult {
+  const actor = getPlayer(room, actorId);
+  if (!actor) return fail('UNAUTHORIZED', 'Player not in room');
+  if (!actor.isHost) return fail('FORBIDDEN_HOST_ONLY', 'Only the Host can end discussion early');
+  if (room.phase !== 'DISCUSSION') return fail('WRONG_PHASE', 'Not in discussion phase');
+
+  const effects = emptyEffects();
+  enterVoting(room, effects, nowMs);
+  return { ok: true, room, effects };
+}
+
+export function forceAdvance(room: RoomState, actorId: string, nowMs: number): EngineResult {
+  const actor = getPlayer(room, actorId);
+  if (!actor) return fail('UNAUTHORIZED', 'Player not in room');
+  if (!actor.isHost) return fail('FORBIDDEN_HOST_ONLY', 'Only the Host can force advance');
+
+  const allowed =
+    room.phase === 'ROLE_REVEAL' ||
+    room.phase === 'DAY_ANNOUNCEMENT' ||
+    (isActiveGamePhase(room) && room.isPaused);
+  if (!allowed) {
+    return fail('WRONG_PHASE', 'Force advance is only allowed during role reveal, announcement, or while paused');
+  }
+
+  const effects = emptyEffects();
+  advanceCurrentPhase(room, effects, nowMs);
+  return { ok: true, room, effects };
+}
+
+export function kickPlayer(
+  room: RoomState,
+  actorId: string,
+  targetPlayerId: string,
+  nowMs: number,
+): EngineResult {
+  const actor = getPlayer(room, actorId);
+  if (!actor) return fail('UNAUTHORIZED', 'Player not in room');
+  if (!actor.isHost) return fail('FORBIDDEN_HOST_ONLY', 'Only the Host can kick players');
+  if (actorId === targetPlayerId) {
+    return fail('INVALID_TARGET', 'Host cannot kick themselves');
+  }
+
+  const allowed = room.phase === 'LOBBY' || (isActiveGamePhase(room) && room.isPaused);
+  if (!allowed) {
+    return fail('WRONG_PHASE', 'Players can only be kicked in the lobby or while paused');
+  }
+
+  const target = getPlayer(room, targetPlayerId);
+  if (!target) {
+    return fail('INVALID_TARGET', 'Player not found in room');
+  }
+
+  const effects = emptyEffects();
+  if (room.phase === 'LOBBY') {
+    delete room.players[targetPlayerId];
+    room.playerOrder = room.playerOrder.filter((id) => id !== targetPlayerId);
+    room.updatedAt = nowMs;
+    effects.snapshotAll = true;
+    return { ok: true, room, effects };
+  }
+
+  target.isAlive = false;
+  target.isConnected = false;
+  target.activeSocketId = null;
+  target.sessionTokenHash = '';
+  target.eliminatedAtNight = room.roundNumber > 0 ? room.roundNumber : null;
+  target.eliminatedAtPhase = null;
+  room.updatedAt = nowMs;
+
+  if (target.role === 'KILLER') {
+    effects.killersLeave.push(target.id);
+  }
+
+  if (room.night !== null) {
+    delete room.night.killerSelections[targetPlayerId];
+    for (const [killerId, sel] of Object.entries(room.night.killerSelections)) {
+      if (sel.targetId === targetPlayerId) {
+        delete room.night.killerSelections[killerId];
+      }
+    }
+    if (room.night.killerLockedTargetId === targetPlayerId) {
+      room.night.killerLockedTargetId = null;
+    }
+    if (room.phase === 'KILLER_PHASE') {
+      if (room.night.killerLockedTargetId === null) {
+        const unanimous = checkKillerUnanimity(
+          getLivingIdsByRole(room, 'KILLER'),
+          room.night.killerSelections,
+        );
+        if (unanimous !== null) {
+          room.night.killerLockedTargetId = unanimous;
+        }
+      }
+      effects.killerGridBroadcast = true;
+    }
+    delete room.night.doctorSaves[targetPlayerId];
+    delete room.night.policeChecks[targetPlayerId];
+    delete room.night.policeResults[targetPlayerId];
+  }
+
+  if (room.vote !== null) {
+    room.vote.eligibleCandidateIds = room.vote.eligibleCandidateIds.filter((id) => id !== targetPlayerId);
+    room.vote.tiedPlayerIds = room.vote.tiedPlayerIds.filter((id) => id !== targetPlayerId);
+    delete room.vote.votes[targetPlayerId];
+    for (const [voterId, choice] of Object.entries(room.vote.votes)) {
+      if (choice === targetPlayerId) {
+        delete room.vote.votes[voterId];
+      }
+    }
+  }
+
+  const winner = evaluateWinCondition(room.players);
+  if (winner !== null) {
+    enterGameOver(room, effects, winner, nowMs);
+    return { ok: true, room, effects };
+  }
+
+  effects.snapshotAll = true;
+  return { ok: true, room, effects };
+}
+
+export function restartToLobby(room: RoomState, actorId: string, nowMs: number): EngineResult {
+  const actor = getPlayer(room, actorId);
+  if (!actor) return fail('UNAUTHORIZED', 'Player not in room');
+  if (!actor.isHost) return fail('FORBIDDEN_HOST_ONLY', 'Only the Host can restart to lobby');
+  if (!isActiveGamePhase(room)) {
+    return fail('WRONG_PHASE', 'No active game to restart');
+  }
+
+  const effects = emptyEffects();
+  resetRoomToLobby(room, effects, nowMs);
+  return { ok: true, room, effects };
+}
+
+export function endGame(room: RoomState, actorId: string, nowMs: number): EngineResult {
+  const actor = getPlayer(room, actorId);
+  if (!actor) return fail('UNAUTHORIZED', 'Player not in room');
+  if (!actor.isHost) return fail('FORBIDDEN_HOST_ONLY', 'Only the Host can end the game');
+  if (!isActiveGamePhase(room)) {
+    return fail('WRONG_PHASE', 'No active game to end');
+  }
+
+  const effects = emptyEffects();
+  enterGameOver(room, effects, 'HOST_ENDED', nowMs);
+  return { ok: true, room, effects };
+}
+
+export function playAgain(room: RoomState, actorId: string, nowMs: number): EngineResult {
+  const actor = getPlayer(room, actorId);
+  if (!actor) return fail('UNAUTHORIZED', 'Player not in room');
+  if (!actor.isHost) return fail('FORBIDDEN_HOST_ONLY', 'Only the Host can start a new game');
+  if (room.phase !== 'GAME_OVER') {
+    return fail('WRONG_PHASE', 'Play again is only available after the game ends');
+  }
+
+  const effects = emptyEffects();
+  resetRoomToLobby(room, effects, nowMs);
+  return { ok: true, room, effects };
+}

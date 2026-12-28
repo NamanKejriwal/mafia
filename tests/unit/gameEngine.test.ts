@@ -1,0 +1,792 @@
+import { describe, expect, it } from 'vitest';
+import { DAY_ANNOUNCEMENT_MS, NIGHT_START_MS } from '@mafia/shared';
+import {
+  DEFAULT_FIXTURE_NOW,
+  makeLobbyRoom,
+  makeNightRoom,
+  makePlayerId,
+  makeVotingRoom,
+} from '../fixtures/roomFixtures.js';
+import {
+  ackRole,
+  advancePhaseOnTimeout,
+  doctorConfirm,
+  endDiscussionEarly,
+  endGame,
+  forceAdvance,
+  getAudioCueFallbackText,
+  kickPlayer,
+  killerSelect,
+  pauseGame,
+  playAgain,
+  policeConfirm,
+  restartToLobby,
+  resumeGame,
+  startGame,
+  updateConfig,
+  voteConfirm,
+} from '../../packages/server/src/engine/gameEngine.js';
+
+function idsByRole(room: ReturnType<typeof makeLobbyRoom>, role: string): string[] {
+  return room.playerOrder.filter((id) => room.players[id]!.role === role);
+}
+
+describe('GameEngine', () => {
+  it('provides non-empty public fallback text for every AudioCueId', () => {
+    const cueIds = [
+      'NIGHT_FALL',
+      'KILLERS_WAKE',
+      'KILLERS_SLEEP',
+      'DOCTOR_WAKE',
+      'DOCTOR_SLEEP',
+      'POLICE_WAKE',
+      'POLICE_SLEEP',
+      'DAWN_WAKE',
+      'PLAYER_ELIMINATED_NIGHT',
+      'NOBODY_DIED',
+      'CITY_WINS',
+      'MAFIA_WINS',
+      'CHIME_SOFT',
+    ] as const;
+    for (const cueId of cueIds) {
+      expect(getAudioCueFallbackText(cueId).length).toBeGreaterThan(0);
+    }
+    expect(getAudioCueFallbackText('PLAYER_ELIMINATED_NIGHT', 'Priya')).toContain('Priya');
+  });
+
+  it('walks a complete 8-player match from LOBBY through GAME_OVER and Play Again', () => {
+    let now = DEFAULT_FIXTURE_NOW;
+    const room = makeLobbyRoom(8, { wakeBufferSec: 5, nightActionSec: 30, discussionSec: 120, votingSec: 45 }, now);
+    const hostId = makePlayerId(1);
+
+    // Non-host cannot update config
+    const badCfg = updateConfig(room, makePlayerId(2), { gameMode: 'ROLE_REVEAL' }, now);
+    expect(badCfg).toMatchObject({ ok: false, code: 'FORBIDDEN_HOST_ONLY' });
+
+    const okCfg = updateConfig(room, hostId, { gameMode: 'ROLE_REVEAL', tieBreakRule: 'RUNOFF' }, now);
+    expect(okCfg.ok).toBe(true);
+    expect(room.config.gameMode).toBe('ROLE_REVEAL');
+
+    // Start game
+    const started = startGame(room, hostId, now);
+    expect(started.ok).toBe(true);
+    if (!started.ok) return;
+    expect(room.phase).toBe('ROLE_REVEAL');
+    expect(started.effects.snapshotAll).toBe(true);
+    expect(started.effects.killersJoin.length).toBe(2);
+
+    const killers = idsByRole(room, 'KILLER');
+    const doctors = idsByRole(room, 'DOCTOR');
+    const police = idsByRole(room, 'POLICE');
+    const villagers = idsByRole(room, 'VILLAGER');
+    expect(killers).toHaveLength(2);
+    expect(doctors).toHaveLength(1);
+    expect(police).toHaveLength(1);
+    expect(villagers).toHaveLength(4);
+
+    // Idempotent role ack; transitions only when all players ack
+    for (let i = 0; i < room.playerOrder.length - 1; i++) {
+      const id = room.playerOrder[i]!;
+      const ack = ackRole(room, id, now);
+      expect(ack.ok).toBe(true);
+      expect(room.phase).toBe('ROLE_REVEAL');
+    }
+    const repeatAck = ackRole(room, room.playerOrder[0]!, now);
+    expect(repeatAck.ok).toBe(true);
+    expect(room.phase).toBe('ROLE_REVEAL');
+
+    const lastAck = ackRole(room, room.playerOrder[room.playerOrder.length - 1]!, now);
+    expect(lastAck.ok).toBe(true);
+    if (!lastAck.ok) return;
+    expect(room.phase).toBe('NIGHT_START');
+    expect(room.roundNumber).toBe(1);
+    expect(lastAck.effects.timerSpec).toEqual({
+      action: 'SCHEDULE',
+      phaseVersion: room.phaseVersion,
+      durationMs: NIGHT_START_MS,
+    });
+    expect(lastAck.effects.audioCues.map((c) => c.cueId)).toEqual(['NIGHT_FALL']);
+
+    // NIGHT_START -> KILLER_PHASE (fixed 5s + 30s)
+    now += NIGHT_START_MS;
+    const toKiller = advancePhaseOnTimeout(room, room.phaseVersion, now);
+    expect(toKiller.ok).toBe(true);
+    if (!toKiller.ok) return;
+    expect(toKiller.room).toBe(room);
+    expect(room.phase).toBe('KILLER_PHASE');
+    expect(room.wakeBufferEndsAt).toBe(now + 5_000);
+    expect(room.phaseEndsAt).toBe(now + 35_000);
+    expect(toKiller.effects.killerGridBroadcast).toBe(true);
+    expect(toKiller.effects.timerSpec).toEqual({
+      action: 'SCHEDULE',
+      phaseVersion: room.phaseVersion,
+      durationMs: 35_000,
+    });
+    expect(toKiller.effects.audioCues.map((c) => c.cueId)).toEqual(['KILLERS_WAKE']);
+
+    // Accept killer action during wake buffer; unanimity locks early WITHOUT shortening timer
+    const targetV1 = villagers[0]!;
+    const ks1 = killerSelect(room, killers[0]!, { targetId: targetV1, signal: 'POLICE_Q' }, now + 1_000);
+    expect(ks1.ok).toBe(true);
+    if (!ks1.ok) return;
+    expect(ks1.effects.killerGridBroadcast).toBe(true);
+    expect(room.night!.killerLockedTargetId).toBeNull();
+
+    const savedPhaseEndsAt = room.phaseEndsAt;
+    const ks2 = killerSelect(room, killers[1]!, { targetId: targetV1 }, now + 6_000);
+    expect(ks2.ok).toBe(true);
+    expect(room.night!.killerLockedTargetId).toBe(targetV1);
+    expect(room.phaseEndsAt).toBe(savedPhaseEndsAt); // fixed clock preserved
+
+    // Post-lock change rejected
+    const ksLate = killerSelect(room, killers[0]!, { targetId: villagers[1]! }, now + 7_000);
+    expect(ksLate).toMatchObject({ ok: false, code: 'ALREADY_SUBMITTED' });
+
+    // KILLER_PHASE timeout commits target and wipes killerSelections & killerLockedTargetId
+    now = savedPhaseEndsAt!;
+    const toDoctor = advancePhaseOnTimeout(room, room.phaseVersion, now);
+    expect(toDoctor.ok).toBe(true);
+    if (!toDoctor.ok) return;
+    expect(room.phase).toBe('DOCTOR_PHASE');
+    expect(room.night!.resolvedKillerTargetId).toBe(targetV1);
+    expect(room.night!.killerSelections).toEqual({});
+    expect(room.night!.killerLockedTargetId).toBeNull();
+    expect(toDoctor.effects.timerSpec).toEqual({
+      action: 'SCHEDULE',
+      phaseVersion: room.phaseVersion,
+      durationMs: 35_000,
+    });
+    expect(toDoctor.effects.audioCues.map((c) => c.cueId)).toEqual(['KILLERS_SLEEP', 'DOCTOR_WAKE']);
+
+    // Doctor self-save succeeds; duplicate rejected
+    const docSave = doctorConfirm(room, doctors[0]!, doctors[0]!, now + 8_000);
+    expect(docSave.ok).toBe(true);
+    expect(doctorConfirm(room, doctors[0]!, targetV1, now + 9_000)).toMatchObject({
+      ok: false,
+      code: 'ALREADY_SUBMITTED',
+    });
+
+    // DOCTOR_PHASE -> POLICE_PHASE
+    now = room.phaseEndsAt!;
+    const toPolice = advancePhaseOnTimeout(room, room.phaseVersion, now);
+    expect(toPolice.ok).toBe(true);
+    if (!toPolice.ok) return;
+    expect(room.phase).toBe('POLICE_PHASE');
+    expect(toPolice.effects.audioCues.map((c) => c.cueId)).toEqual(['DOCTOR_SLEEP', 'POLICE_WAKE']);
+
+    // Police self-check rejected
+    expect(policeConfirm(room, police[0]!, police[0]!, now + 2_000)).toMatchObject({
+      ok: false,
+      code: 'INVALID_TARGET',
+    });
+
+    // Police checks Killer -> private policeResultTo
+    const polCheck = policeConfirm(room, police[0]!, killers[0]!, now + 6_000);
+    expect(polCheck.ok).toBe(true);
+    if (!polCheck.ok) return;
+    expect(polCheck.effects.policeResultTo).toEqual({
+      playerId: police[0]!,
+      dto: {
+        nightNumber: 1,
+        targetId: killers[0]!,
+        targetName: room.players[killers[0]!]!.displayName,
+        isKiller: true,
+      },
+    });
+
+    // POLICE_PHASE -> NIGHT_RESOLUTION -> DAY_ANNOUNCEMENT (targetV1 eliminated)
+    now = room.phaseEndsAt!;
+    const toDawn = advancePhaseOnTimeout(room, room.phaseVersion, now);
+    expect(toDawn.ok).toBe(true);
+    if (!toDawn.ok) return;
+    expect(room.phase).toBe('DAY_ANNOUNCEMENT');
+    expect(room.players[targetV1]!.isAlive).toBe(false);
+    expect(room.players[targetV1]!.eliminatedAtPhase).toBe('NIGHT');
+    expect(room.players[targetV1]!.eliminatedAtNight).toBe(1);
+    expect(toDawn.effects.timerSpec).toEqual({
+      action: 'SCHEDULE',
+      phaseVersion: room.phaseVersion,
+      durationMs: DAY_ANNOUNCEMENT_MS,
+    });
+    expect(toDawn.effects.audioCues.map((c) => c.cueId)).toEqual([
+      'POLICE_SLEEP',
+      'DAWN_WAKE',
+      'PLAYER_ELIMINATED_NIGHT',
+    ]);
+    expect(toDawn.effects.audioCues[2]!.playerName).toBe(room.players[targetV1]!.displayName);
+
+    // DAY_ANNOUNCEMENT -> DISCUSSION -> Host ends early -> VOTING
+    now += DAY_ANNOUNCEMENT_MS;
+    const toDisc = advancePhaseOnTimeout(room, room.phaseVersion, now);
+    expect(toDisc.ok).toBe(true);
+    expect(room.phase).toBe('DISCUSSION');
+
+    const toVote = endDiscussionEarly(room, hostId, now + 5_000);
+    expect(toVote.ok).toBe(true);
+    expect(room.phase).toBe('VOTING');
+    expect(room.vote!.mode).toBe('INITIAL');
+
+    // First vote ties killers[0] and villagers[1] (3 each, 1 skip) -> VOTE_TIE_ROUND (RUNOFF)
+    const living = room.playerOrder.filter((id) => room.players[id]!.isAlive);
+    expect(living).toHaveLength(7);
+    const v2 = villagers[1]!;
+    voteConfirm(room, killers[0]!, v2, now);
+    voteConfirm(room, killers[1]!, v2, now);
+    voteConfirm(room, villagers[2]!, v2, now);
+    voteConfirm(room, v2, killers[0]!, now);
+    voteConfirm(room, doctors[0]!, killers[0]!, now);
+    voteConfirm(room, police[0]!, killers[0]!, now);
+    const tieTrigger = voteConfirm(room, villagers[3]!, 'SKIP', now);
+    expect(tieTrigger.ok).toBe(true);
+    expect(room.phase).toBe('VOTE_TIE_ROUND');
+    expect(room.publicHistory[room.publicHistory.length - 1]).toEqual({
+      kind: 'DAY_VOTE',
+      number: 1,
+      eliminatedPlayerId: null,
+      eliminatedPlayerName: null,
+      voteRound: 1,
+      voteTally: { [v2]: 3, [killers[0]!]: 3, SKIP: 1 },
+    });
+    expect(room.vote!.round).toBe(2);
+    expect(room.vote!.mode).toBe('RUNOFF');
+    expect(room.vote!.allowSkip).toBe(true);
+    expect(room.vote!.eligibleCandidateIds.sort()).toEqual([killers[0]!, v2].sort());
+
+    // Ineligible candidate rejected in RUNOFF
+    expect(voteConfirm(room, doctors[0]!, villagers[2]!, now)).toMatchObject({
+      ok: false,
+      code: 'INVALID_TARGET',
+    });
+
+    // Self-vote rejected in RUNOFF
+    expect(voteConfirm(room, killers[0]!, killers[0]!, now)).toMatchObject({
+      ok: false,
+      code: 'INVALID_TARGET',
+    });
+
+    // Eliminate killers[0] in Runoff
+    for (const voterId of living) {
+      const target = voterId === killers[0] ? 'SKIP' : killers[0]!;
+      expect(voteConfirm(room, voterId, target, now).ok).toBe(true);
+    }
+    expect(room.players[killers[0]!]!.isAlive).toBe(false);
+    expect(room.players[killers[0]!]!.eliminatedAtPhase).toBe('DAY');
+    expect(room.phase).toBe('NIGHT_START');
+    expect(room.roundNumber).toBe(2);
+
+    // Eliminate final Killer -> CITY wins -> GAME_OVER
+    room.phase = 'VOTING';
+    room.phaseEndsAt = now + 60_000;
+    room.vote = {
+      round: 1,
+      mode: 'INITIAL',
+      eligibleCandidateIds: room.playerOrder.filter((id) => room.players[id]!.isAlive),
+      allowSkip: true,
+      votes: {},
+      lastTally: null,
+      tiedPlayerIds: [],
+    };
+    const livingNow = room.playerOrder.filter((id) => room.players[id]!.isAlive);
+    for (const voterId of livingNow) {
+      const target = voterId === killers[1] ? 'SKIP' : killers[1]!;
+      const res = voteConfirm(room, voterId, target, now + 10_000);
+      expect(res.ok).toBe(true);
+    }
+    expect(room.phase).toBe('GAME_OVER');
+    expect(room.winner).toBe('CITY');
+    expect(room.night).toBeNull();
+    expect(room.vote).toBeNull();
+    expect(room.lastAudioCue?.cueId).toBe('CITY_WINS');
+
+    // Play Again returns cleanly to LOBBY preserving players and config
+    const replayed = playAgain(room, hostId, now + 20_000);
+    expect(replayed.ok).toBe(true);
+    expect(room.phase).toBe('LOBBY');
+    expect(room.playerOrder).toHaveLength(8);
+    expect(room.config.gameMode).toBe('ROLE_REVEAL');
+    expect(room.winner).toBeNull();
+    expect(room.night).toBeNull();
+    expect(room.vote).toBeNull();
+    expect(room.publicHistory).toEqual([]);
+    expect(room.privateNightHistory).toEqual([]);
+    expect(room.roundNumber).toBe(0);
+    expect(room.playerOrder.every((id) => room.players[id]!.isAlive && room.players[id]!.role === null)).toBe(true);
+  });
+
+  it('never skips DOCTOR_PHASE or POLICE_PHASE when all Doctors and Police are dead', () => {
+    const room = makeNightRoom(
+      ['KILLER', 'DOCTOR', 'POLICE', 'VILLAGER', 'VILLAGER'],
+      'KILLER_PHASE',
+      { deadIndices: [1, 2], configOverrides: { wakeBufferSec: 5, nightActionSec: 30 } },
+    );
+    let now = room.phaseEndsAt!;
+
+    const toDoc = advancePhaseOnTimeout(room, room.phaseVersion, now);
+    expect(toDoc.ok).toBe(true);
+    if (!toDoc.ok) return;
+    expect(room.phase).toBe('DOCTOR_PHASE');
+    expect(toDoc.effects.timerSpec).toEqual({
+      action: 'SCHEDULE',
+      phaseVersion: room.phaseVersion,
+      durationMs: 35_000,
+    });
+    expect(toDoc.effects.audioCues.map((c) => c.cueId)).toEqual(['KILLERS_SLEEP', 'DOCTOR_WAKE']);
+
+    now = room.phaseEndsAt!;
+    const toPol = advancePhaseOnTimeout(room, room.phaseVersion, now);
+    expect(toPol.ok).toBe(true);
+    if (!toPol.ok) return;
+    expect(room.phase).toBe('POLICE_PHASE');
+    expect(toPol.effects.timerSpec).toEqual({
+      action: 'SCHEDULE',
+      phaseVersion: room.phaseVersion,
+      durationMs: 35_000,
+    });
+    expect(toPol.effects.audioCues.map((c) => c.cueId)).toEqual(['DOCTOR_SLEEP', 'POLICE_WAKE']);
+
+    now = room.phaseEndsAt!;
+    const toDawn = advancePhaseOnTimeout(room, room.phaseVersion, now);
+    expect(toDawn.ok).toBe(true);
+    if (!toDawn.ok) return;
+    expect(room.phase).toBe('DAY_ANNOUNCEMENT');
+    expect(toDawn.effects.audioCues.map((c) => c.cueId)).toEqual([
+      'POLICE_SLEEP',
+      'DAWN_WAKE',
+      'NOBODY_DIED',
+    ]);
+  });
+
+  it('triggers MAFIA win at dawn parity and emits MAFIA_WINS cue', () => {
+    const room = makeNightRoom(['KILLER', 'VILLAGER', 'VILLAGER'], 'POLICE_PHASE');
+    room.night!.resolvedKillerTargetId = makePlayerId(2);
+    const res = advancePhaseOnTimeout(room, room.phaseVersion, room.phaseEndsAt!);
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(room.phase).toBe('GAME_OVER');
+    expect(room.winner).toBe('MAFIA');
+    expect(room.night).toBeNull();
+    expect(room.vote).toBeNull();
+    expect(res.effects.timerSpec).toEqual({ action: 'CANCEL', phaseVersion: room.phaseVersion });
+    expect(res.effects.audioCues.map((c) => c.cueId)).toEqual(['POLICE_SLEEP', 'MAFIA_WINS']);
+    expect(res.effects.killersLeave).toContain(makePlayerId(1));
+  });
+
+  it('enforces RBAC, dead/wrong-phase, expired-time, and stale phaseVersion guards without mutating state', () => {
+    const room = makeNightRoom(['KILLER', 'DOCTOR', 'POLICE', 'VILLAGER'], 'KILLER_PHASE', {
+      deadIndices: [3],
+    });
+    const k1 = makePlayerId(1);
+    const d1 = makePlayerId(2);
+    const p1 = makePlayerId(3);
+    const deadV = makePlayerId(4);
+
+    // Unknown actor
+    expect(ackRole(room, makePlayerId(99), DEFAULT_FIXTURE_NOW)).toMatchObject({
+      ok: false,
+      code: 'UNAUTHORIZED',
+    });
+
+    // Wrong role
+    expect(killerSelect(room, d1, { targetId: p1 }, DEFAULT_FIXTURE_NOW)).toMatchObject({
+      ok: false,
+      code: 'FORBIDDEN_ROLE',
+    });
+
+    // Wrong phase
+    expect(doctorConfirm(room, d1, p1, DEFAULT_FIXTURE_NOW)).toMatchObject({
+      ok: false,
+      code: 'WRONG_PHASE',
+    });
+
+    // Dead player
+    expect(killerSelect(room, deadV, { targetId: p1 }, DEFAULT_FIXTURE_NOW)).toMatchObject({
+      ok: false,
+      code: 'PLAYER_DEAD',
+    });
+
+    // Invalid target (self or killer or dead)
+    expect(killerSelect(room, k1, { targetId: k1 }, DEFAULT_FIXTURE_NOW)).toMatchObject({
+      ok: false,
+      code: 'INVALID_TARGET',
+    });
+    expect(killerSelect(room, k1, { targetId: deadV }, DEFAULT_FIXTURE_NOW)).toMatchObject({
+      ok: false,
+      code: 'INVALID_TARGET',
+    });
+
+    // Time expired
+    expect(killerSelect(room, k1, { targetId: p1 }, room.phaseEndsAt! + 1)).toMatchObject({
+      ok: false,
+      code: 'TIME_EXPIRED',
+    });
+    expect(room.night!.killerSelections).toEqual({});
+
+    // Stale phaseVersion on timeout no-ops cleanly
+    const versionBefore = room.phaseVersion;
+    const stale = advancePhaseOnTimeout(room, versionBefore - 1, room.phaseEndsAt!);
+    expect(stale.ok).toBe(true);
+    expect(room.phase).toBe('KILLER_PHASE');
+    expect(room.phaseVersion).toBe(versionBefore);
+  });
+
+  it('rejects startGame on invalid config without mutating LOBBY', () => {
+    const room = makeLobbyRoom(4, { killerCount: 2 });
+    const res = startGame(room, makePlayerId(1), DEFAULT_FIXTURE_NOW);
+    expect(res).toMatchObject({ ok: false, code: 'INVALID_CONFIG' });
+    expect(room.phase).toBe('LOBBY');
+  });
+
+  it('supports Host controls: pause/resume (including host disconnect), forceAdvance, kickPlayer, restartToLobby, endGame', () => {
+    const room = makeNightRoom(['KILLER', 'DOCTOR', 'POLICE', 'VILLAGER', 'VILLAGER'], 'KILLER_PHASE');
+    const hostId = makePlayerId(1);
+    const k1 = makePlayerId(1);
+    const p2 = makePlayerId(2);
+    const originalEndsAt = room.phaseEndsAt!;
+    const originalWakeEndsAt = room.wakeBufferEndsAt!;
+
+    // Non-host rejected
+    expect(pauseGame(room, p2, DEFAULT_FIXTURE_NOW + 1_000)).toMatchObject({
+      ok: false,
+      code: 'FORBIDDEN_HOST_ONLY',
+    });
+
+    // Auto-pause from host disconnect preserves remaining wake & phase durations
+    const paused = pauseGame(room, hostId, DEFAULT_FIXTURE_NOW + 2_000, { byHostDisconnect: true });
+    expect(paused.ok).toBe(true);
+    expect(room.isPaused).toBe(true);
+    expect(room.pausedByHostDisconnect).toBe(true);
+    expect(room.pausedWakeBufferRemainingMs).toBe(originalWakeEndsAt - (DEFAULT_FIXTURE_NOW + 2_000));
+    expect(room.pausedRemainingMs).toBe(originalEndsAt - (DEFAULT_FIXTURE_NOW + 2_000));
+
+    // Timeout while paused no-ops
+    const duringPause = advancePhaseOnTimeout(room, room.phaseVersion, DEFAULT_FIXTURE_NOW + 999_999);
+    expect(duringPause.ok).toBe(true);
+    expect(room.phase).toBe('KILLER_PHASE');
+
+    // Resume shifts wakeBufferEndsAt and phaseEndsAt forward by paused delta
+    const resumeNow = DEFAULT_FIXTURE_NOW + 12_000;
+    const resumed = resumeGame(room, hostId, resumeNow);
+    expect(resumed.ok).toBe(true);
+    if (!resumed.ok) return;
+    expect(room.isPaused).toBe(false);
+    expect(room.pausedByHostDisconnect).toBe(false);
+    expect(room.wakeBufferEndsAt).toBe(resumeNow + (originalWakeEndsAt - (DEFAULT_FIXTURE_NOW + 2_000)));
+    expect(room.phaseEndsAt).toBe(resumeNow + (originalEndsAt - (DEFAULT_FIXTURE_NOW + 2_000)));
+    expect(resumed.effects.timerSpec).toEqual({
+      action: 'SCHEDULE',
+      phaseVersion: room.phaseVersion,
+      durationMs: originalEndsAt - (DEFAULT_FIXTURE_NOW + 2_000),
+    });
+
+    // Force advance works when paused
+    pauseGame(room, hostId, resumeNow + 1_000);
+    const forced = forceAdvance(room, hostId, resumeNow + 2_000);
+    expect(forced.ok).toBe(true);
+    expect(room.isPaused).toBe(false);
+    expect(room.phase).toBe('DOCTOR_PHASE');
+
+    // Kick player while paused in active game (kicking Doctor leaves game running)
+    pauseGame(room, hostId, resumeNow + 3_000);
+    expect(kickPlayer(room, hostId, hostId, resumeNow + 3_000)).toMatchObject({
+      ok: false,
+      code: 'INVALID_TARGET',
+    });
+    const kicked = kickPlayer(room, hostId, p2, resumeNow + 3_000);
+    expect(kicked.ok).toBe(true);
+    expect(room.players[p2]!.isAlive).toBe(false);
+
+    // Kicking while paused in LOBBY removes player completely
+    const lobby = makeLobbyRoom(6);
+    const lobbyKick = kickPlayer(lobby, makePlayerId(1), makePlayerId(6), DEFAULT_FIXTURE_NOW);
+    expect(lobbyKick.ok).toBe(true);
+    expect(lobby.playerOrder).toHaveLength(5);
+    expect(lobby.players[makePlayerId(6)]).toBeUndefined();
+
+    // Host endGame sets winner HOST_ENDED
+    const ended = endGame(room, hostId, resumeNow + 4_000);
+    expect(ended.ok).toBe(true);
+    if (!ended.ok) return;
+    expect(room.phase).toBe('GAME_OVER');
+    expect(room.winner).toBe('HOST_ENDED');
+    expect(room.night).toBeNull();
+    expect(room.vote).toBeNull();
+    expect(ended.effects.killersLeave).toContain(k1);
+
+    // Host restartToLobby from active game
+    const active = makeVotingRoom(1, 'INITIAL');
+    const restarted = restartToLobby(active, makePlayerId(1), DEFAULT_FIXTURE_NOW + 5_000);
+    expect(restarted.ok).toBe(true);
+    expect(active.phase).toBe('LOBBY');
+    expect(active.vote).toBeNull();
+    expect(active.winner).toBeNull();
+  });
+
+  it('cleans up night/vote state on paused kick and prunes kicked players on reset', () => {
+    const k1 = makePlayerId(1); // Host Killer
+    const k2 = makePlayerId(2);
+    const k3 = makePlayerId(3);
+    const d1 = makePlayerId(4);
+    const p1 = makePlayerId(5);
+    const v1 = makePlayerId(6);
+    const v2 = makePlayerId(7);
+    const v3 = makePlayerId(8);
+    const v4 = makePlayerId(9);
+
+    // Kick in KILLER_PHASE removes kicked Killer tap, dead target lock, and triggers unanimity check
+    const nightRoom = makeNightRoom(
+      ['KILLER', 'KILLER', 'KILLER', 'DOCTOR', 'POLICE', 'VILLAGER', 'VILLAGER', 'VILLAGER', 'VILLAGER'],
+      'KILLER_PHASE',
+    );
+    nightRoom.night!.killerSelections = {
+      [k1]: { targetId: v1, signal: null, updatedAt: DEFAULT_FIXTURE_NOW },
+      [k2]: { targetId: v2, signal: 'DANGEROUS', updatedAt: DEFAULT_FIXTURE_NOW },
+      [k3]: { targetId: v1, signal: null, updatedAt: DEFAULT_FIXTURE_NOW },
+    };
+    nightRoom.night!.doctorSaves = { [d1]: v1 };
+    nightRoom.night!.policeChecks = { [p1]: k2 };
+    nightRoom.night!.policeResults = { [p1]: { targetId: k2, isKiller: true } };
+
+    pauseGame(nightRoom, k1, DEFAULT_FIXTURE_NOW + 1_000);
+    const kickK2 = kickPlayer(nightRoom, k1, k2, DEFAULT_FIXTURE_NOW + 1_500);
+    expect(kickK2.ok).toBe(true);
+    if (!kickK2.ok) return;
+    expect(kickK2.effects.killerGridBroadcast).toBe(true);
+    expect(nightRoom.players[k2]!.sessionTokenHash).toBe('');
+    expect(nightRoom.night!.killerSelections[k2]).toBeUndefined();
+    // Remaining living killers k1 & k3 both selected v1 -> auto-locks
+    expect(nightRoom.night!.killerLockedTargetId).toBe(v1);
+
+    // Kicking locked target unlocks and removes selections pointing to it
+    const kickV1 = kickPlayer(nightRoom, k1, v1, DEFAULT_FIXTURE_NOW + 1_600);
+    expect(kickV1.ok).toBe(true);
+    expect(nightRoom.night!.killerLockedTargetId).toBeNull();
+    expect(nightRoom.night!.killerSelections).toEqual({});
+
+    // Kicking Doctor/Police clears their maps
+    expect(kickPlayer(nightRoom, k1, d1, DEFAULT_FIXTURE_NOW + 1_700).ok).toBe(true);
+    expect(nightRoom.night!.doctorSaves[d1]).toBeUndefined();
+    expect(kickPlayer(nightRoom, k1, p1, DEFAULT_FIXTURE_NOW + 1_800).ok).toBe(true);
+    expect(nightRoom.night!.policeChecks[p1]).toBeUndefined();
+    expect(nightRoom.night!.policeResults[p1]).toBeUndefined();
+
+    // Returning to LOBBY prunes kicked players instead of resurrecting them
+    const restarted = restartToLobby(nightRoom, k1, DEFAULT_FIXTURE_NOW + 2_000);
+    expect(restarted.ok).toBe(true);
+    expect(nightRoom.playerOrder).toEqual([k1, k3, v2, v3, v4]);
+    expect(nightRoom.players[k2]).toBeUndefined();
+    expect(nightRoom.players[v1]).toBeUndefined();
+
+    // Kick in paused VOTE_TIE_ROUND removes from eligibleCandidateIds, tiedPlayerIds, and votes by/for kicked
+    const voteRoom = makeVotingRoom(2, 'RUNOFF', { playerCount: 6, tiedIndices: [1, 2] });
+    const vp1 = makePlayerId(1);
+    const vp2 = makePlayerId(2);
+    const vp3 = makePlayerId(3);
+    const vp4 = makePlayerId(4);
+    voteRoom.vote!.votes = {
+      [vp1]: vp2,
+      [vp2]: vp3,
+      [vp4]: vp2,
+    };
+    pauseGame(voteRoom, vp1, DEFAULT_FIXTURE_NOW + 1_000);
+    const kickVp2 = kickPlayer(voteRoom, vp1, vp2, DEFAULT_FIXTURE_NOW + 1_500);
+    expect(kickVp2.ok).toBe(true);
+    expect(voteRoom.vote!.eligibleCandidateIds).toEqual([vp3]);
+    expect(voteRoom.vote!.tiedPlayerIds).toEqual([vp3]);
+    expect(voteRoom.vote!.votes).toEqual({});
+
+    // Kicked player stays pruned on playAgain after GAME_OVER
+    expect(endGame(voteRoom, vp1, DEFAULT_FIXTURE_NOW + 2_000).ok).toBe(true);
+    expect(playAgain(voteRoom, vp1, DEFAULT_FIXTURE_NOW + 3_000).ok).toBe(true);
+    expect(voteRoom.players[vp2]).toBeUndefined();
+    expect(voteRoom.playerOrder).not.toContain(vp2);
+  });
+
+  it('handles idempotent host-disconnect pause and preserves wakeBufferEndsAt on night resume after expiry', () => {
+    const room = makeNightRoom(['KILLER', 'DOCTOR', 'POLICE', 'VILLAGER'], 'DOCTOR_PHASE', {
+      configOverrides: { wakeBufferSec: 5, nightActionSec: 30 },
+    });
+    const hostId = makePlayerId(1);
+
+    // Manual pause first
+    const manual = pauseGame(room, hostId, DEFAULT_FIXTURE_NOW + 10_000);
+    expect(manual.ok).toBe(true);
+    expect(room.pausedByHostDisconnect).toBe(false);
+    expect(room.pausedWakeBufferRemainingMs).toBeNull();
+
+    // Second manual pause fails
+    expect(pauseGame(room, hostId, DEFAULT_FIXTURE_NOW + 11_000)).toMatchObject({
+      ok: false,
+      code: 'WRONG_PHASE',
+    });
+
+    // Host disconnect auto-pause upgrades flag idempotently
+    const auto = pauseGame(room, hostId, DEFAULT_FIXTURE_NOW + 12_000, { byHostDisconnect: true });
+    expect(auto.ok).toBe(true);
+    if (!auto.ok) return;
+    expect(room.pausedByHostDisconnect).toBe(true);
+    expect(auto.effects.snapshotAll).toBe(true);
+
+    // Second auto-pause is a clean no-op
+    const auto2 = pauseGame(room, hostId, DEFAULT_FIXTURE_NOW + 13_000, { byHostDisconnect: true });
+    expect(auto2.ok).toBe(true);
+    if (!auto2.ok) return;
+    expect(auto2.effects.snapshotAll).toBe(false);
+
+    // Resume after wake buffer already expired keeps wakeBufferEndsAt non-null (resumeNow)
+    const resumeNow = DEFAULT_FIXTURE_NOW + 20_000;
+    const resumed = resumeGame(room, hostId, resumeNow);
+    expect(resumed.ok).toBe(true);
+    expect(room.wakeBufferEndsAt).toBe(resumeNow);
+    expect(room.phaseEndsAt).toBe(resumeNow + 25_000);
+  });
+
+  it('covers remaining config, role action, vote, and host control error branches', () => {
+    const now = DEFAULT_FIXTURE_NOW;
+    const lobby = makeLobbyRoom(6, {}, now);
+    const hostId = makePlayerId(1);
+    const p2 = makePlayerId(2);
+
+    // updateConfig bounds & error cases
+    expect(updateConfig(lobby, makePlayerId(99), {}, now)).toMatchObject({ ok: false, code: 'UNAUTHORIZED' });
+    expect(updateConfig(lobby, hostId, { killerCount: 0 }, now)).toMatchObject({ ok: false, code: 'INVALID_CONFIG' });
+    expect(updateConfig(lobby, hostId, { doctorCount: -1 }, now)).toMatchObject({ ok: false, code: 'INVALID_CONFIG' });
+    expect(updateConfig(lobby, hostId, { policeCount: 99 }, now)).toMatchObject({ ok: false, code: 'INVALID_CONFIG' });
+    expect(updateConfig(lobby, hostId, { wakeBufferSec: 1 }, now)).toMatchObject({ ok: false, code: 'INVALID_CONFIG' });
+    expect(updateConfig(lobby, hostId, { nightActionSec: 5 }, now)).toMatchObject({ ok: false, code: 'INVALID_CONFIG' });
+    expect(updateConfig(lobby, hostId, { discussionSec: 10 }, now)).toMatchObject({ ok: false, code: 'INVALID_CONFIG' });
+    expect(updateConfig(lobby, hostId, { votingSec: 5 }, now)).toMatchObject({ ok: false, code: 'INVALID_CONFIG' });
+    expect(
+      updateConfig(
+        lobby,
+        hostId,
+        {
+          killerCount: 2,
+          doctorCount: 1,
+          policeCount: 1,
+          gameMode: 'KILLER_REVEAL',
+          tieBreakRule: 'FULL_REVOTE',
+          wakeBufferSec: 4,
+          nightActionSec: 25,
+          discussionSec: 90,
+          votingSec: 30,
+        },
+        now,
+      ).ok,
+    ).toBe(true);
+
+    // Non-host start / wrong phase / host control guards in LOBBY
+    expect(startGame(lobby, makePlayerId(99), now)).toMatchObject({ ok: false, code: 'UNAUTHORIZED' });
+    expect(startGame(lobby, p2, now)).toMatchObject({ ok: false, code: 'FORBIDDEN_HOST_ONLY' });
+    expect(pauseGame(lobby, hostId, now)).toMatchObject({ ok: false, code: 'WRONG_PHASE' });
+    expect(resumeGame(lobby, hostId, now)).toMatchObject({ ok: false, code: 'WRONG_PHASE' });
+    expect(endDiscussionEarly(lobby, hostId, now)).toMatchObject({ ok: false, code: 'WRONG_PHASE' });
+    expect(forceAdvance(lobby, hostId, now)).toMatchObject({ ok: false, code: 'WRONG_PHASE' });
+    expect(restartToLobby(lobby, hostId, now)).toMatchObject({ ok: false, code: 'WRONG_PHASE' });
+    expect(endGame(lobby, hostId, now)).toMatchObject({ ok: false, code: 'WRONG_PHASE' });
+    expect(playAgain(lobby, hostId, now)).toMatchObject({ ok: false, code: 'WRONG_PHASE' });
+    expect(kickPlayer(lobby, hostId, makePlayerId(99), now)).toMatchObject({ ok: false, code: 'INVALID_TARGET' });
+    expect(ackRole(lobby, hostId, now)).toMatchObject({ ok: false, code: 'WRONG_PHASE' });
+
+    // Start game -> test startGame WRONG_PHASE and dead ackRole, forceAdvance from ROLE_REVEAL
+    expect(startGame(lobby, hostId, now).ok).toBe(true);
+    expect(startGame(lobby, hostId, now)).toMatchObject({ ok: false, code: 'WRONG_PHASE' });
+    expect(updateConfig(lobby, hostId, { killerCount: 1 }, now)).toMatchObject({ ok: false, code: 'WRONG_PHASE' });
+    expect(kickPlayer(lobby, hostId, p2, now)).toMatchObject({ ok: false, code: 'WRONG_PHASE' });
+    lobby.players[p2]!.isAlive = false;
+    expect(ackRole(lobby, p2, now)).toMatchObject({ ok: false, code: 'PLAYER_DEAD' });
+    expect(forceAdvance(lobby, p2, now)).toMatchObject({ ok: false, code: 'FORBIDDEN_HOST_ONLY' });
+    expect(forceAdvance(lobby, hostId, now).ok).toBe(true);
+    expect(lobby.phase).toBe('NIGHT_START');
+
+    // doctorConfirm / policeConfirm full error guards
+    const docRoom = makeNightRoom(['KILLER', 'DOCTOR', 'POLICE', 'VILLAGER'], 'DOCTOR_PHASE', {
+      deadIndices: [3],
+    });
+    const [k1, d1, pol1, deadV] = docRoom.playerOrder as [string, string, string, string];
+    expect(doctorConfirm(docRoom, makePlayerId(99), k1, now)).toMatchObject({ ok: false, code: 'UNAUTHORIZED' });
+    expect(doctorConfirm(docRoom, k1, d1, now)).toMatchObject({ ok: false, code: 'FORBIDDEN_ROLE' });
+    expect(doctorConfirm(docRoom, d1, deadV, now)).toMatchObject({ ok: false, code: 'INVALID_TARGET' });
+    expect(doctorConfirm(docRoom, d1, k1, docRoom.phaseEndsAt! + 1)).toMatchObject({ ok: false, code: 'TIME_EXPIRED' });
+    docRoom.players[d1]!.isAlive = false;
+    expect(doctorConfirm(docRoom, d1, k1, now)).toMatchObject({ ok: false, code: 'PLAYER_DEAD' });
+    docRoom.players[d1]!.isAlive = true;
+    pauseGame(docRoom, k1, now);
+    expect(doctorConfirm(docRoom, d1, k1, now)).toMatchObject({ ok: false, code: 'WRONG_PHASE' });
+    expect(forceAdvance(docRoom, k1, now).ok).toBe(true);
+    expect(docRoom.phase).toBe('POLICE_PHASE');
+
+    expect(policeConfirm(docRoom, makePlayerId(99), k1, now)).toMatchObject({ ok: false, code: 'UNAUTHORIZED' });
+    expect(policeConfirm(docRoom, k1, pol1, now)).toMatchObject({ ok: false, code: 'FORBIDDEN_ROLE' });
+    expect(policeConfirm(docRoom, pol1, deadV, now)).toMatchObject({ ok: false, code: 'INVALID_TARGET' });
+    expect(policeConfirm(docRoom, pol1, k1, docRoom.phaseEndsAt! + 1)).toMatchObject({ ok: false, code: 'TIME_EXPIRED' });
+    expect(policeConfirm(docRoom, pol1, k1, now).ok).toBe(true);
+    expect(policeConfirm(docRoom, pol1, d1, now)).toMatchObject({ ok: false, code: 'ALREADY_SUBMITTED' });
+    docRoom.players[pol1]!.isAlive = false;
+    expect(policeConfirm(docRoom, pol1, d1, now)).toMatchObject({ ok: false, code: 'PLAYER_DEAD' });
+
+    // KILLER_REVEAL day elimination & timeout resolution + FULL_REVOTE + SKIP
+    const krVote = makeVotingRoom(1, 'INITIAL', {
+      playerCount: 6,
+      configOverrides: { gameMode: 'KILLER_REVEAL', tieBreakRule: 'FULL_REVOTE' },
+    });
+    const [a, b, c, d, e, f] = krVote.playerOrder as [string, string, string, string, string, string];
+    expect(voteConfirm(krVote, makePlayerId(99), 'SKIP', now)).toMatchObject({ ok: false, code: 'UNAUTHORIZED' });
+    expect(voteConfirm(krVote, a, b, krVote.phaseEndsAt! + 1)).toMatchObject({ ok: false, code: 'TIME_EXPIRED' });
+    pauseGame(krVote, a, now);
+    expect(voteConfirm(krVote, a, b, now)).toMatchObject({ ok: false, code: 'WRONG_PHASE' });
+    expect(resumeGame(krVote, a, now).ok).toBe(true);
+
+    // Timeout tie triggers FULL_REVOTE
+    expect(voteConfirm(krVote, a, b, now).ok).toBe(true);
+    expect(voteConfirm(krVote, a, c, now)).toMatchObject({ ok: false, code: 'ALREADY_SUBMITTED' });
+    expect(voteConfirm(krVote, d, c, now).ok).toBe(true);
+    expect(advancePhaseOnTimeout(krVote, krVote.phaseVersion, krVote.phaseEndsAt!).ok).toBe(true);
+    expect(krVote.phase).toBe('VOTE_TIE_ROUND');
+    expect(krVote.vote!.mode).toBe('FULL_REVOTE');
+
+    // Eliminate non-killer c in KILLER_REVEAL
+    for (const v of [a, b, d, e, f]) {
+      expect(voteConfirm(krVote, v, c, now).ok).toBe(true);
+    }
+    expect(voteConfirm(krVote, c, 'SKIP', now).ok).toBe(true);
+    const lastDayEntry = krVote.publicHistory[krVote.publicHistory.length - 1]!;
+    expect(lastDayEntry.eliminatedPlayerId).toBe(c);
+    expect(lastDayEntry.revealedIsKiller).toBe(false);
+    expect(krVote.phase).toBe('NIGHT_START');
+  });
+
+  it('handles kicking the last Killer in paused game to trigger immediate CITY win', () => {
+    const room = makeNightRoom(['VILLAGER', 'KILLER', 'DOCTOR', 'POLICE'], 'DOCTOR_PHASE');
+    const hostId = makePlayerId(1);
+    const k1 = makePlayerId(2);
+    pauseGame(room, hostId, DEFAULT_FIXTURE_NOW + 1_000);
+    const kicked = kickPlayer(room, hostId, k1, DEFAULT_FIXTURE_NOW + 2_000);
+    expect(kicked.ok).toBe(true);
+    if (!kicked.ok) return;
+    expect(room.phase).toBe('GAME_OVER');
+    expect(room.winner).toBe('CITY');
+    expect(kicked.effects.killersLeave).toContain(k1);
+  });
+
+  it('handles Round 2 double tie as no elimination and advances to next night', () => {
+    const room = makeVotingRoom(2, 'RUNOFF', { playerCount: 6, tiedIndices: [1, 2] });
+    const p1 = makePlayerId(1);
+    const p2 = makePlayerId(2);
+    const p3 = makePlayerId(3);
+    const p4 = makePlayerId(4);
+    const p5 = makePlayerId(5);
+    const p6 = makePlayerId(6);
+
+    voteConfirm(room, p1, p2, DEFAULT_FIXTURE_NOW);
+    voteConfirm(room, p4, p2, DEFAULT_FIXTURE_NOW);
+    voteConfirm(room, p5, p3, DEFAULT_FIXTURE_NOW);
+    voteConfirm(room, p6, p3, DEFAULT_FIXTURE_NOW);
+    voteConfirm(room, p2, 'SKIP', DEFAULT_FIXTURE_NOW);
+    const last = voteConfirm(room, p3, 'SKIP', DEFAULT_FIXTURE_NOW);
+
+    expect(last.ok).toBe(true);
+    expect(room.phase).toBe('NIGHT_START');
+    expect(room.roundNumber).toBe(2);
+    expect(room.publicHistory[room.publicHistory.length - 1]!.eliminatedPlayerId).toBeNull();
+  });
+});

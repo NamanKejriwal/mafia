@@ -1,0 +1,339 @@
+import type {
+  ClientGameSnapshot,
+  GameConfig,
+  GameOverSummary,
+  KillerGridDTO,
+  PlayerState,
+  PoliceResultDTO,
+  PublicHistoryEntry,
+  PublicPlayerDTO,
+  RoomState,
+} from '@mafia/shared';
+
+function projectConfig(config: Readonly<GameConfig>): GameConfig {
+  return {
+    killerCount: config.killerCount,
+    doctorCount: config.doctorCount,
+    policeCount: config.policeCount,
+    gameMode: config.gameMode,
+    tieBreakRule: config.tieBreakRule,
+    wakeBufferSec: config.wakeBufferSec,
+    nightActionSec: config.nightActionSec,
+    discussionSec: config.discussionSec,
+    votingSec: config.votingSec,
+    maxPlayers: config.maxPlayers,
+  };
+}
+
+function projectPublicHistoryEntry(entry: Readonly<PublicHistoryEntry>): PublicHistoryEntry {
+  const projected: PublicHistoryEntry = {
+    kind: entry.kind,
+    number: entry.number,
+    eliminatedPlayerId: entry.eliminatedPlayerId,
+    eliminatedPlayerName: entry.eliminatedPlayerName,
+  };
+  if (entry.revealedRole !== undefined) {
+    projected.revealedRole = entry.revealedRole;
+  }
+  if (entry.revealedIsKiller !== undefined) {
+    projected.revealedIsKiller = entry.revealedIsKiller;
+  }
+  if (entry.voteRound !== undefined) {
+    projected.voteRound = entry.voteRound;
+  }
+  if (entry.voteTally !== undefined) {
+    const tallyCopy: Record<string, number> = {};
+    for (const [k, v] of Object.entries(entry.voteTally)) {
+      tallyCopy[k] = v;
+    }
+    projected.voteTally = tallyCopy;
+  }
+  return projected;
+}
+
+function hasSubmittedForPhase(room: Readonly<RoomState>, viewer: Readonly<PlayerState>): boolean {
+  switch (room.phase) {
+    case 'ROLE_REVEAL':
+      return viewer.roleAcked;
+    case 'KILLER_PHASE':
+      return (
+        viewer.isAlive &&
+        viewer.role === 'KILLER' &&
+        room.night !== null &&
+        room.night.killerLockedTargetId !== null
+      );
+    case 'DOCTOR_PHASE':
+      return (
+        viewer.isAlive &&
+        viewer.role === 'DOCTOR' &&
+        room.night !== null &&
+        Object.prototype.hasOwnProperty.call(room.night.doctorSaves, viewer.id)
+      );
+    case 'POLICE_PHASE':
+      return (
+        viewer.isAlive &&
+        viewer.role === 'POLICE' &&
+        room.night !== null &&
+        Object.prototype.hasOwnProperty.call(room.night.policeChecks, viewer.id)
+      );
+    case 'VOTING':
+    case 'VOTE_TIE_ROUND':
+      return (
+        viewer.isAlive &&
+        room.vote !== null &&
+        Object.prototype.hasOwnProperty.call(room.vote.votes, viewer.id)
+      );
+    case 'LOBBY':
+    case 'NIGHT_START':
+    case 'NIGHT_RESOLUTION':
+    case 'DAY_ANNOUNCEMENT':
+    case 'DISCUSSION':
+    case 'VOTE_RESOLUTION':
+    case 'GAME_OVER':
+      return false;
+  }
+}
+
+export function projectRoomForPlayer(
+  room: Readonly<RoomState>,
+  viewerId: string,
+  serverTimeMs: number,
+): ClientGameSnapshot {
+  const viewer = Object.prototype.hasOwnProperty.call(room.players, viewerId)
+    ? room.players[viewerId]
+    : undefined;
+  if (!viewer) {
+    throw new Error(`Cannot project room ${room.roomCode}: unknown viewer ${viewerId}`);
+  }
+
+  const isGameOver = room.phase === 'GAME_OVER';
+  const showRoleAcked = room.phase === 'ROLE_REVEAL';
+  const players: PublicPlayerDTO[] = [];
+  let totalLivingCount = 0;
+
+  for (const id of room.playerOrder) {
+    const p = room.players[id];
+    if (!p) continue;
+    if (p.isAlive) totalLivingCount++;
+
+    const dto: PublicPlayerDTO = {
+      id: p.id,
+      displayName: p.displayName,
+      isHost: p.isHost,
+      isAlive: p.isAlive,
+      isConnected: p.isConnected,
+    };
+
+    if (showRoleAcked) {
+      dto.roleAcked = p.roleAcked;
+    }
+
+    if (p.role !== null) {
+      if (isGameOver) {
+        dto.revealedRole = p.role;
+      } else if (!p.isAlive) {
+        if (room.config.gameMode === 'ROLE_REVEAL') {
+          dto.revealedRole = p.role;
+        } else if (room.config.gameMode === 'KILLER_REVEAL') {
+          dto.revealedIsKiller = p.role === 'KILLER';
+        }
+      }
+    }
+
+    players.push(dto);
+  }
+
+  const me: ClientGameSnapshot['me'] = {
+    id: viewer.id,
+    displayName: viewer.displayName,
+    isHost: viewer.isHost,
+    isAlive: viewer.isAlive,
+    role: viewer.role,
+    team: viewer.team,
+    hasSubmittedCurrentAction: hasSubmittedForPhase(room, viewer),
+  };
+
+  // Fellow Killers are revealed strictly to living Killers (srs.md §5.2)
+  if (viewer.isAlive && viewer.role === 'KILLER') {
+    const fellowKillerIds: string[] = [];
+    for (const id of room.playerOrder) {
+      if (id === viewer.id) continue;
+      const candidate = room.players[id];
+      if (candidate?.isAlive && candidate.role === 'KILLER') {
+        fellowKillerIds.push(id);
+      }
+    }
+    me.fellowKillerIds = fellowKillerIds;
+  }
+
+  let voteContext: ClientGameSnapshot['voteContext'] = null;
+  if (room.vote !== null && (room.phase === 'VOTING' || room.phase === 'VOTE_TIE_ROUND' || room.phase === 'VOTE_RESOLUTION')) {
+    const revealedTally =
+      room.vote.lastTally !== null
+        ? (() => {
+            const copy: Record<string, number> = {};
+            for (const [k, v] of Object.entries(room.vote.lastTally)) {
+              copy[k] = v;
+            }
+            return copy;
+          })()
+        : null;
+
+    voteContext = {
+      round: room.vote.round,
+      mode: room.vote.mode,
+      eligibleCandidateIds: [...room.vote.eligibleCandidateIds],
+      allowSkip: true,
+      submittedCount: Object.keys(room.vote.votes).length,
+      totalLivingCount,
+      revealedTally,
+    };
+  }
+
+  return {
+    roomCode: room.roomCode,
+    serverTimeMs,
+    phase: room.phase,
+    phaseVersion: room.phaseVersion,
+    roundNumber: room.roundNumber,
+    isPaused: room.isPaused,
+    pausedByHostDisconnect: room.pausedByHostDisconnect,
+    phaseStartedAt: room.phaseStartedAt,
+    wakeBufferEndsAt: room.wakeBufferEndsAt,
+    phaseEndsAt: room.phaseEndsAt,
+    config: projectConfig(room.config),
+    players,
+    me,
+    voteContext,
+    publicHistory: room.publicHistory.map(projectPublicHistoryEntry),
+    gameOver: isGameOver ? projectGameOverSummary(room) : null,
+  };
+}
+
+export function projectKillerGrid(room: Readonly<RoomState>): KillerGridDTO {
+  const night = room.night;
+  if (night === null) {
+    return {
+      nightNumber: room.roundNumber,
+      selections: {},
+      isLocked: false,
+      lockedTargetId: null,
+    };
+  }
+
+  const selections: KillerGridDTO['selections'] = {};
+  for (const [killerId, sel] of Object.entries(night.killerSelections)) {
+    selections[killerId] = {
+      targetId: sel.targetId,
+      signal: sel.signal,
+    };
+  }
+
+  return {
+    nightNumber: night.nightNumber,
+    selections,
+    isLocked: night.killerLockedTargetId !== null,
+    lockedTargetId: night.killerLockedTargetId,
+  };
+}
+
+export function projectPoliceResult(
+  room: Readonly<RoomState>,
+  policeId: string,
+): PoliceResultDTO | null {
+  const player = Object.prototype.hasOwnProperty.call(room.players, policeId)
+    ? room.players[policeId]
+    : undefined;
+  if (!player || !player.isAlive || player.role !== 'POLICE' || room.night === null) {
+    return null;
+  }
+
+  const entry = Object.prototype.hasOwnProperty.call(room.night.policeResults, policeId)
+    ? room.night.policeResults[policeId]
+    : undefined;
+  if (!entry) {
+    return null;
+  }
+
+  const target = room.players[entry.targetId];
+  if (!target) {
+    return null;
+  }
+
+  return {
+    nightNumber: room.night.nightNumber,
+    targetId: target.id,
+    targetName: target.displayName,
+    isKiller: entry.isKiller,
+  };
+}
+
+export function projectGameOverSummary(room: Readonly<RoomState>): GameOverSummary {
+  const durationSec =
+    room.matchStartedAt !== null
+      ? Math.max(0, Math.round((room.updatedAt - room.matchStartedAt) / 1000))
+      : 0;
+
+  const players: GameOverSummary['players'] = [];
+  for (const id of room.playerOrder) {
+    const p = room.players[id];
+    if (!p || p.role === null || p.team === null) continue;
+    players.push({
+      id: p.id,
+      displayName: p.displayName,
+      role: p.role,
+      team: p.team,
+      isAlive: p.isAlive,
+      eliminatedAtNight: p.eliminatedAtNight,
+      eliminatedAtPhase: p.eliminatedAtPhase,
+    });
+  }
+
+  const nameOf = (id: string | null): string | null => {
+    if (id === null) return null;
+    return room.players[id]?.displayName ?? null;
+  };
+
+  // Strictly NO killerSelections or KillerSignal chips
+  const nightRecords: GameOverSummary['nightRecords'] = room.privateNightHistory.map((record) => {
+    const savedTargetNames: string[] = [];
+    for (const savedId of record.savedTargetIds) {
+      const name = nameOf(savedId);
+      if (name !== null) savedTargetNames.push(name);
+    }
+
+    const policeInvestigations: GameOverSummary['nightRecords'][number]['policeInvestigations'] = [];
+    for (const inv of record.policeInvestigations) {
+      const policeName = nameOf(inv.policeId);
+      const targetName = nameOf(inv.targetId);
+      if (policeName !== null && targetName !== null) {
+        policeInvestigations.push({
+          policeName,
+          targetName,
+          isKiller: inv.isKiller,
+        });
+      }
+    }
+
+    return {
+      nightNumber: record.nightNumber,
+      killerTargetName: nameOf(record.killerTargetId),
+      savedTargetNames,
+      wasSaved: record.wasSaved,
+      policeInvestigations,
+    };
+  });
+
+  const voteHistory = room.publicHistory
+    .filter((entry) => entry.kind === 'DAY_VOTE')
+    .map(projectPublicHistoryEntry);
+
+  return {
+    winner: room.winner ?? 'HOST_ENDED',
+    durationSec,
+    totalNights: room.privateNightHistory.length,
+    players,
+    nightRecords,
+    voteHistory,
+  };
+}

@@ -1,0 +1,27 @@
+{
+  "name": "mafia",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=22.0.0",
+    "npm": ">=10.0.0"
+  },
+  "scripts": {
+    "dev": "trap 'kill 0' INT TERM; npm run dev -w @mafia/server & npm run dev -w @mafia/client & wait",
+    "build": "npm run build -w @mafia/shared && npm run build -w @mafia/server && npm run build -w @mafia/client",
+    "start": "node packages/server/dist/index.js",
+    "typecheck": "npm run build -w @mafia/shared && npm run typecheck -w @mafia/server && npm run typecheck -w @mafia/client && tsc -p tsconfig.test.json --noEmit",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage"
+  },
+  "devDependencies": {
+    "@vitest/coverage-v8": "^3.0.0",
+    "socket.io-client": "^4.8.0",
+    "typescript": "^5.7.0",
+    "vitest": "^3.0.0"
+  }
+}

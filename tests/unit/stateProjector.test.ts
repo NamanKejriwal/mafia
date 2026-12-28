@@ -1,0 +1,372 @@
+import { describe, expect, it } from 'vitest';
+import {
+  DEFAULT_FIXTURE_NOW,
+  makeLobbyRoom,
+  makeNightRoom,
+  makePlayerId,
+  makeVotingRoom,
+} from '../fixtures/roomFixtures.js';
+import {
+  projectGameOverSummary,
+  projectKillerGrid,
+  projectPoliceResult,
+  projectRoomForPlayer,
+} from '../../packages/server/src/projection/stateProjector.js';
+
+const FORBIDDEN_SNAPSHOT_KEYS = [
+  'sessionTokenHash',
+  'activeSocketId',
+  'normalizedName',
+  'killerSelections',
+  'doctorSaves',
+  'policeChecks',
+  'policeResults',
+  'votes',
+  'privateNightHistory',
+  'resolvedKillerTargetId',
+  'killerLockedTargetId',
+  'signal',
+] as const;
+
+function collectKeys(obj: unknown, out = new Set<string>()): Set<string> {
+  if (obj === null || typeof obj !== 'object') return out;
+  if (Array.isArray(obj)) {
+    for (const item of obj) collectKeys(item, out);
+    return out;
+  }
+  for (const [k, v] of Object.entries(obj)) {
+    out.add(k);
+    collectKeys(v, out);
+  }
+  return out;
+}
+
+function assertNoForbiddenKeys(dto: unknown): void {
+  const keys = collectKeys(dto);
+  for (const key of FORBIDDEN_SNAPSHOT_KEYS) {
+    expect(keys.has(key)).toBe(false);
+  }
+}
+
+describe('StateProjector', () => {
+  it('omits all forbidden internal keys across all phases and viewer roles', () => {
+    const roles = ['VILLAGER', 'KILLER', 'KILLER', 'DOCTOR', 'POLICE', 'VILLAGER'] as const;
+    const lobby = makeLobbyRoom(6);
+    for (const viewerId of lobby.playerOrder) {
+      assertNoForbiddenKeys(projectRoomForPlayer(lobby, viewerId, DEFAULT_FIXTURE_NOW));
+    }
+
+    for (const phase of ['KILLER_PHASE', 'DOCTOR_PHASE', 'POLICE_PHASE'] as const) {
+      const room = makeNightRoom(roles, phase, { deadIndices: [5] });
+      const k1 = makePlayerId(2);
+      const d1 = makePlayerId(4);
+      const p1 = makePlayerId(5);
+      const v1 = makePlayerId(1);
+      room.night!.killerSelections = {
+        [k1]: { targetId: v1, signal: 'POLICE_Q', updatedAt: DEFAULT_FIXTURE_NOW },
+      };
+      room.night!.doctorSaves = { [d1]: v1 };
+      room.night!.policeChecks = { [p1]: k1 };
+      room.night!.policeResults = { [p1]: { targetId: k1, isKiller: true } };
+
+      for (const viewerId of room.playerOrder) {
+        const snap = projectRoomForPlayer(room, viewerId, DEFAULT_FIXTURE_NOW);
+        assertNoForbiddenKeys(snap);
+        expect(JSON.stringify(snap)).not.toContain('POLICE_Q');
+        expect(JSON.stringify(snap)).not.toContain('fixture-token');
+      }
+    }
+
+    const voting = makeVotingRoom(1, 'INITIAL');
+    voting.vote!.votes = { [makePlayerId(1)]: makePlayerId(2), [makePlayerId(2)]: 'SKIP' };
+    for (const viewerId of voting.playerOrder) {
+      const snap = projectRoomForPlayer(voting, viewerId, DEFAULT_FIXTURE_NOW);
+      assertNoForbiddenKeys(snap);
+      expect(snap.voteContext?.submittedCount).toBe(2);
+      expect(snap.voteContext?.totalLivingCount).toBe(6);
+      expect(snap.voteContext?.revealedTally).toBeNull();
+    }
+  });
+
+  it('isolates Playing Host (Villager) identically to a non-Host Villager', () => {
+    // Player1 = Host Villager, Player2 = Killer, Player3 = Killer, Player4 = Doctor, Player5 = Police, Player6 = Villager
+    const room = makeNightRoom(['VILLAGER', 'KILLER', 'KILLER', 'DOCTOR', 'POLICE', 'VILLAGER'], 'KILLER_PHASE');
+    const hostSnap = projectRoomForPlayer(room, makePlayerId(1), DEFAULT_FIXTURE_NOW);
+    const villagerSnap = projectRoomForPlayer(room, makePlayerId(6), DEFAULT_FIXTURE_NOW);
+
+    expect(hostSnap.me.isHost).toBe(true);
+    expect(hostSnap.me.role).toBe('VILLAGER');
+    expect(hostSnap.me.fellowKillerIds).toBeUndefined();
+    expect(villagerSnap.me.fellowKillerIds).toBeUndefined();
+    expect(hostSnap.players).toEqual(villagerSnap.players);
+    expect(hostSnap.gameOver).toBeNull();
+
+    // Living Killers receive fellowKillerIds excluding self
+    const k1Snap = projectRoomForPlayer(room, makePlayerId(2), DEFAULT_FIXTURE_NOW);
+    expect(k1Snap.me.fellowKillerIds).toEqual([makePlayerId(3)]);
+
+    // Dead Killer does NOT receive fellowKillerIds
+    const deadKillerRoom = makeNightRoom(['VILLAGER', 'KILLER', 'KILLER', 'DOCTOR', 'POLICE', 'VILLAGER'], 'KILLER_PHASE', {
+      deadIndices: [1],
+    });
+    const deadKillerSnap = projectRoomForPlayer(deadKillerRoom, makePlayerId(2), DEFAULT_FIXTURE_NOW);
+    expect(deadKillerSnap.me.isAlive).toBe(false);
+    expect(deadKillerSnap.me.fellowKillerIds).toBeUndefined();
+  });
+
+  it('applies reveal rules strictly per GameMode and includes roleAcked only in ROLE_REVEAL', () => {
+    const roles = ['KILLER', 'DOCTOR', 'POLICE', 'VILLAGER'] as const;
+    const classic = makeNightRoom(roles, 'KILLER_PHASE', {
+      deadIndices: [1],
+      configOverrides: { gameMode: 'CLASSIC' },
+    });
+    const classicPlayers = projectRoomForPlayer(classic, makePlayerId(4), DEFAULT_FIXTURE_NOW).players;
+    expect(classicPlayers[1]!.revealedRole).toBeUndefined();
+    expect(classicPlayers[1]!.revealedIsKiller).toBeUndefined();
+    expect(classicPlayers[0]!.roleAcked).toBeUndefined();
+
+    const roleReveal = makeNightRoom(roles, 'KILLER_PHASE', {
+      deadIndices: [1],
+      configOverrides: { gameMode: 'ROLE_REVEAL' },
+    });
+    const rrPlayers = projectRoomForPlayer(roleReveal, makePlayerId(4), DEFAULT_FIXTURE_NOW).players;
+    expect(rrPlayers[1]!.revealedRole).toBe('DOCTOR');
+    expect(rrPlayers[1]!.revealedIsKiller).toBeUndefined();
+    expect(rrPlayers[0]!.revealedRole).toBeUndefined();
+
+    const killerReveal = makeNightRoom(roles, 'KILLER_PHASE', {
+      deadIndices: [0],
+      configOverrides: { gameMode: 'KILLER_REVEAL' },
+    });
+    const krPlayers = projectRoomForPlayer(killerReveal, makePlayerId(4), DEFAULT_FIXTURE_NOW).players;
+    expect(krPlayers[0]!.revealedIsKiller).toBe(true);
+    expect(krPlayers[0]!.revealedRole).toBeUndefined();
+
+    const revealPhase = makeLobbyRoom(4);
+    revealPhase.phase = 'ROLE_REVEAL';
+    revealPhase.players[makePlayerId(1)]!.roleAcked = true;
+    const revSnap = projectRoomForPlayer(revealPhase, makePlayerId(1), DEFAULT_FIXTURE_NOW);
+    expect(revSnap.players[0]!.roleAcked).toBe(true);
+    expect(revSnap.players[1]!.roleAcked).toBe(false);
+    expect(revSnap.me.hasSubmittedCurrentAction).toBe(true);
+  });
+
+  it('tracks hasSubmittedCurrentAction accurately across active phases', () => {
+    const roles = ['KILLER', 'DOCTOR', 'POLICE', 'VILLAGER'] as const;
+
+    const killerRoom = makeNightRoom(roles, 'KILLER_PHASE');
+    expect(projectRoomForPlayer(killerRoom, makePlayerId(1), DEFAULT_FIXTURE_NOW).me.hasSubmittedCurrentAction).toBe(false);
+    killerRoom.night!.killerLockedTargetId = makePlayerId(4);
+    expect(projectRoomForPlayer(killerRoom, makePlayerId(1), DEFAULT_FIXTURE_NOW).me.hasSubmittedCurrentAction).toBe(true);
+    // When room.night is null in KILLER_PHASE, must return false (not undefined !== null)
+    killerRoom.night = null;
+    expect(projectRoomForPlayer(killerRoom, makePlayerId(1), DEFAULT_FIXTURE_NOW).me.hasSubmittedCurrentAction).toBe(false);
+
+    const doctorRoom = makeNightRoom(roles, 'DOCTOR_PHASE');
+    doctorRoom.night!.doctorSaves[makePlayerId(2)] = makePlayerId(4);
+    expect(projectRoomForPlayer(doctorRoom, makePlayerId(2), DEFAULT_FIXTURE_NOW).me.hasSubmittedCurrentAction).toBe(true);
+    expect(projectRoomForPlayer(doctorRoom, makePlayerId(4), DEFAULT_FIXTURE_NOW).me.hasSubmittedCurrentAction).toBe(false);
+
+    const policeRoom = makeNightRoom(roles, 'POLICE_PHASE');
+    policeRoom.night!.policeChecks[makePlayerId(3)] = makePlayerId(1);
+    expect(projectRoomForPlayer(policeRoom, makePlayerId(3), DEFAULT_FIXTURE_NOW).me.hasSubmittedCurrentAction).toBe(true);
+
+    const votingRoom = makeVotingRoom(1, 'INITIAL');
+    votingRoom.vote!.votes[makePlayerId(1)] = 'SKIP';
+    expect(projectRoomForPlayer(votingRoom, makePlayerId(1), DEFAULT_FIXTURE_NOW).me.hasSubmittedCurrentAction).toBe(true);
+    expect(projectRoomForPlayer(votingRoom, makePlayerId(2), DEFAULT_FIXTURE_NOW).me.hasSubmittedCurrentAction).toBe(false);
+  });
+
+  it('projects KillerGridDTO without updatedAt and restricts PoliceResultDTO to owning living Police', () => {
+    const roles = ['KILLER', 'DOCTOR', 'POLICE', 'POLICE', 'VILLAGER'] as const;
+    const room = makeNightRoom(roles, 'KILLER_PHASE');
+    const k1 = makePlayerId(1);
+    const p1 = makePlayerId(3);
+    const p2 = makePlayerId(4);
+    const v1 = makePlayerId(5);
+    room.night!.killerSelections = {
+      [k1]: { targetId: v1, signal: 'DANGEROUS', updatedAt: 12345 },
+    };
+    const grid = projectKillerGrid(room);
+    expect(grid).toEqual({
+      nightNumber: 1,
+      selections: { [k1]: { targetId: v1, signal: 'DANGEROUS' } },
+      isLocked: false,
+      lockedTargetId: null,
+    });
+    expect('updatedAt' in grid.selections[k1]!).toBe(false);
+
+    room.phase = 'POLICE_PHASE';
+    room.night!.policeChecks = { [p1]: k1 };
+    room.night!.policeResults = { [p1]: { targetId: k1, isKiller: true } };
+
+    expect(projectPoliceResult(room, p1)).toEqual({
+      nightNumber: 1,
+      targetId: k1,
+      targetName: 'Player1',
+      isKiller: true,
+    });
+    expect(projectPoliceResult(room, p2)).toBeNull();
+    expect(projectPoliceResult(room, makePlayerId(2))).toBeNull();
+
+    // Dead Police cannot fetch result
+    room.players[p1]!.isAlive = false;
+    expect(projectPoliceResult(room, p1)).toBeNull();
+
+    // Missing target player returns null
+    room.players[p1]!.isAlive = true;
+    room.night!.policeResults[p1] = { targetId: makePlayerId(99), isKiller: false };
+    expect(projectPoliceResult(room, p1)).toBeNull();
+
+    // Null night returns empty grid and null police result
+    room.night = null;
+    expect(projectKillerGrid(room)).toEqual({
+      nightNumber: 1,
+      selections: {},
+      isLocked: false,
+      lockedTargetId: null,
+    });
+    expect(projectPoliceResult(room, p1)).toBeNull();
+  });
+
+  it('projects VOTE_TIE_ROUND revealedTally and publicHistory optional fields accurately', () => {
+    const room = makeVotingRoom(2, 'RUNOFF', { playerCount: 6, tiedIndices: [1, 2] });
+    room.vote!.lastTally = { [makePlayerId(2)]: 2, [makePlayerId(3)]: 2 };
+    room.publicHistory = [
+      {
+        kind: 'NIGHT_OUTCOME',
+        number: 1,
+        eliminatedPlayerId: makePlayerId(6),
+        eliminatedPlayerName: 'Player6',
+        revealedRole: 'VILLAGER',
+      },
+      {
+        kind: 'DAY_VOTE',
+        number: 1,
+        eliminatedPlayerId: makePlayerId(5),
+        eliminatedPlayerName: 'Player5',
+        revealedIsKiller: false,
+        voteRound: 1,
+        voteTally: { [makePlayerId(2)]: 2, [makePlayerId(3)]: 2 },
+      },
+    ];
+
+    const snap = projectRoomForPlayer(room, makePlayerId(1), DEFAULT_FIXTURE_NOW);
+    expect(snap.voteContext?.revealedTally).toEqual({
+      [makePlayerId(2)]: 2,
+      [makePlayerId(3)]: 2,
+    });
+    expect(snap.publicHistory[0]?.revealedRole).toBe('VILLAGER');
+    expect(snap.publicHistory[1]?.revealedIsKiller).toBe(false);
+    expect(snap.publicHistory[1]?.voteRound).toBe(1);
+    expect(snap.publicHistory[1]?.voteTally).toEqual({
+      [makePlayerId(2)]: 2,
+      [makePlayerId(3)]: 2,
+    });
+  });
+
+  it('handles null matchStartedAt, null winner, and null killerTargetId in GameOverSummary', () => {
+    const room = makeNightRoom(['KILLER', 'DOCTOR', 'POLICE', 'VILLAGER'], 'POLICE_PHASE');
+    room.matchStartedAt = null;
+    room.winner = null;
+    room.phase = 'GAME_OVER';
+    room.privateNightHistory = [
+      {
+        nightNumber: 1,
+        killerTargetId: null,
+        savedTargetIds: [makePlayerId(99)],
+        wasSaved: false,
+        policeInvestigations: [
+          { policeId: makePlayerId(99), targetId: makePlayerId(1), isKiller: true },
+        ],
+      },
+    ];
+    const summary = projectGameOverSummary(room);
+    expect(summary.durationSec).toBe(0);
+    expect(summary.winner).toBe('HOST_ENDED');
+    expect(summary.nightRecords).toEqual([
+      {
+        nightNumber: 1,
+        killerTargetName: null,
+        savedTargetNames: [],
+        wasSaved: false,
+        policeInvestigations: [],
+      },
+    ]);
+  });
+
+  it('projects GameOverSummary with full reveal and ZERO killer tap or signal history', () => {
+    const room = makeNightRoom(['KILLER', 'DOCTOR', 'POLICE', 'VILLAGER'], 'POLICE_PHASE', {
+      nowMs: DEFAULT_FIXTURE_NOW,
+    });
+    room.matchStartedAt = DEFAULT_FIXTURE_NOW - 125_000;
+    room.updatedAt = DEFAULT_FIXTURE_NOW;
+    room.phase = 'GAME_OVER';
+    room.winner = 'CITY';
+    room.night!.killerSelections = {
+      [makePlayerId(1)]: { targetId: makePlayerId(4), signal: 'TRUST_ME', updatedAt: 1 },
+    };
+    room.privateNightHistory = [
+      {
+        nightNumber: 1,
+        killerTargetId: makePlayerId(4),
+        savedTargetIds: [makePlayerId(4)],
+        wasSaved: true,
+        policeInvestigations: [
+          { policeId: makePlayerId(3), targetId: makePlayerId(1), isKiller: true },
+        ],
+      },
+    ];
+    room.publicHistory = [
+      {
+        kind: 'NIGHT_OUTCOME',
+        number: 1,
+        eliminatedPlayerId: null,
+        eliminatedPlayerName: null,
+      },
+      {
+        kind: 'DAY_VOTE',
+        number: 1,
+        eliminatedPlayerId: makePlayerId(1),
+        eliminatedPlayerName: 'Player1',
+        voteRound: 1,
+        voteTally: { [makePlayerId(1)]: 3, SKIP: 1 },
+      },
+    ];
+
+    const summary = projectGameOverSummary(room);
+    expect(summary.winner).toBe('CITY');
+    expect(summary.durationSec).toBe(125);
+    expect(summary.totalNights).toBe(1);
+    expect(summary.players).toHaveLength(4);
+    expect(summary.nightRecords).toEqual([
+      {
+        nightNumber: 1,
+        killerTargetName: 'Player4',
+        savedTargetNames: ['Player4'],
+        wasSaved: true,
+        policeInvestigations: [
+          { policeName: 'Player3', targetName: 'Player1', isKiller: true },
+        ],
+      },
+    ]);
+    expect(summary.voteHistory).toHaveLength(1);
+
+    const json = JSON.stringify(summary);
+    expect(json).not.toContain('killerSelections');
+    expect(json).not.toContain('POLICE_Q');
+    expect(json).not.toContain('DOCTOR_Q');
+    expect(json).not.toContain('DANGEROUS');
+    expect(json).not.toContain('TRUST_ME');
+
+    const snap = projectRoomForPlayer(room, makePlayerId(4), DEFAULT_FIXTURE_NOW);
+    expect(snap.gameOver).toEqual(summary);
+    expect(snap.players.every((p) => p.revealedRole !== undefined)).toBe(true);
+    assertNoForbiddenKeys(snap);
+  });
+
+  it('throws if projectRoomForPlayer is called for an unknown viewer', () => {
+    const room = makeLobbyRoom(4);
+    expect(() => projectRoomForPlayer(room, makePlayerId(99), DEFAULT_FIXTURE_NOW)).toThrow();
+  });
+});
