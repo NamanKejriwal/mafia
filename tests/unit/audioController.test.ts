@@ -1,0 +1,422 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { AudioCueDTO } from '@mafia/shared';
+import {
+  AudioController,
+  awaitMediaElementPlayback,
+} from '../../packages/client/src/audio/audioController.js';
+import { WakeLockManager } from '../../packages/client/src/audio/wakeLock.js';
+
+function makeCue(overrides: Partial<AudioCueDTO> & { seq: number }): AudioCueDTO {
+  return {
+    cueId: 'KILLERS_WAKE',
+    fallbackText: 'Killers, wake up.',
+    phaseVersion: 1,
+    timestamp: 1_000,
+    ...overrides,
+  };
+}
+
+function createFakeAudioDeps() {
+  const played: Array<{ url: string; volume: number }> = [];
+  const spoken: string[] = [];
+  let cancelled = 0;
+  let shouldThrowOnPlay: Error | null = null;
+  let hangSpeech = false;
+  let errorSpeech = false;
+
+  const playClip = vi.fn(async (url: string, volume: number) => {
+    played.push({ url, volume });
+    if (shouldThrowOnPlay) {
+      throw shouldThrowOnPlay;
+    }
+  });
+
+  const speak = vi.fn(
+    (
+      text: string,
+      _volume: number,
+      onEnd: () => void,
+      onError: () => void,
+    ) => {
+      spoken.push(text);
+      if (hangSpeech) return;
+      if (errorSpeech) {
+        onError();
+        return;
+      }
+      onEnd();
+    },
+  );
+
+  const cancelSpeech = vi.fn(() => {
+    cancelled++;
+  });
+
+  const controller = new AudioController({
+    playClip,
+    preloadUrl: vi.fn(),
+    speak,
+    cancelSpeech,
+  });
+
+  return {
+    controller,
+    played,
+    spoken,
+    getCancelled: () => cancelled,
+    setPlayError: (err: Error | null) => {
+      shouldThrowOnPlay = err;
+    },
+    setHangSpeech: (v: boolean) => {
+      hangSpeech = v;
+    },
+    setErrorSpeech: (v: boolean) => {
+      errorSpeech = v;
+    },
+  };
+}
+
+async function flushMicrotasks(): Promise<void> {
+  await Promise.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+}
+
+describe('AudioController', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('strictly ignores cues when not in Host mode', async () => {
+    const { controller, played, spoken } = createFakeAudioDeps();
+    controller.setHostMode(false);
+    controller.enqueueCue(makeCue({ seq: 1, cueId: 'KILLERS_WAKE' }));
+    controller.enqueueCue(makeCue({ seq: 2, cueId: 'PLAYER_ELIMINATED_NIGHT', playerName: 'Neha' }));
+    await flushMicrotasks();
+
+    expect(played).toHaveLength(0);
+    expect(spoken).toHaveLength(0);
+  });
+
+  it('deduplicates monotonic seq numbers and processes cues in FIFO order', async () => {
+    const { controller, played } = createFakeAudioDeps();
+    controller.setHostMode(true);
+    controller.setChimeEnabled(false);
+
+    controller.enqueueCue(makeCue({ seq: 1, cueId: 'NIGHT_FALL' }));
+    controller.enqueueCue(makeCue({ seq: 1, cueId: 'NIGHT_FALL' })); // duplicate
+    controller.enqueueCue(makeCue({ seq: 0, cueId: 'KILLERS_WAKE' })); // older
+    controller.enqueueCue(makeCue({ seq: 2, cueId: 'KILLERS_WAKE' }));
+    controller.enqueueCue(makeCue({ seq: 3, cueId: 'KILLERS_SLEEP' }));
+
+    await flushMicrotasks();
+    expect(played.map((p) => p.url)).toEqual([
+      '/audio/night_fall.mp3',
+      '/audio/killers_wake.mp3',
+      '/audio/killers_sleep.mp3',
+    ]);
+  });
+
+  it('preloads all 12 unique audio clip URLs', () => {
+    const preloadUrl = vi.fn();
+    const controller = new AudioController({
+      playClip: vi.fn(async () => {}),
+      preloadUrl,
+      speak: vi.fn(),
+      cancelSpeech: vi.fn(),
+    });
+
+    controller.preloadClips();
+    const urls = preloadUrl.mock.calls.map((c) => c[0] as string);
+    expect(new Set(urls).size).toBe(12);
+    expect(urls).toContain('/audio/chime_soft.mp3');
+    expect(urls).toContain('/audio/mafia_wins.mp3');
+  });
+
+  it('unlocks audio on gesture and surfaces audioBlocked on NotAllowedError', async () => {
+    const { controller, setPlayError, played } = createFakeAudioDeps();
+    const blockedEvents: boolean[] = [];
+    controller.setOnAudioBlocked((blocked) => blockedEvents.push(blocked));
+
+    const blockedErr = new Error('Autoplay prevented');
+    blockedErr.name = 'NotAllowedError';
+    setPlayError(blockedErr);
+
+    const failed = await controller.unlockAudio();
+    expect(failed).toBe(false);
+    expect(controller.isUnlocked()).toBe(false);
+    expect(blockedEvents).toEqual([true]);
+
+    setPlayError(null);
+    const ok = await controller.unlockAudio();
+    expect(ok).toBe(true);
+    expect(controller.isUnlocked()).toBe(true);
+    expect(blockedEvents).toEqual([true, false]);
+    expect(played[played.length - 1]?.url).toBe('/audio/chime_soft.mp3');
+  });
+
+  it('speaks PLAYER_ELIMINATED_NIGHT after soft chime and falls back cleanly on error or 4s timeout', async () => {
+    vi.useFakeTimers();
+    const { controller, played, spoken, setHangSpeech, setErrorSpeech, getCancelled } =
+      createFakeAudioDeps();
+    controller.setHostMode(true);
+    controller.setChimeEnabled(true);
+
+    // Normal TTS
+    controller.enqueueCue(
+      makeCue({ seq: 1, cueId: 'PLAYER_ELIMINATED_NIGHT', playerName: 'Neha' }),
+    );
+    await flushMicrotasks();
+    expect(played.map((p) => p.url)).toEqual(['/audio/chime_soft.mp3']);
+    expect(spoken).toEqual(['Last night, Neha was eliminated.']);
+
+    // Hung TTS guarded by 4s timeout — must not stall next cue
+    setHangSpeech(true);
+    controller.enqueueCue(
+      makeCue({ seq: 2, cueId: 'PLAYER_ELIMINATED_NIGHT', playerName: 'Kabir' }),
+    );
+    controller.enqueueCue(makeCue({ seq: 3, cueId: 'DAWN_WAKE' }));
+    await flushMicrotasks();
+    expect(spoken).toEqual([
+      'Last night, Neha was eliminated.',
+      'Last night, Kabir was eliminated.',
+    ]);
+    // Queue is still waiting on hung TTS before advancing to seq 3
+    expect(played.map((p) => p.url)).not.toContain('/audio/dawn_wake.mp3');
+
+    vi.advanceTimersByTime(4_000);
+    await flushMicrotasks();
+    expect(getCancelled()).toBe(1);
+    expect(played.map((p) => p.url)).toContain('/audio/dawn_wake.mp3');
+
+    // Erroring TTS still advances cleanly
+    setHangSpeech(false);
+    setErrorSpeech(true);
+    controller.enqueueCue(
+      makeCue({ seq: 4, cueId: 'PLAYER_ELIMINATED_NIGHT', playerName: 'Priya' }),
+    );
+    await flushMicrotasks();
+    expect(spoken[spoken.length - 1]).toBe('Last night, Priya was eliminated.');
+  });
+});
+
+describe('awaitMediaElementPlayback', () => {
+  function makeFakeEl() {
+    const listeners = new Map<string, Set<() => void>>();
+    return {
+      listeners,
+      addEventListener: (type: string, fn: () => void) => {
+        const set = listeners.get(type) ?? new Set();
+        set.add(fn);
+        listeners.set(type, set);
+      },
+      removeEventListener: (type: string, fn: () => void) => {
+        listeners.get(type)?.delete(fn);
+      },
+      fire(type: string) {
+        for (const fn of [...(listeners.get(type) ?? [])]) fn();
+      },
+    };
+  }
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('resolves only after the ended event fires and removes listeners', async () => {
+    const el = makeFakeEl();
+    let done = false;
+    const p = awaitMediaElementPlayback(el, 10_000).then(() => {
+      done = true;
+    });
+    await flushMicrotasks();
+    expect(done).toBe(false);
+    el.fire('ended');
+    await p;
+    expect(done).toBe(true);
+    expect(el.listeners.get('ended')?.size ?? 0).toBe(0);
+    expect(el.listeners.get('error')?.size ?? 0).toBe(0);
+  });
+
+  it('resolves on error event', async () => {
+    const el = makeFakeEl();
+    const p = awaitMediaElementPlayback(el, 10_000);
+    el.fire('error');
+    await expect(p).resolves.toBeUndefined();
+  });
+
+  it('resolves on safety timeout when no event fires', async () => {
+    vi.useFakeTimers();
+    const el = makeFakeEl();
+    let done = false;
+    const p = awaitMediaElementPlayback(el, 500).then(() => {
+      done = true;
+    });
+    vi.advanceTimersByTime(499);
+    await flushMicrotasks();
+    expect(done).toBe(false);
+    vi.advanceTimersByTime(1);
+    await p;
+    expect(done).toBe(true);
+    expect(el.listeners.get('ended')?.size ?? 0).toBe(0);
+  });
+});
+
+describe('AudioController extra paths', () => {
+  it('plays soft pre-chime before non-chime cues when chime is enabled, never doubling CHIME_SOFT', async () => {
+    const { controller, played } = createFakeAudioDeps();
+    controller.setHostMode(true);
+    controller.setChimeEnabled(true);
+    controller.enqueueCue(makeCue({ seq: 1, cueId: 'DOCTOR_WAKE' }));
+    controller.enqueueCue(makeCue({ seq: 2, cueId: 'CHIME_SOFT' }));
+    await flushMicrotasks();
+    await flushMicrotasks();
+    expect(played.map((p) => p.url)).toEqual([
+      '/audio/chime_soft.mp3',
+      '/audio/doctor_wake.mp3',
+      '/audio/chime_soft.mp3',
+    ]);
+  });
+
+  it('clamps volume and passes it to playback', async () => {
+    const { controller, played } = createFakeAudioDeps();
+    controller.setHostMode(true);
+    controller.setChimeEnabled(false);
+    controller.setVolume(3);
+    controller.enqueueCue(makeCue({ seq: 1, cueId: 'NIGHT_FALL' }));
+    await flushMicrotasks();
+    expect(played[0]?.volume).toBe(1);
+    controller.setVolume(-1);
+    controller.setVolume(Number.NaN);
+    controller.enqueueCue(makeCue({ seq: 2, cueId: 'NIGHT_FALL' }));
+    await flushMicrotasks();
+    expect(played[1]?.volume).toBe(0);
+  });
+
+  it('surfaces audioBlocked when a queued cue hits NotAllowedError', async () => {
+    const { controller, setPlayError } = createFakeAudioDeps();
+    const events: boolean[] = [];
+    controller.setOnAudioBlocked((b) => events.push(b));
+    controller.setHostMode(true);
+    const err = new Error('blocked');
+    err.name = 'NotAllowedError';
+    setPlayError(err);
+    controller.enqueueCue(makeCue({ seq: 1, cueId: 'KILLERS_WAKE' }));
+    await flushMicrotasks();
+    expect(events).toEqual([true]);
+    expect(controller.isUnlocked()).toBe(false);
+  });
+
+  it('resetSeq allows lower seq numbers again for a fresh room and cancels speech', async () => {
+    const { controller, played, getCancelled } = createFakeAudioDeps();
+    controller.setHostMode(true);
+    controller.setChimeEnabled(false);
+    controller.enqueueCue(makeCue({ seq: 5, cueId: 'NIGHT_FALL' }));
+    await flushMicrotasks();
+    controller.resetSeq();
+    expect(getCancelled()).toBeGreaterThanOrEqual(1);
+    controller.enqueueCue(makeCue({ seq: 1, cueId: 'DAWN_WAKE' }));
+    await flushMicrotasks();
+    expect(played.map((p) => p.url)).toEqual(['/audio/night_fall.mp3', '/audio/dawn_wake.mp3']);
+  });
+
+  it('switching out of Host mode clears pending queue', async () => {
+    const { controller, played } = createFakeAudioDeps();
+    controller.setHostMode(true);
+    controller.setChimeEnabled(false);
+    controller.setHostMode(false);
+    controller.enqueueCue(makeCue({ seq: 1, cueId: 'NIGHT_FALL' }));
+    await flushMicrotasks();
+    expect(played).toHaveLength(0);
+  });
+
+  it('falls back to fallbackText when eliminated cue has no playerName', async () => {
+    const { controller, spoken } = createFakeAudioDeps();
+    controller.setHostMode(true);
+    controller.enqueueCue(
+      makeCue({ seq: 1, cueId: 'PLAYER_ELIMINATED_NIGHT', fallbackText: 'Someone was eliminated.' }),
+    );
+    await flushMicrotasks();
+    expect(spoken).toEqual(['Someone was eliminated.']);
+  });
+});
+
+describe('WakeLockManager', () => {
+  it('acquires wake lock, re-acquires on visibilitychange, and releases on disable', async () => {
+    let released = false;
+    const release = vi.fn(async () => {
+      released = true;
+    });
+    const request = vi.fn(async () => {
+      released = false;
+      return {
+        get released() {
+          return released;
+        },
+        release,
+        addEventListener: vi.fn(),
+      };
+    });
+    const listeners = new Map<string, Set<() => void>>();
+    let visibilityState: DocumentVisibilityState = 'visible';
+
+    const manager = new WakeLockManager({
+      getNavigator: () => ({ wakeLock: { request } }),
+      getDocument: () => ({
+        get visibilityState() {
+          return visibilityState;
+        },
+        addEventListener: (type, fn) => {
+          const set = listeners.get(type) ?? new Set();
+          set.add(fn);
+          listeners.set(type, set);
+        },
+        removeEventListener: (type, fn) => {
+          listeners.get(type)?.delete(fn);
+        },
+      }),
+    });
+
+    await manager.enable();
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request).toHaveBeenCalledWith('screen');
+
+    // Simulating OS auto-releasing wake lock when tab goes hidden -> re-acquires on visible
+    visibilityState = 'hidden';
+    released = true;
+    for (const fn of listeners.get('visibilitychange') ?? []) fn();
+    expect(request).toHaveBeenCalledTimes(1);
+
+    visibilityState = 'visible';
+    for (const fn of listeners.get('visibilitychange') ?? []) fn();
+    await flushMicrotasks();
+    expect(request).toHaveBeenCalledTimes(2);
+
+    await manager.disable();
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(listeners.get('visibilitychange')?.size ?? 0).toBe(0);
+  });
+
+  it('gracefully no-ops when wakeLock API is missing or rejected', async () => {
+    const unsupported = new WakeLockManager({
+      getNavigator: () => ({}),
+      getDocument: () => undefined,
+    });
+    await expect(unsupported.enable()).resolves.toBeUndefined();
+    await expect(unsupported.disable()).resolves.toBeUndefined();
+
+    const rejected = new WakeLockManager({
+      getNavigator: () => ({
+        wakeLock: {
+          request: async () => {
+            throw new Error('NotAllowedError');
+          },
+        },
+      }),
+      getDocument: () => undefined,
+    });
+    await expect(rejected.enable()).resolves.toBeUndefined();
+    await expect(rejected.disable()).resolves.toBeUndefined();
+  });
+});

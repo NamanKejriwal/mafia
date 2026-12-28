@@ -1,0 +1,90 @@
+import { useEffect, useState } from 'react';
+
+const RTT_SMOOTH_PREV = 0.7;
+const RTT_SMOOTH_NEXT = 0.3;
+const SNAPSHOT_SMOOTH_PREV = 0.8;
+const SNAPSHOT_SMOOTH_NEXT = 0.2;
+const HARD_SNAP_THRESHOLD_MS = 5_000;
+const COUNTDOWN_TICK_MS = 200;
+
+export class ClockSync {
+  private offsetMs = 0;
+  private hasSample = false;
+
+  recordRttSample(sentAtMs: number, receivedAtMs: number, serverTimeMs: number): number {
+    const midpointMs = Math.round((sentAtMs + receivedAtMs) / 2);
+    const sample = serverTimeMs - midpointMs;
+    this.applySample(sample, RTT_SMOOTH_PREV, RTT_SMOOTH_NEXT);
+    return this.offsetMs;
+  }
+
+  recordSnapshotTime(serverTimeMs: number, localNowMs: number = Date.now()): number {
+    const sample = serverTimeMs - localNowMs;
+    this.applySample(sample, SNAPSHOT_SMOOTH_PREV, SNAPSHOT_SMOOTH_NEXT);
+    return this.offsetMs;
+  }
+
+  getOffsetMs(): number {
+    return this.offsetMs;
+  }
+
+  getServerNow(localNowMs: number = Date.now()): number {
+    return localNowMs + this.offsetMs;
+  }
+
+  computeRemainingMs(targetEpochMs: number | null, localNowMs: number = Date.now()): number {
+    if (targetEpochMs === null) {
+      return 0;
+    }
+    return Math.max(0, targetEpochMs - this.getServerNow(localNowMs));
+  }
+
+  computeSecondsLeft(targetEpochMs: number | null, localNowMs: number = Date.now()): number {
+    const remainingMs = this.computeRemainingMs(targetEpochMs, localNowMs);
+    return remainingMs === 0 ? 0 : Math.ceil(remainingMs / 1_000);
+  }
+
+  reset(): void {
+    this.offsetMs = 0;
+    this.hasSample = false;
+  }
+
+  private applySample(sample: number, prevWeight: number, nextWeight: number): void {
+    if (!this.hasSample || Math.abs(sample - this.offsetMs) > HARD_SNAP_THRESHOLD_MS) {
+      this.offsetMs = sample;
+      this.hasSample = true;
+      return;
+    }
+    this.offsetMs = Math.round(prevWeight * this.offsetMs + nextWeight * sample);
+  }
+}
+
+export const clockSync = new ClockSync();
+
+export function useCountdown(
+  targetEpochMs: number | null,
+  isPaused = false,
+): { remainingMs: number; secondsLeft: number } {
+  const [remainingMs, setRemainingMs] = useState<number>(() =>
+    clockSync.computeRemainingMs(targetEpochMs),
+  );
+
+  useEffect(() => {
+    const update = () => {
+      setRemainingMs(clockSync.computeRemainingMs(targetEpochMs));
+    };
+
+    update();
+    if (targetEpochMs === null || isPaused) {
+      return undefined;
+    }
+
+    const intervalId = window.setInterval(update, COUNTDOWN_TICK_MS);
+    return () => window.clearInterval(intervalId);
+  }, [targetEpochMs, isPaused]);
+
+  return {
+    remainingMs,
+    secondsLeft: remainingMs === 0 ? 0 : Math.ceil(remainingMs / 1_000),
+  };
+}

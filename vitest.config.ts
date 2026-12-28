@@ -16,7 +16,13 @@ export default defineConfig({
     exclude: ['node_modules', 'dist', 'demo/**'],
     coverage: {
       provider: 'v8',
-      include: ['packages/shared/src/**/*.ts', 'packages/server/src/**/*.ts'],
+      include: [
+        'packages/shared/src/**/*.ts',
+        'packages/server/src/**/*.ts',
+        'packages/client/src/net/**/*.ts',
+        'packages/client/src/store/**/*.ts',
+        'packages/client/src/audio/**/*.ts',
+      ],
     },
   },
 });

@@ -1,0 +1,275 @@
+import { io, type Socket } from 'socket.io-client';
+import {
+  CLIENT_EVENTS,
+  SERVER_EVENTS,
+  type AckResponse,
+  type ClientToServerEvents,
+  type ErrorCode,
+  type ServerToClientEvents,
+} from '@mafia/shared';
+import { audioController } from '../audio/audioController.js';
+import { useGameStore } from '../store/useGameStore.js';
+import { clockSync } from './clockSync.js';
+import {
+  clearSession,
+  loadSession,
+  saveSession,
+} from './sessionStorage.js';
+
+export { clearSession, loadSession, saveSession };
+
+const ACK_TIMEOUT_MS = 10_000;
+
+export type TypedClientSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
+
+type EventData<E extends keyof ClientToServerEvents> = Parameters<ClientToServerEvents[E]>[1] extends (
+  response: AckResponse<infer T>,
+) => void
+  ? T
+  : undefined;
+
+type EventPayload<E extends keyof ClientToServerEvents> = Parameters<ClientToServerEvents[E]>[0];
+
+let socketInstance: TypedClientSocket | null = null;
+let listenersBound = false;
+let reconnectInFlight = false;
+let visibilityCleanup: (() => void) | null = null;
+
+export function formatErrorCode(code: ErrorCode, fallback?: string): string {
+  switch (code) {
+    case 'ROOM_NOT_FOUND':
+      return 'Room code not found or expired.';
+    case 'ROOM_FULL':
+      return 'This room is full (20 players max).';
+    case 'NAME_TAKEN':
+      return 'That name is already taken in this room.';
+    case 'GAME_ALREADY_STARTED':
+      return 'This game has already started.';
+    case 'INVALID_CONFIG':
+      return fallback ?? 'Check the role counts and rules before starting.';
+    case 'UNAUTHORIZED':
+      return 'Your session could not be verified.';
+    case 'PLAYER_DEAD':
+      return 'You have been eliminated and cannot act.';
+    case 'FORBIDDEN_ROLE':
+      return 'You cannot use this action right now.';
+    case 'FORBIDDEN_HOST_ONLY':
+      return 'Only the host can do that.';
+    case 'INVALID_TARGET':
+      return 'That player is not a valid target.';
+    case 'ALREADY_SUBMITTED':
+      return 'Your choice is already locked for this turn.';
+    case 'TIME_EXPIRED':
+      return 'Time is up for this turn.';
+    case 'WRONG_PHASE':
+      return 'That action is not available right now.';
+    case 'RATE_LIMITED':
+      return 'Slow down a moment and try again.';
+    case 'INVALID_PAYLOAD':
+      return fallback ?? 'Please check what you entered and try again.';
+  }
+}
+
+function getSocket(): TypedClientSocket {
+  if (!socketInstance) {
+    socketInstance = io({
+      transports: ['websocket', 'polling'],
+      autoConnect: false,
+      reconnection: true,
+      reconnectionDelay: 500,
+      reconnectionDelayMax: 5_000,
+    });
+  }
+
+  if (!listenersBound) {
+    listenersBound = true;
+    const sock = socketInstance;
+
+    sock.on('connect', () => {
+      const store = useGameStore.getState();
+      if (store.superseded) {
+        sock.disconnect();
+        return;
+      }
+      store.setConnectionState('connected');
+      void attemptAutoReconnect();
+    });
+
+    sock.on('disconnect', () => {
+      const store = useGameStore.getState();
+      if (store.superseded) {
+        store.setConnectionState('offline');
+        return;
+      }
+      store.setConnectionState(sock.active ? 'reconnecting' : 'offline');
+    });
+
+    sock.io.on('reconnect_attempt', () => {
+      if (!useGameStore.getState().superseded) {
+        useGameStore.getState().setConnectionState('reconnecting');
+      }
+    });
+
+    sock.io.on('reconnect_failed', () => {
+      useGameStore.getState().setConnectionState('offline');
+    });
+
+    sock.on(SERVER_EVENTS.STATE_SNAPSHOT, (snapshot) => {
+      clockSync.recordSnapshotTime(snapshot.serverTimeMs);
+      useGameStore.getState().setSnapshot(snapshot);
+      audioController.setHostMode(snapshot.me.isHost);
+    });
+
+    sock.on(SERVER_EVENTS.KILLER_GRID_UPDATE, (grid) => {
+      useGameStore.getState().setKillerGrid(grid);
+    });
+
+    sock.on(SERVER_EVENTS.POLICE_RESULT, (result) => {
+      useGameStore.getState().setPoliceResult(result);
+    });
+
+    sock.on(SERVER_EVENTS.AUDIO_CUE, (cue) => {
+      const snapshot = useGameStore.getState().snapshot;
+      if (snapshot?.me.isHost !== true) {
+        return;
+      }
+      audioController.enqueueCue(cue);
+    });
+
+    sock.on(SERVER_EVENTS.SESSION_SUPERSEDED, () => {
+      // Do NOT clear localStorage here — the newer tab in this browser shares it.
+      const store = useGameStore.getState();
+      store.setSuperseded(true);
+      store.setConnectionState('offline');
+      sock.io.opts.reconnection = false;
+      sock.disconnect();
+    });
+
+    sock.on(SERVER_EVENTS.ERROR_ACTION, (payload) => {
+      const store = useGameStore.getState();
+      if (payload.code === 'ROOM_NOT_FOUND') {
+        clearSession();
+        store.resetSession();
+        store.setSessionExpired(true);
+        return;
+      }
+      if (payload.code === 'UNAUTHORIZED') {
+        clearSession();
+        store.resetSession();
+        store.setActionError(payload.message || formatErrorCode(payload.code));
+        return;
+      }
+      store.setActionError(formatErrorCode(payload.code, payload.message));
+    });
+  }
+
+  return socketInstance;
+}
+
+export function connectSocket(): TypedClientSocket {
+  const sock = getSocket();
+  const store = useGameStore.getState();
+  if (store.superseded) {
+    return sock;
+  }
+  sock.io.opts.reconnection = true;
+  if (!sock.connected) {
+    store.setConnectionState('connecting');
+    sock.connect();
+  }
+  return sock;
+}
+
+export function disconnectSocket(): void {
+  if (!socketInstance) return;
+  socketInstance.io.opts.reconnection = false;
+  socketInstance.disconnect();
+  useGameStore.getState().setConnectionState('offline');
+}
+
+export function emitAck<E extends keyof ClientToServerEvents>(
+  event: E,
+  payload: EventPayload<E>,
+): Promise<AckResponse<EventData<E>>> {
+  const sock = connectSocket();
+  const sentAtMs = Date.now();
+
+  return new Promise<AckResponse<EventData<E>>>((resolve) => {
+    let settled = false;
+    const timeoutId = globalThis.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      resolve({
+        ok: false,
+        code: 'TIME_EXPIRED',
+        message: 'Server did not respond in time. Please try again.',
+        serverTimeMs: clockSync.getServerNow(),
+      });
+    }, ACK_TIMEOUT_MS);
+
+    const handleAck = (response: AckResponse<EventData<E>>) => {
+      if (settled) return;
+      settled = true;
+      globalThis.clearTimeout(timeoutId);
+      const receivedAtMs = Date.now();
+      if (typeof response?.serverTimeMs === 'number') {
+        clockSync.recordRttSample(sentAtMs, receivedAtMs, response.serverTimeMs);
+      }
+      resolve(response);
+    };
+
+    const rawEmit = sock.emit.bind(sock) as (
+      ev: string,
+      data: unknown,
+      ack: (res: AckResponse<EventData<E>>) => void,
+    ) => void;
+    rawEmit(event, payload, handleAck);
+  });
+}
+
+export async function attemptAutoReconnect(): Promise<void> {
+  if (reconnectInFlight) return;
+  const store = useGameStore.getState();
+  if (store.superseded) return;
+
+  const session = loadSession();
+  if (!session) return;
+
+  reconnectInFlight = true;
+  try {
+    const res = await emitAck(CLIENT_EVENTS.ROOM_RECONNECT, session);
+    if (!res.ok) {
+      if (res.code === 'ROOM_NOT_FOUND') {
+        clearSession();
+        useGameStore.getState().resetSession();
+        useGameStore.getState().setSessionExpired(true);
+      } else if (res.code === 'UNAUTHORIZED') {
+        clearSession();
+        useGameStore.getState().resetSession();
+        useGameStore.getState().setActionError(formatErrorCode(res.code, res.message));
+      }
+    }
+  } finally {
+    reconnectInFlight = false;
+  }
+}
+
+export function attachVisibilityReconnect(): () => void {
+  if (visibilityCleanup) {
+    return visibilityCleanup;
+  }
+  const onVisible = () => {
+    if (document.visibilityState !== 'visible') return;
+    if (useGameStore.getState().superseded) return;
+    const sock = connectSocket();
+    if (sock.connected) {
+      void attemptAutoReconnect();
+    }
+  };
+  document.addEventListener('visibilitychange', onVisible);
+  visibilityCleanup = () => {
+    document.removeEventListener('visibilitychange', onVisible);
+    visibilityCleanup = null;
+  };
+  return visibilityCleanup;
+}

@@ -664,35 +664,35 @@ Execute phases strictly in order (`Phase 1 → Phase 5`). Do not start a later p
 
 ### Phase 4: Mobile-First PWA Client, Audio Engine & All 12 Screens
 
-- [ ] **T4.1 Vite + React 19 + Tailwind v4 + Workbox PWA & Placeholder Audio** *(Traces to: `[SRS-NFR-011]`, `[SRS-NFR-013]`, `[SRS-NFR-014]`)*
+- [x] **T4.1 Vite + React 19 + Tailwind v4 + Workbox PWA & Placeholder Audio** *(Traces to: `[SRS-NFR-011]`, `[SRS-NFR-013]`, `[SRS-NFR-014]`)*
   - **Target Files:** `packages/client/vite.config.ts`, `packages/client/index.html`, `packages/client/src/index.css`, `packages/client/public/icons/*.png`, `scripts/generate-placeholder-audio.mjs`, `packages/client/public/audio/*.mp3`
   - **Logic & Behavior:** Configure Vite dev proxy (`/socket.io` with `ws: true`, `/health` → `http://localhost:3000`), `@tailwindcss/vite`, and `vite-plugin-pwa` with `registerType: 'autoUpdate'`, dark manifest (`theme_color: '#0d0d0f'`, `background_color: '#0d0d0f'`, `display: 'standalone'`), and Workbox `globPatterns: ['**/*.{js,css,html,svg,png,mp3,woff2}']`. Define dark editorial palette tokens in `index.css` (near-black charcoal `#0d0d0f`, surface `#17171c`, muted crimson `#b83232`, warm gold `#c9a24b`, muted emerald `#2f7d57`, off-white `#f2efe9`, grey `#9ca0ab`). Run `generate-placeholder-audio.mjs` to emit all 12 valid `.mp3` clips.
   - **Inputs / Outputs / Contracts:** Clean PWA manifest + precached audio assets ready for offline shell loading.
   - **Edge Cases & Error Handling:** Ensure `user-scalable=no` is avoided for accessibility; use `viewport-fit=cover` for notched phones and `dvh` heights to prevent mobile browser bar clipping.
   - **Verification Criteria:** `npm run build -w @mafia/client` produces `dist/sw.js`, `dist/manifest.webmanifest`, and all 12 `dist/audio/*.mp3` entries in the Workbox precache manifest.
 
-- [ ] **T4.2 `SocketClient`, `ClockSync` & Zustand `useGameStore`** *(Traces to: `[SRS-CON-009]`, `[SRS-CON-010]`, `[SRS-NFR-004]`, `[SRS-NFR-010]`)*
+- [x] **T4.2 `SocketClient`, `ClockSync` & Zustand `useGameStore`** *(Traces to: `[SRS-CON-009]`, `[SRS-CON-010]`, `[SRS-NFR-004]`, `[SRS-NFR-010]`)*
   - **Target Files:** `packages/client/src/net/socketClient.ts`, `packages/client/src/net/clockSync.ts`, `packages/client/src/store/useGameStore.ts`
   - **Logic & Behavior:** Store **only** `{ roomCode, playerId, sessionToken }` in `localStorage` under key `mafia.session.v1`. Connect singleton Socket.IO client (`transports: ['websocket', 'polling']`, auto-reconnect). On `connect`, if session exists, automatically emit `room:reconnect`; on `ROOM_NOT_FOUND` clear `localStorage` and surface `'expired'`. Compute `clockOffsetMs` with midpoint RTT smoothing `(t0 + t1) / 2` on initial connect and update on every snapshot/ack. Provide `useCountdown(targetEpochMs)` ticking at `200ms`. Zustand store keeps `snapshot`, `killerGrid` (wiped whenever `snapshot.phase !== 'KILLER_PHASE'`), `policeResult` (wiped whenever `snapshot.phase !== 'POLICE_PHASE'`), `connectionState`, `superseded`, `audioPrefs` (volume, chimeToggle).
   - **Inputs / Outputs / Contracts:** Typed `emitAck(event, payload): Promise<AckResponse<T>>` helper wrapping callbacks with `10s` timeout.
   - **Edge Cases & Error Handling:** Trigger `room:reconnect` on `visibilitychange` when tab returns to foreground on iOS Safari. Clear `killerGrid`/`policeResult` immediately on phase transitions or logout.
   - **Verification Criteria:** Typecheck clean; inspect DevTools `localStorage` confirming zero `role`/`team` keys exist.
 
-- [ ] **T4.3 `AudioController` & `WakeLockManager`** *(Traces to: `[SRS-FR-034]`–`038`, `[SRS-ERR-009]`, `[U-02]`)*
+- [x] **T4.3 `AudioController` & `WakeLockManager`** *(Traces to: `[SRS-FR-034]`–`038`, `[SRS-ERR-009]`, `[U-02]`)*
   - **Target Files:** `packages/client/src/audio/audioController.ts`, `packages/client/src/audio/wakeLock.ts`
   - **Logic & Behavior:** `AudioController` preloads all 12 `.mp3` clips from `/audio/`. Provides `unlockAudio()` (user gesture plays brief silent/chime buffer to unlock iOS/Android autoplay), `enqueueCue(cue: AudioCueDTO)` (FIFO queue, ignores any `cue.seq <= lastPlayedSeq`), volume setter, and `onAudioBlocked` callback on `NotAllowedError`. For `PLAYER_ELIMINATED_NIGHT`, play `chime_soft.mp3` then attempt `window.speechSynthesis.speak("Last night, <Name> was eliminated.")`, silently falling back to chime + on-screen headline if unavailable or errored (**U-02**). `WakeLockManager` wraps `navigator.wakeLock.request('screen')` with automatic `visibilitychange` re-acquire and graceful no-op when unsupported.
   - **Inputs / Outputs / Contracts:** Only activated when `snapshot.me.isHost === true`; non-Host devices never invoke `play()`.
   - **Edge Cases & Error Handling:** Guard `speechSynthesis` with a `4s` safety timeout so a hung iOS TTS utterance never stalls the FIFO queue.
   - **Verification Criteria:** Manual browser check confirms clicking **Test Speaker Audio** unlocks playback and duplicate `seq` cues are ignored.
 
-- [ ] **T4.4 Shared UI Components & `HostControlsDrawer`** *(Traces to: `[SRS-FR-016]`, `[SRS-FR-039]`, `[SRS-NFR-013]`–`015`)*
+- [x] **T4.4 Shared UI Components & `HostControlsDrawer`** *(Traces to: `[SRS-FR-016]`, `[SRS-FR-039]`, `[SRS-NFR-013]`–`015`)*
   - **Target Files:** `packages/client/src/components/Button.tsx`, `CountdownTimer.tsx`, `ConnectionBadge.tsx`, `PlayerCard.tsx`, `WakeBufferGate.tsx`, `HostControlsDrawer.tsx`
   - **Logic & Behavior:** Build mobile-first dark UI primitives with minimum `48×48px` tap targets, visible focus rings, and text+icon badges (never color-only). `WakeBufferGate` displays a `5→0` countdown ring and large **Ready to Act** button; unlocks locally on tap OR auto-unlocks when `Date.now() + clockOffsetMs >= wakeBufferEndsAt`. `HostControlsDrawer` renders a compact gear icon (visible **only** when `snapshot.me.isHost`) opening a bottom sheet with Pause/Resume, End Discussion Early (`DISCUSSION`), Force Advance (`ROLE_REVEAL`, `DAY_ANNOUNCEMENT`, paused), Kick Player (`LOBBY`/paused with confirm step), Restart to Lobby (confirm), End Game (confirm), and audio volume/resume controls.
   - **Inputs / Outputs / Contracts:** Zero secret role props accepted by `HostControlsDrawer`.
   - **Edge Cases & Error Handling:** Disable double-taps while an ack is in flight. Display `"Tap to Resume Audio"` banner inside Host view whenever `audioBlocked === true`.
   - **Verification Criteria:** Zero horizontal overflow at `360px` width; `HostControlsDrawer` exposes zero secret state.
 
-- [ ] **T4.5 Landing, Lobby & Secret Role Reveal Screens** *(Traces to: `[SRS-FR-001]`–`012`, `[SRS-FR-034]`, `[SRS-ERR-010]`–`011`)*
+- [x] **T4.5 Landing, Lobby & Secret Role Reveal Screens** *(Traces to: `[SRS-FR-001]`–`012`, `[SRS-FR-034]`, `[SRS-ERR-010]`–`011`)*
   - **Target Files:** `packages/client/src/screens/LandingScreen.tsx`, `LobbyScreen.tsx`, `RoleRevealScreen.tsx`
   - **Logic & Behavior:**
     - `LandingScreen`: **Create Room** / **Join Room** toggle, auto-prefill `?room=CODE` from URL query, inline name/code validation errors (`NAME_TAKEN`, `ROOM_NOT_FOUND`, `ROOM_FULL`).
@@ -702,7 +702,7 @@ Execute phases strictly in order (`Phase 1 → Phase 5`). Do not start a later p
   - **Edge Cases & Error Handling:** Warn Host if `audioUnlocked === false` before allowing `room:start`. Non-Host players see `"Waiting for Host to start..."`.
   - **Verification Criteria:** Test two browser tabs joining via code, tweaking roles, testing audio, starting, and confirming roles privately.
 
-- [ ] **T4.6 Night Screens (Sleeping, Killer Grid+Chips, Doctor, Police+Result)** *(Traces to: `[SRS-CON-008]`, `[SRS-FR-014]`–`022`, `[SRS-NFR-015]`)*
+- [x] **T4.6 Night Screens (Sleeping, Killer Grid+Chips, Doctor, Police+Result)** *(Traces to: `[SRS-CON-008]`, `[SRS-FR-014]`–`022`, `[SRS-NFR-015]`)*
   - **Target Files:** `packages/client/src/screens/SleepingScreen.tsx`, `KillerNightScreen.tsx`, `DoctorNightScreen.tsx`, `PoliceNightScreen.tsx`
   - **Logic & Behavior:**
     - `SleepingScreen`: Ultra-dark neutral canvas (`#08080a`), dim `"City is sleeping..."` text, zero animations/role colors/sounds/haptics. Also shown to locked actors and dead players.
@@ -713,7 +713,7 @@ Execute phases strictly in order (`Phase 1 → Phase 5`). Do not start a later p
   - **Edge Cases & Error Handling:** Zero haptics (`navigator.vibrate`) or audio cues anywhere on night screens. Ensure inactive players during `KILLER_PHASE`, `DOCTOR_PHASE`, and `POLICE_PHASE` all render the **exact identical** `SleepingScreen`.
   - **Verification Criteria:** Inspect live DOM across 4 tabs during night cycle confirming non-active roles cannot distinguish active phase or lock state.
 
-- [ ] **T4.7 Day Announcement, Discussion, Voting+Skip, Game Over & `App.tsx` PhaseRouter** *(Traces to: `[SRS-FR-023]`–`033`, `[SRS-ERR-002]`–`003`, `[SRS-ERR-008]`, `[SRS-ERR-016]`)*
+- [x] **T4.7 Day Announcement, Discussion, Voting+Skip, Game Over & `App.tsx` PhaseRouter** *(Traces to: `[SRS-FR-023]`–`033`, `[SRS-ERR-002]`–`003`, `[SRS-ERR-008]`, `[SRS-ERR-016]`)*
   - **Target Files:** `packages/client/src/screens/DayAnnouncementScreen.tsx`, `DiscussionScreen.tsx`, `VotingScreen.tsx`, `GameOverScreen.tsx`, `packages/client/src/App.tsx`, `packages/client/src/main.tsx`
   - **Logic & Behavior:**
     - `DayAnnouncementScreen`: Prominent casualty headline (or `"Nobody was eliminated last night."`), applies `revealedRole`/`revealedIsKiller` badges per `GameMode`.

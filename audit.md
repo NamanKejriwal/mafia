@@ -1,5 +1,55 @@
 # Audit Log (`audit.md`)
 
+## Phase 4 — Mobile-First PWA Client, Audio Engine & All 12 Screens (`T4.1`–`T4.7`) (2026-12-28)
+
+### 1. Phase Audit Summary
+- **Phase Audited:** Phase 4 — Mobile-First PWA Client, Audio Engine & All 12 Screens (`T4.1`–`T4.7`)
+- **Overall Status:** Pass *(All 9 Phase 4 audit checklist items fixed and verified; strict TypeScript build, 18/18 `CLIENT_EVENTS`, 6/6 `SERVER_EVENTS`, 12 precached MP3s, 3 PNG icons, single manifest link, zero external CSP-blocked fonts, and 159/159 unit tests pass cleanly)*
+- **Completion Score:** 7 / 7 tasks (`T4.1`–`T4.7`) implemented and hardened; `159 / 159` tests passing (`92.25%` Stmts / `91.02%` Branch / `92.92%` Funcs / `92.25%` Lines).
+
+**Fresh Verification Output (Post-Fix):**
+- `npm run typecheck`: exit `0` (`@mafia/shared`, `@mafia/server`, `@mafia/client`, `tsconfig.test.json`)
+- `npm run build`: exit `0` (`dist/sw.js`, `dist/workbox-9c191d2f.js`, `dist/manifest.webmanifest`, `precache 35 entries (510.58 KiB)`)
+- `npm run test:coverage`: exit `0` — `18 passed (18)`, `159 passed (159)`, `92.25%` Stmts / `91.02%` Branch / `92.92%` Funcs / `92.25%` Lines (`94.23%` on `useGameStore.ts`, `92.92%` on `sessionStorage.ts`, `88.23%` on `wakeLock.ts`, `70.27%` Stmts / `100%` Branch on `clockSync.ts`, `70.13%` Stmts / `90%` Branch on `socketClient.ts`, `67.45%` Stmts / `85.18%` Branch on `audioController.ts`).
+- Built PWA check: **exactly 1** `rel="manifest"`, **0** `fonts.googleapis.com` / `fonts.gstatic.com` links, all `12` `audio/*.mp3` + `3` `icons/*.png` present in `dist/` and `dist/sw.js` precache manifest.
+- Security hygiene scan: zero `dangerouslySetInnerHTML`, zero `navigator.vibrate`, zero `playStampThud`, strict 3-field allowlist in `sessionStorage.ts`.
+
+### 2. Missing Implementations
+- [x] **Proactive audio-unlock recovery prompt on Host mid-game refresh (`SRS-ERR-007`, `T4.3`):** Added a Host lifecycle effect in [App.tsx](./packages/client/src/App.tsx) that proactively sets `audioBlocked = true` whenever `isHost && phase !== null && isActiveMatchPhase(phase) && !audioUnlocked`, so refreshed Hosts see `"Tap to resume audio"` immediately before the next cue fires.
+- [x] **In-game display of `actionError` (`T4.4`, `T4.7`):** Added a dismissible in-game error banner inside `<main>` in [App.tsx](./packages/client/src/App.tsx) (hidden on `SleepingScreen`, `LandingScreen`, `LobbyScreen`, and while drawer is open) and inline `role="alert"` error rendering inside [HostControlsDrawer.tsx](./packages/client/src/components/HostControlsDrawer.tsx).
+- [x] **Unit test coverage for `socketClient.ts` and `AudioController` extra paths (`T4.2`, `T4.3`):** Added [socketClient.test.ts](./tests/unit/socketClient.test.ts) (`6` tests: all 15 `ErrorCode` mappings, `emitAck` midpoint RTT & 10s timeout, snapshot/grid/police/Host-only audio routing, `session:superseded` preserving `localStorage`, and `error:action`) and expanded [audioController.test.ts](./tests/unit/audioController.test.ts) (`16` tests including `awaitMediaElementPlayback`).
+
+### 3. Built Wrong / Deviations from Plan
+- [x] **[P0] [audioController.ts](./packages/client/src/audio/audioController.ts) (`playClip` playback end awaiting):** Exported `awaitMediaElementPlayback(el, timeoutMs = 10_000)` and awaited it after `await el.play()` in `createBrowserAudioDeps().playClip()` so queued announcements and pre-chimes play strictly sequentially without overlapping (`SRS-FR-038`).
+- [x] **[P0] [App.tsx](./packages/client/src/App.tsx) (`handleBackHome` on Superseded Tab):** Parameterized `handleBackHome({ clearStoredSession })`; the Superseded overlay passes `{ clearStoredSession: false }`, resetting local state and staying disconnected without clearing the newer tab's shared `localStorage` session or auto-reconnecting to supersede it back.
+- [x] **[P0] [LobbyScreen.tsx](./packages/client/src/screens/LobbyScreen.tsx) (Timer `<input type="number">` multi-digit editing):** Added `timerDrafts` string state + `focusedTimer` tracking synced from `config` when unfocused; commits clamped values via `room:config_update` only on `blur` or `Enter` when changed.
+- [x] **[P1] [KillerNightScreen.tsx](./packages/client/src/screens/KillerNightScreen.tsx), [DoctorNightScreen.tsx](./packages/client/src/screens/DoctorNightScreen.tsx), [PoliceNightScreen.tsx](./packages/client/src/screens/PoliceNightScreen.tsx), [VotingScreen.tsx](./packages/client/src/screens/VotingScreen.tsx):** Keyed local UI resets off `[roundNumber, phase]` (plus `voteRound` for voting) instead of `phaseVersion` so Host Pause/Resume never kicks players back to `WakeBufferGate` or clears active selections.
+- [x] **[P1] [KillerNightScreen.tsx](./packages/client/src/screens/KillerNightScreen.tsx) (Optimistic Killer pick flicker):** Added monotonic `pendingSeqRef` request tracking and matched server echo `(targetId, signal)` (or `isLocked`) before clearing `optimisticPick`, ignoring stale ack responses.
+- [x] **[P1] [RoleRevealScreen.tsx](./packages/client/src/screens/RoleRevealScreen.tsx) (250ms hold threshold):** Added `HOLD_THRESHOLD_MS = 250` timer (cleaned up on release/cancel/leave/unmount) so quick taps snap masked at `0ms`, trigger `.animate-shake-x` `"Keep your finger pressed down to peek."`, and do not prematurely unlock **Ready**.
+- [x] **[P1] [RoomCodeInput.tsx](./packages/client/src/components/RoomCodeInput.tsx) & [LandingScreen.tsx](./packages/client/src/screens/LandingScreen.tsx):** Preserved interior blank slots on middle-cell delete using space placeholders (trimmed on the right only), required `!roomCode.includes(' ')` for `canSubmit`, and scoped `hasError` shaking strictly to room-code errors (`ROOM_NOT_FOUND`, `ROOM_FULL`, `GAME_ALREADY_STARTED`, invalid length).
+- [x] **[P1] [App.tsx](./packages/client/src/App.tsx), [HostControlsDrawer.tsx](./packages/client/src/components/HostControlsDrawer.tsx), [ConnectionBadge.tsx](./packages/client/src/components/ConnectionBadge.tsx):** Switched `fixed` positioning to `absolute` inside `<main className="relative h-dvh w-full max-w-[430px] overflow-hidden">` so all overlays, drawer, badge, audio banner, and the SleepingScreen Host trigger remain framed within the centered `430px` column on desktop.
+- [x] **[P1] [index.html](./packages/client/index.html):** Removed duplicate manual `<link rel="manifest">` (`vite-plugin-pwa` injects it once).
+- [x] **[P2] [App.tsx](./packages/client/src/App.tsx) & [DayAnnouncementScreen.tsx](./packages/client/src/screens/DayAnnouncementScreen.tsx):** Added `resuming` loading state and error handling on Paused overlay **Resume game**, and replaced hardcoded `5` with `DAY_ANNOUNCEMENT_MS / 1000`.
+- [x] **[P2] [index.html](./packages/client/index.html) (External Google Fonts under strict `'self'` CSP):** Removed external `fonts.googleapis.com` / `fonts.gstatic.com` `<link>` tags so production emits zero CSP violations while falling back cleanly to the editorial font stacks in `index.css`. *(Optional self-hosted `.woff2` fonts can be added in Phase 5 / Track B.)*
+
+### 4. Orphaned, Unused, or Dead Code
+- [x] Removed unused `SESSION_STORAGE_KEY` re-export from [socketClient.ts](./packages/client/src/net/socketClient.ts).
+- [x] `RoleRevealScreen.tsx` quick-tap hint branch is now live via the `250ms` hold threshold.
+- **No orphaned files found.**
+
+### 5. Actionable Fix Checklist
+- [x] **[P0]** Fix [audioController.ts](./packages/client/src/audio/audioController.ts) `createBrowserAudioDeps().playClip` to await `'ended'`/`'error'` with a safety timeout.
+- [x] **[P0]** Fix [App.tsx](./packages/client/src/App.tsx) Superseded overlay **Back to home** to preserve shared `localStorage` and stay disconnected.
+- [x] **[P0]** Fix [LobbyScreen.tsx](./packages/client/src/screens/LobbyScreen.tsx) timer inputs with local string draft state + blur/Enter clamped commit.
+- [x] **[P1]** Key night/voting screen local resets off `[roundNumber, phase]` (and `voteRound`) instead of `phaseVersion`.
+- [x] **[P1]** Guard optimistic Killer picks in [KillerNightScreen.tsx](./packages/client/src/screens/KillerNightScreen.tsx) with `pendingSeqRef` + exact echo matching.
+- [x] **[P1]** Implement `250ms` hold duration threshold in [RoleRevealScreen.tsx](./packages/client/src/screens/RoleRevealScreen.tsx).
+- [x] **[P1]** Proactively prompt Host audio unlock on mid-game refresh (`SRS-ERR-007`), surface `actionError` in-game & inside `HostControlsDrawer`, and add `resuming` state/error handling on Paused **Resume game**.
+- [x] **[P1]** Fix `RoomCodeInput` interior delete & `LandingScreen` error scoping; switch overlays/drawer/badge to `absolute` inside `<main>`; remove duplicate `<link rel="manifest">` and external font links in [index.html](./packages/client/index.html).
+- [x] **[P2]** Use `DAY_ANNOUNCEMENT_MS / 1000` in [DayAnnouncementScreen.tsx](./packages/client/src/screens/DayAnnouncementScreen.tsx), remove unused re-export, and add [socketClient.test.ts](./tests/unit/socketClient.test.ts) + expand [audioController.test.ts](./tests/unit/audioController.test.ts) (`159 / 159` passing).
+
+---
+
 ## Phase 3 — Server Services, Socket.IO Gateway & Fastify Bootstrap (`T3.1`–`T3.6`) (2026-12-28)
 
 ### 1. Phase Audit Summary
