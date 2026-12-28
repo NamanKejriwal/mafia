@@ -434,8 +434,9 @@ describe('Integration: reconnect, dead-role timing, offline killer, host auto-pa
     await waitForSnapshot(k1Recon, (s) => s.phase === 'KILLER_PHASE', 'k1 snapshot restored');
 
     // 2) Police submits check, disconnects mid-POLICE_PHASE, reconnects and re-receives private result
+    const hostAfterKiller = host === k1 ? k1Recon : host;
     timers.triggerPhaseExpiry(roomCode); // DOCTOR_PHASE
-    await waitForSnapshot(host, (s) => s.phase === 'DOCTOR_PHASE', 'DOCTOR_PHASE');
+    await waitForSnapshot(hostAfterKiller, (s) => s.phase === 'DOCTOR_PHASE', 'DOCTOR_PHASE');
     // Save v1 so game continues to voting
     const doc = clients.find((c) => c.lastSnapshot!.me.role === 'DOCTOR')!;
     expect((await emitAck(doc.socket, CLIENT_EVENTS.NIGHT_DOCTOR_CONFIRM, { targetId: v1.session.playerId })).ok).toBe(true);

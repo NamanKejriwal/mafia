@@ -313,13 +313,17 @@ describe('SocketGateway', () => {
     const rePushedGrid = await tab2GridPromise;
     expect(rePushedGrid.isLocked).toBe(true);
 
+    // Track active Host socket in case Host was randomly dealt KILLER and superseded above
+    const activeHostSocket =
+      killerEntry.session.playerId === host.session.playerId ? killerTab2 : host.socket;
+
     // Advance to DOCTOR_PHASE -> POLICE_PHASE
     rateLimitNow += 2_000;
-    await emitAck(host.socket, CLIENT_EVENTS.HOST_PAUSE, {});
-    await emitAck(host.socket, CLIENT_EVENTS.HOST_FORCE_ADVANCE, {});
+    await emitAck(activeHostSocket, CLIENT_EVENTS.HOST_PAUSE, {});
+    await emitAck(activeHostSocket, CLIENT_EVENTS.HOST_FORCE_ADVANCE, {});
     expect(room.phase).toBe('DOCTOR_PHASE');
-    await emitAck(host.socket, CLIENT_EVENTS.HOST_PAUSE, {});
-    await emitAck(host.socket, CLIENT_EVENTS.HOST_FORCE_ADVANCE, {});
+    await emitAck(activeHostSocket, CLIENT_EVENTS.HOST_PAUSE, {});
+    await emitAck(activeHostSocket, CLIENT_EVENTS.HOST_FORCE_ADVANCE, {});
     expect(room.phase).toBe('POLICE_PHASE');
 
     // Police investigates Killer -> private police:result to Police only

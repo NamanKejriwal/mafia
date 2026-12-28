@@ -1,5 +1,44 @@
 # Audit Log (`audit.md`)
 
+## Phase 5 — Verification Suites, Hardening & Deployment (`T5.1`–`T5.3`) (2026-12-28)
+
+### 1. Phase Audit Summary
+- **Phase Audited:** Phase 5 — Merged Track A (`phase5/integration-tests`, `20aded9` → `aa5a739`) & Track B (`origin/phase5/docker-audio-deploy`, `ccede85` → `309efcf`) on `main`
+- **Overall Status:** Pass (Code & Native Verification) / Pending Docker Desktop & Live Phone QA *(`T5.1`, `T5.2`, spoken `.mp3` clips, `Dockerfile`, `.dockerignore`, and native production server smoke test are complete and verified; `docker build` runtime verification awaits starting Docker Desktop, and live 6–10 phone Bluetooth playtest remains before public launch)*
+- **Completion Score:** 2 / 3 tasks fully verified (`T5.1`, `T5.2`) + `T5.3` files/native smoke verified (Docker daemon unavailable on local host); `172 / 172` tests passing across `3×` consecutive runs (`92.33%` Stmts / `91.49%` Branch / `93.39%` Funcs / `92.33%` Lines).
+
+**Fresh Verification Output (Post-Merge & Post-Flake-Fix):**
+- `npm run typecheck`: exit `0` (`@mafia/shared`, `@mafia/server`, `@mafia/client`, `tsconfig.test.json`)
+- `npm run build`: exit `0` (`dist/sw.js`, `dist/workbox-9c191d2f.js`, `dist/manifest.webmanifest`, `precache 35 entries (746.95 KiB)`)
+- `npm run test:coverage`: exit `0` — `20 passed (20)`, `172 passed (172)`, `92.33%` Stmts / `91.49%` Branch / `93.39%` Funcs / `92.33%` Lines
+- **3× stability check (`npm test && npm test && npm test`):** `20/20` files, `172/172` tests passed on all 3 consecutive runs with zero open handles.
+- **Audio verification:** All 12 `.mp3` files in `packages/client/public/audio/` verified valid `ID3` MP3s (`302,082` bytes / `295.0 KiB` total) and precached in `dist/sw.js`.
+- **PWA verification:** `1` `rel="manifest"` link, `0` external font links, all `12` `audio/*.mp3` + `3` `icons/*.png` in `dist/sw.js`.
+- **Native production smoke test (`PORT=3105 HOST=127.0.0.1 node packages/server/dist/index.js`):**
+  - `GET /health`, `/`, `/?room=MK7P4`, `/audio/night_fall.mp3`, `/sw.js` → all `200 OK` with `x-content-type-options: nosniff` and `referrer-policy: no-referrer`.
+  - `SIGTERM` exited cleanly with `{ code: 0, sig: null }`.
+- **Docker check:** `DOCKER_AVAILABLE=0` (Docker Desktop daemon not running on host); `docker build -t mafia-app .` + container `/health` smoke test deferred until Docker Desktop is started.
+
+### 2. Missing Implementations / Pending External Verification
+- [ ] **Docker container build & runtime smoke test (`T5.3`):** [Dockerfile](./Dockerfile) and [.dockerignore](./.dockerignore) are in place and reviewed (multi-stage `node:22-alpine`, non-root `USER node`, `npm ci --omit=dev --ignore-scripts`, `HEALTHCHECK`, exec-form `CMD`), but `docker build -t mafia-app .` and container health/SIGTERM verification could not execute because Docker Desktop was not running.
+- [ ] **Real-device 6–10 phone Bluetooth speaker playtest (`implementation.md` §7.2):** Still required on real iOS Safari + Android Chrome over mixed mobile data + Wi-Fi.
+
+### 3. Built Wrong / Bugs Fixed During Merge Verification
+- [x] **[tests/unit/socketGateway.test.ts](./tests/unit/socketGateway.test.ts#L316-L327) (1-in-5 random-Host reconnect flake):** When the Playing Host was randomly dealt `KILLER`, the test superseded `host.socket` with `killerTab2` and then emitted `host:pause` on the disconnected `host.socket`. Fixed by tracking `activeHostSocket`.
+- [x] **[tests/integration/reconnectAndTiming.test.ts](./tests/integration/reconnectAndTiming.test.ts#L436-L439) (1-in-5 random-Host reconnect flake):** Same root cause — after `k1` disconnected and reconnected as `k1Recon`, the test awaited `DOCTOR_PHASE` on `host` instead of `hostAfterKiller` (`host === k1 ? k1Recon : host`). Fixed; verified `3×` consecutive green full runs (`172/172`).
+
+### 4. Orphaned, Unused, or Dead Code
+- **None found.** Both branches respected strict disjoint ownership (Track A: `tests/**`; Track B: `Dockerfile`, `.dockerignore`, `packages/client/public/audio/*.mp3`).
+
+### 5. Remaining Actionable Checklist
+- [x] Merge Track A (`20aded9`) and Track B (`ccede85`) into `main`.
+- [x] Fix random-Host reconnect flakes in [socketGateway.test.ts](./tests/unit/socketGateway.test.ts) and [reconnectAndTiming.test.ts](./tests/integration/reconnectAndTiming.test.ts).
+- [x] Verify all 12 spoken MP3 clips (`295.0 KiB`), `typecheck`, `build`, `test:coverage` (`172/172`), `3×` stability runs, PWA precache, and native production server smoke test + `SIGTERM`.
+- [ ] Start Docker Desktop and run `docker build -t mafia-app .` + container `/health` smoke check, then mark `T5.3` `[x]` in [implementation.md](./implementation.md).
+- [ ] Run live 6–10 phone playtest over mixed mobile data + Wi-Fi paired to a Bluetooth speaker and verify deployment.
+
+---
+
 ## Phase 4 — Mobile-First PWA Client, Audio Engine & All 12 Screens (`T4.1`–`T4.7`) (2026-12-28)
 
 ### 1. Phase Audit Summary

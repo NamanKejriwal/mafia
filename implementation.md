@@ -729,14 +729,14 @@ Execute phases strictly in order (`Phase 1 → Phase 5`). Do not start a later p
 
 ### Phase 5: Verification Suites, Hardening & Deployment
 
-- [ ] **T5.1 Deterministic Test Fixtures & Complete Unit / Privacy-Leak Suite** *(Traces to: `[SRS-NFR-005]`, `[SRS-NFR-016]`, `[srs.md §9]`)*
+- [x] **T5.1 Deterministic Test Fixtures & Complete Unit / Privacy-Leak Suite** *(Traces to: `[SRS-NFR-005]`, `[SRS-NFR-016]`, `[srs.md §9]`)*
   - **Target Files:** `tests/fixtures/roomFixtures.ts`, `tests/unit/validation.test.ts`, `roleAssigner.test.ts`, `nightResolver.test.ts`, `voteResolver.test.ts`, `winChecker.test.ts`, `stateProjector.test.ts`, `cryptoAndRateLimit.test.ts`, `gameEngine.test.ts`
   - **Logic & Behavior:** Implement exhaustive unit coverage across every pure module, explicitly asserting zero forbidden keys (`sessionTokenHash`, `activeSocketId`, `normalizedName`, `killerSelections`, `signal`, `doctorSaves`, `policeChecks`, `votes`, `privateNightHistory`) in every unauthorized projection.
   - **Inputs / Outputs / Contracts:** 100% deterministic under Vitest (`vi.useFakeTimers()`).
   - **Edge Cases & Error Handling:** Cover all 18 `SRS-ERR-*` scenarios reachable at engine/projector level.
   - **Verification Criteria:** `npm test -- tests/unit` passes 100% with exit code `0`.
 
-- [ ] **T5.2 Full-Game & Fake-Timer Reconnect Integration Suite** *(Traces to: `[SRS-FR-014]`, `[SRS-FR-015]`, `[SRS-FR-041]`–`044`, `[SRS-NFR-010]`, `[SRS-NFR-012]`)*
+- [x] **T5.2 Full-Game & Fake-Timer Reconnect Integration Suite** *(Traces to: `[SRS-FR-014]`, `[SRS-FR-015]`, `[SRS-FR-041]`–`044`, `[SRS-NFR-010]`, `[SRS-NFR-012]`)*
   - **Target Files:** `tests/integration/fullGame.test.ts`, `tests/integration/reconnectAndTiming.test.ts`
   - **Logic & Behavior:** Spin up real Fastify + Socket.IO server on ephemeral port `0` with real `socket.io-client` instances:
     1. `fullGame.test.ts`: 8-player match (`2K, 1D, 1P, 4V`) through Night 1 (Killer grid + chip + unanimity, Doctor self-save, Police check), Day 1 (vote tie → Runoff with `SKIP`), Night 2, Win condition, verify `GameOverSummary` has **zero** tap/chip history, invoke `room:play_again`, and verify clean reset across 2 consecutive matches.
@@ -787,10 +787,10 @@ Execute phases strictly in order (`Phase 1 → Phase 5`). Do not start a later p
 ### 7.2 MVP v1.0 Definition of Done
 
 - [ ] All **25 tasks** (`T1.1`–`T5.3`) completed with zero `TODO` / placeholder stubs.
-- [ ] `npm run typecheck`, `npm run build`, and `npm test` all exit `0` cleanly.
-- [ ] Zero secret-leak failures in `tests/unit/stateProjector.test.ts` (including Playing Host isolation and zero Killer taps/chips in `GameOverSummary`).
-- [ ] Zero external DB/Redis/auth dependencies introduced (`package.json` matches Section 3.2).
-- [ ] All 7 spec conflicts in Section 1 resolved consistently across `shared`, `server`, and `client`.
+- [x] `npm run typecheck`, `npm run build`, and `npm test` all exit `0` cleanly.
+- [x] Zero secret-leak failures in `tests/unit/stateProjector.test.ts` (including Playing Host isolation and zero Killer taps/chips in `GameOverSummary`).
+- [x] Zero external DB/Redis/auth dependencies introduced (`package.json` matches Section 3.2).
+- [x] All 7 spec conflicts in Section 1 resolved consistently across `shared`, `server`, and `client`.
 - [ ] `docker build -t mafia-app .` succeeds and `/health` reports `200 OK`.
 - [ ] Live playtest completed with **6–10 real phones** over mixed mobile data + Wi-Fi paired to a Bluetooth speaker through at least **2 consecutive matches** (including 1 browser refresh and 1 tie vote).
-- [ ] Placeholder `.mp3` files replaced with final spoken announcement recordings prior to public group launch.
+- [x] Placeholder `.mp3` files replaced with final spoken announcement recordings prior to public group launch.
