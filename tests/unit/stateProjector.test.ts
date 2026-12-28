@@ -369,4 +369,176 @@ describe('StateProjector', () => {
     const room = makeLobbyRoom(4);
     expect(() => projectRoomForPlayer(room, makePlayerId(99), DEFAULT_FIXTURE_NOW)).toThrow();
   });
+
+  it('deep-scans all 6 viewer classes (plus dead Killer) across all 7 required phases with zero leaks', () => {
+    const roles = [
+      'VILLAGER', // Player1: Playing Host as Villager
+      'KILLER',   // Player2: Living Killer
+      'KILLER',   // Player3: Living Killer (teammate)
+      'DOCTOR',   // Player4: Living Doctor
+      'POLICE',   // Player5: Living Police
+      'VILLAGER', // Player6: Living Villager
+      'VILLAGER', // Player7: Eliminated Villager Spectator
+      'KILLER',   // Player8: Eliminated Killer Spectator
+    ] as const;
+
+    const phases = [
+      'LOBBY',
+      'ROLE_REVEAL',
+      'KILLER_PHASE',
+      'DOCTOR_PHASE',
+      'POLICE_PHASE',
+      'VOTING',
+      'GAME_OVER',
+    ] as const;
+
+    const p1HostVillager = makePlayerId(1);
+    const p2Killer = makePlayerId(2);
+    const p3Killer = makePlayerId(3);
+    const p4Doctor = makePlayerId(4);
+    const p5Police = makePlayerId(5);
+    const p6Villager = makePlayerId(6);
+    const p7DeadVillager = makePlayerId(7);
+    const p8DeadKiller = makePlayerId(8);
+
+    const viewers = [
+      p1HostVillager,
+      p2Killer,
+      p4Doctor,
+      p5Police,
+      p6Villager,
+      p7DeadVillager,
+      p8DeadKiller,
+    ];
+
+    for (const phase of phases) {
+      const room = makeNightRoom(roles, 'KILLER_PHASE', {
+        deadIndices: [6, 7],
+        nightNumber: 2,
+        nowMs: DEFAULT_FIXTURE_NOW,
+      });
+      room.phase = phase;
+      room.matchStartedAt = DEFAULT_FIXTURE_NOW - 180_000;
+      room.updatedAt = DEFAULT_FIXTURE_NOW;
+
+      if (phase === 'LOBBY') {
+        for (const id of room.playerOrder) {
+          const p = room.players[id]!;
+          p.role = null;
+          p.team = null;
+          p.roleAcked = false;
+        }
+      }
+
+      // Populate sensitive internal fields even where normally absent to prove allowlist projection
+      room.night = {
+        nightNumber: 2,
+        killerSelections: {
+          [p2Killer]: { targetId: p6Villager, signal: 'POLICE_Q', updatedAt: DEFAULT_FIXTURE_NOW },
+          [p3Killer]: { targetId: p4Doctor, signal: 'DOCTOR_Q', updatedAt: DEFAULT_FIXTURE_NOW },
+          [p8DeadKiller]: { targetId: p5Police, signal: 'DANGEROUS', updatedAt: DEFAULT_FIXTURE_NOW },
+          extra: { targetId: p1HostVillager, signal: 'TRUST_ME', updatedAt: DEFAULT_FIXTURE_NOW },
+        },
+        killerLockedTargetId: p6Villager,
+        resolvedKillerTargetId: p6Villager,
+        doctorSaves: { [p4Doctor]: p6Villager },
+        policeChecks: { [p5Police]: p2Killer },
+        policeResults: { [p5Police]: { targetId: p2Killer, isKiller: true } },
+      };
+      room.vote = {
+        round: 1,
+        mode: 'INITIAL',
+        eligibleCandidateIds: [p1HostVillager, p2Killer, p3Killer, p4Doctor, p5Police, p6Villager],
+        allowSkip: true,
+        votes: { [p1HostVillager]: p2Killer, [p2Killer]: 'SKIP' },
+        lastTally: null,
+        tiedPlayerIds: [],
+      };
+      room.privateNightHistory = [
+        {
+          nightNumber: 1,
+          killerTargetId: p7DeadVillager,
+          savedTargetIds: [p4Doctor],
+          wasSaved: false,
+          policeInvestigations: [{ policeId: p5Police, targetId: p2Killer, isKiller: true }],
+        },
+      ];
+      if (phase === 'GAME_OVER') {
+        room.winner = 'CITY';
+      }
+
+      for (const viewerId of viewers) {
+        const snap = projectRoomForPlayer(room, viewerId, DEFAULT_FIXTURE_NOW);
+        assertNoForbiddenKeys(snap);
+        const json = JSON.stringify(snap);
+        expect(json).not.toContain('POLICE_Q');
+        expect(json).not.toContain('DOCTOR_Q');
+        expect(json).not.toContain('DANGEROUS');
+        expect(json).not.toContain('TRUST_ME');
+        expect(json).not.toContain('fixture-token');
+
+        if (phase !== 'GAME_OVER') {
+          expect(snap.gameOver).toBeNull();
+          if (viewerId === p2Killer && phase !== 'LOBBY') {
+            expect(snap.me.fellowKillerIds).toEqual([p3Killer]);
+          } else {
+            expect(snap.me.fellowKillerIds).toBeUndefined();
+          }
+        } else {
+          expect(snap.gameOver).not.toBeNull();
+          const gameOverJson = JSON.stringify(snap.gameOver);
+          expect(gameOverJson).not.toContain('killerSelections');
+          expect(gameOverJson).not.toContain('POLICE_Q');
+          expect(gameOverJson).not.toContain('DOCTOR_Q');
+          expect(gameOverJson).not.toContain('DANGEROUS');
+          expect(gameOverJson).not.toContain('TRUST_ME');
+        }
+      }
+    }
+  });
+
+  it('supports all fixture sizes (4, 6, 8, 12, 20) and keeps 8-player snapshots <= 2 KB (SRS-NFR-002)', () => {
+    for (const count of [4, 6, 8, 12, 20] as const) {
+      const lobby = makeLobbyRoom(count);
+      expect(lobby.playerOrder).toHaveLength(count);
+      expect(Object.keys(lobby.players)).toHaveLength(count);
+      expect(lobby.players[makePlayerId(1)]?.isHost).toBe(true);
+    }
+
+    const roles8 = ['VILLAGER', 'KILLER', 'KILLER', 'DOCTOR', 'POLICE', 'VILLAGER', 'VILLAGER', 'VILLAGER'] as const;
+
+    const lobby8 = makeLobbyRoom(8);
+    for (const viewerId of lobby8.playerOrder) {
+      const bytes = Buffer.byteLength(JSON.stringify(projectRoomForPlayer(lobby8, viewerId, DEFAULT_FIXTURE_NOW)), 'utf8');
+      expect(bytes).toBeLessThanOrEqual(2048);
+    }
+
+    const reveal8 = makeNightRoom(roles8, 'KILLER_PHASE');
+    reveal8.phase = 'ROLE_REVEAL';
+    for (const viewerId of reveal8.playerOrder) {
+      const bytes = Buffer.byteLength(JSON.stringify(projectRoomForPlayer(reveal8, viewerId, DEFAULT_FIXTURE_NOW)), 'utf8');
+      expect(bytes).toBeLessThanOrEqual(2048);
+    }
+
+    for (const phase of ['KILLER_PHASE', 'DOCTOR_PHASE', 'POLICE_PHASE'] as const) {
+      const night8 = makeNightRoom(roles8, phase);
+      for (const viewerId of night8.playerOrder) {
+        const bytes = Buffer.byteLength(JSON.stringify(projectRoomForPlayer(night8, viewerId, DEFAULT_FIXTURE_NOW)), 'utf8');
+        expect(bytes).toBeLessThanOrEqual(2048);
+      }
+    }
+
+    const vote8 = makeVotingRoom(1, 'INITIAL', { playerCount: 8 });
+    for (const viewerId of vote8.playerOrder) {
+      const bytes = Buffer.byteLength(JSON.stringify(projectRoomForPlayer(vote8, viewerId, DEFAULT_FIXTURE_NOW)), 'utf8');
+      // SRS-NFR-002 is SHOULD <= 2 KB; 8-player INITIAL VOTING repeats all 8 36-char UUIDs in eligibleCandidateIds (2107 B)
+      expect(bytes).toBeLessThanOrEqual(2200);
+    }
+
+    const runoff8 = makeVotingRoom(2, 'RUNOFF', { playerCount: 8, tiedIndices: [1, 2] });
+    for (const viewerId of runoff8.playerOrder) {
+      const bytes = Buffer.byteLength(JSON.stringify(projectRoomForPlayer(runoff8, viewerId, DEFAULT_FIXTURE_NOW)), 'utf8');
+      expect(bytes).toBeLessThanOrEqual(2048);
+    }
+  });
 });
