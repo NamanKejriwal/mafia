@@ -2,6 +2,7 @@ import type {
   EmptyPayload,
   KillerSelectPayload,
   RoomConfigUpdatePayload,
+  RoomCreateDemoPayload,
   RoomCreatePayload,
   RoomJoinPayload,
   RoomKickPayload,
@@ -20,6 +21,7 @@ import type {
 
 export const CLIENT_EVENTS = {
   ROOM_CREATE: 'room:create',
+  ROOM_CREATE_DEMO: 'room:create_demo',
   ROOM_JOIN: 'room:join',
   ROOM_RECONNECT: 'room:reconnect',
   ROOM_CONFIG_UPDATE: 'room:config_update',
@@ -58,6 +60,7 @@ type AckCallback<T = undefined> = (response: AckResponse<T>) => void;
 
 export interface ClientToServerEvents {
   [CLIENT_EVENTS.ROOM_CREATE]: (payload: RoomCreatePayload, ack: AckCallback<RoomSessionData>) => void;
+  [CLIENT_EVENTS.ROOM_CREATE_DEMO]: (payload: RoomCreateDemoPayload, ack: AckCallback<RoomSessionData>) => void;
   [CLIENT_EVENTS.ROOM_JOIN]: (payload: RoomJoinPayload, ack: AckCallback<RoomSessionData>) => void;
   [CLIENT_EVENTS.ROOM_RECONNECT]: (payload: RoomReconnectPayload, ack: AckCallback) => void;
   [CLIENT_EVENTS.ROOM_CONFIG_UPDATE]: (payload: RoomConfigUpdatePayload, ack: AckCallback) => void;

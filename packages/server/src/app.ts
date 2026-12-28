@@ -8,6 +8,7 @@ import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { loadConfig, type ServerConfig } from './config.js';
 import { AudioCueDispatcher } from './services/audioCueDispatcher.js';
+import { DemoBotRunner } from './services/demoBotRunner.js';
 import { SessionManager } from './services/sessionManager.js';
 import { TimerScheduler } from './services/timerScheduler.js';
 import { RateLimiter } from './socket/rateLimiter.js';
@@ -18,6 +19,8 @@ import type { IRoomStore } from './store/roomStore.js';
 export const PINO_REDACT_PATHS = [
   '*.sessionToken',
   '*.sessionTokenHash',
+  '*.passcode',
+  '*.demoId',
   '*.role',
   '*.killerSelections',
   '*.doctorSaves',
@@ -142,6 +145,7 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<Bui
   });
   const sessionManager = new SessionManager(roomStore);
   const audioCueDispatcher = new AudioCueDispatcher();
+  const demoBotRunner = new DemoBotRunner();
   const rateLimiter = new RateLimiter();
 
   const gateway = attachSocketGateway(app.server, {
@@ -150,6 +154,7 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<Bui
     sessionManager,
     timerScheduler,
     audioCueDispatcher,
+    demoBotRunner,
     rateLimiter,
     logger: app.log,
   });
@@ -173,6 +178,7 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<Bui
     }
     closed = true;
     sessionManager.stopJanitor();
+    demoBotRunner.clearAll();
     timerScheduler.clearAll();
     await gateway.close();
     await app.close();

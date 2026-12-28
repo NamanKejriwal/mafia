@@ -11,6 +11,7 @@ import {
   emptyPayloadSchema,
   killerSelectSchema,
   roomConfigUpdateSchema,
+  roomCreateDemoSchema,
   roomCreateSchema,
   roomJoinSchema,
   roomKickSchema,
@@ -51,6 +52,7 @@ import {
   projectRoomForPlayer,
 } from '../projection/stateProjector.js';
 import type { AudioCueDispatcher } from '../services/audioCueDispatcher.js';
+import { DemoBotRunner, verifyDemoCredentials } from '../services/demoBotRunner.js';
 import type { SessionManager, SocketContext } from '../services/sessionManager.js';
 import type { TimerScheduler } from '../services/timerScheduler.js';
 import type { IRoomStore } from '../store/roomStore.js';
@@ -70,6 +72,7 @@ export interface SocketGatewayDeps {
   readonly sessionManager: SessionManager;
   readonly timerScheduler: TimerScheduler;
   readonly audioCueDispatcher: AudioCueDispatcher;
+  readonly demoBotRunner?: DemoBotRunner;
   readonly rateLimiter: RateLimiter;
   readonly logger?: GatewayLogger;
   readonly nowFn?: () => number;
@@ -107,6 +110,7 @@ export function attachSocketGateway(
     logger,
   } = deps;
   const nowFn = deps.nowFn ?? Date.now;
+  const demoBotRunner = deps.demoBotRunner ?? new DemoBotRunner({ nowFn });
 
   const serverOptions: Partial<ServerOptions> = {
     transports: ['websocket', 'polling'],
@@ -269,6 +273,25 @@ export function attachSocketGateway(
     if (effects.audioCues.length > 0) {
       audioCueDispatcher.emitCuesToHost(io, room, effects.audioCues);
     }
+
+    demoBotRunner.onRoomUpdated(room, (roomCode, fn) => {
+      try {
+        const latest = roomStore.get(roomCode);
+        if (!latest) return;
+        const res = fn(latest, nowFn());
+        if (res.ok) {
+          applyEffects(res.room, res.effects);
+        }
+      } catch (err) {
+        logger?.error(
+          {
+            roomCode,
+            errName: err instanceof Error ? err.name : 'UnknownError',
+          },
+          'Unhandled demo bot action error',
+        );
+      }
+    });
   }
 
   function runSafe(
@@ -385,6 +408,7 @@ export function attachSocketGateway(
   }
 
   function handleRoomEvicted(room: RoomState, evictedSocketIds: readonly string[]): void {
+    demoBotRunner.cleanupRoom(room.roomCode);
     timerScheduler.cancelRoom(room.roomCode);
     const rChannel = roomChannel(room.roomCode);
     const kChannel = killersChannel(room.roomCode);
@@ -412,6 +436,52 @@ export function attachSocketGateway(
         if (priorCtx) {
           finalizeDetachedPriorContext(socket, priorCtx, created.room.roomCode, created.player.id);
         }
+        socket.join(roomChannel(created.room.roomCode));
+
+        const sessionData: RoomSessionData = {
+          roomCode: created.room.roomCode,
+          playerId: created.player.id,
+          sessionToken: created.sessionToken,
+        };
+        replyOk(ack, sessionData);
+        emitSnapshotToAll(created.room);
+      });
+    });
+
+    socket.on(CLIENT_EVENTS.ROOM_CREATE_DEMO, (rawPayload, ack) => {
+      runSafe(CLIENT_EVENTS.ROOM_CREATE_DEMO, socket, ack, () => {
+        if (!checkRateLimit(socket, 'default', ack)) return;
+        const parsed = parsePayload(roomCreateDemoSchema, rawPayload, ack);
+        if (!parsed.ok) return;
+
+        if (!config.demoAccessId || !config.demoAccessCode) {
+          replyError(ack, 'UNAUTHORIZED', 'Demo mode is not enabled on this server.');
+          return;
+        }
+        if (
+          !verifyDemoCredentials(
+            parsed.data.demoId,
+            parsed.data.passcode,
+            config.demoAccessId,
+            config.demoAccessCode,
+          )
+        ) {
+          replyError(ack, 'UNAUTHORIZED', 'Invalid demo ID or passcode.');
+          return;
+        }
+
+        const priorCtx = sessionManager.getContextBySocket(socket.id);
+        const created = sessionManager.createRoom(parsed.data.displayName, socket.id);
+        if (priorCtx) {
+          finalizeDetachedPriorContext(socket, priorCtx, created.room.roomCode, created.player.id);
+        }
+        demoBotRunner.createBotsForRoom(
+          created.room,
+          parsed.data.totalPlayers - 1,
+          parsed.data.preferredRole,
+          nowFn(),
+        );
+        roomStore.save(created.room);
         socket.join(roomChannel(created.room.roomCode));
 
         const sessionData: RoomSessionData = {
@@ -553,6 +623,7 @@ export function attachSocketGateway(
           room.roomCode,
           parsed.data.targetPlayerId,
         );
+        demoBotRunner.removeBotIfPresent(room.roomCode, parsed.data.targetPlayerId);
         if (kickedSocketId !== null) {
           const kickedSocket = io.sockets.sockets.get(kickedSocketId);
           if (kickedSocket) {
@@ -579,7 +650,13 @@ export function attachSocketGateway(
         emptyPayloadSchema,
         'default',
         true,
-        (room, playerId, _data, nowMs) => startGame(room, playerId, nowMs),
+        (room, playerId, _data, nowMs) => {
+          const result = startGame(room, playerId, nowMs);
+          if (result.ok) {
+            demoBotRunner.applyHostPreferredRole(result.room, result.effects);
+          }
+          return result;
+        },
       );
     });
 
@@ -755,6 +832,7 @@ export function attachSocketGateway(
   });
 
   async function close(): Promise<void> {
+    demoBotRunner.clearAll();
     io.disconnectSockets(true);
     if (httpServer.listening) {
       await new Promise<void>((resolve) => {

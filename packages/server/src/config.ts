@@ -49,6 +49,8 @@ const envSchema = z
     JANITOR_INTERVAL_MS: positiveIntFromEnv(DEFAULT_JANITOR_INTERVAL_MS),
     HOST_DISCONNECT_PAUSE_MS: positiveIntFromEnv(DEFAULT_HOST_DISCONNECT_PAUSE_MS),
     CORS_ORIGIN: optionalEnvString,
+    DEMO_ACCESS_ID: optionalEnvString,
+    DEMO_ACCESS_CODE: optionalEnvString,
     TLS_CERT_PATH: optionalEnvString,
     TLS_KEY_PATH: optionalEnvString,
   })
@@ -73,6 +75,8 @@ export interface ServerConfig {
   readonly janitorIntervalMs: number;
   readonly hostDisconnectPauseMs: number;
   readonly corsOrigin: string;
+  readonly demoAccessId: string;
+  readonly demoAccessCode: string;
   readonly tlsCertPath: string;
   readonly tlsKeyPath: string;
 }
@@ -88,6 +92,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     janitorIntervalMs: parsed.JANITOR_INTERVAL_MS,
     hostDisconnectPauseMs: parsed.HOST_DISCONNECT_PAUSE_MS,
     corsOrigin: parsed.CORS_ORIGIN,
+    demoAccessId: parsed.DEMO_ACCESS_ID,
+    demoAccessCode: parsed.DEMO_ACCESS_CODE,
     tlsCertPath: parsed.TLS_CERT_PATH,
     tlsKeyPath: parsed.TLS_KEY_PATH,
   };

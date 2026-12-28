@@ -48,7 +48,7 @@ export function formatErrorCode(code: ErrorCode, fallback?: string): string {
     case 'INVALID_CONFIG':
       return fallback ?? 'Check the role counts and rules before starting.';
     case 'UNAUTHORIZED':
-      return 'Your session could not be verified.';
+      return fallback ?? 'Your session could not be verified.';
     case 'PLAYER_DEAD':
       return 'You have been eliminated and cannot act.';
     case 'FORBIDDEN_ROLE':

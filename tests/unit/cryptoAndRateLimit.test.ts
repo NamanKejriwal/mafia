@@ -108,6 +108,8 @@ describe('loadConfig', () => {
       janitorIntervalMs: DEFAULT_JANITOR_INTERVAL_MS,
       hostDisconnectPauseMs: DEFAULT_HOST_DISCONNECT_PAUSE_MS,
       corsOrigin: '',
+      demoAccessId: '',
+      demoAccessCode: '',
       tlsCertPath: '',
       tlsKeyPath: '',
     });

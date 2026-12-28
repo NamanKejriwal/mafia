@@ -70,6 +70,18 @@ export const roomCreateSchema = z
   })
   .strict();
 
+export const demoRolePreferenceSchema = z.enum(['RANDOM', 'KILLER', 'DOCTOR', 'POLICE', 'VILLAGER']);
+
+export const roomCreateDemoSchema = z
+  .object({
+    demoId: z.string().trim().min(1, 'Demo ID is required').max(64),
+    passcode: z.string().trim().min(1, 'Passcode is required').max(64),
+    displayName: displayNameSchema,
+    totalPlayers: z.number().int().min(4).max(12).default(8),
+    preferredRole: demoRolePreferenceSchema.default('RANDOM'),
+  })
+  .strict();
+
 export const roomJoinSchema = z
   .object({
     roomCode: roomCodeSchema,
@@ -115,6 +127,8 @@ export const voteConfirmSchema = z
   .strict();
 
 export type RoomCreatePayload = z.infer<typeof roomCreateSchema>;
+export type DemoRolePreference = z.infer<typeof demoRolePreferenceSchema>;
+export type RoomCreateDemoPayload = z.infer<typeof roomCreateDemoSchema>;
 export type RoomJoinPayload = z.infer<typeof roomJoinSchema>;
 export type RoomReconnectPayload = z.infer<typeof roomReconnectSchema>;
 export type RoomConfigUpdatePayload = {
