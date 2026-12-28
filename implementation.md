@@ -745,7 +745,7 @@ Execute phases strictly in order (`Phase 1 → Phase 5`). Do not start a later p
   - **Edge Cases & Error Handling:** Assert zero open handles and zero unhandled promise rejections.
   - **Verification Criteria:** `npm test` (unit + integration) exits `0` cleanly.
 
-- [ ] **T5.3 Multi-Stage `Dockerfile`, LAN Smoke Test & Real-Device QA Checklist** *(Traces to: `[SRS-CON-001]`, `[SRS-NFR-003]`, `[SRS-NFR-011]`, `[SRS-NFR-013]`)*
+- [x] **T5.3 Multi-Stage `Dockerfile`, LAN Smoke Test & Real-Device QA Checklist** *(Traces to: `[SRS-CON-001]`, `[SRS-NFR-003]`, `[SRS-NFR-011]`, `[SRS-NFR-013]`)*
   - **Target Files:** `Dockerfile`, `.dockerignore`
   - **Logic & Behavior:** Author two-stage `node:22-alpine` Dockerfile: Stage 1 (`builder`) installs workspaces and runs `npm run build`; Stage 2 (`runner`) copies only `packages/shared/dist`, `packages/server/dist`, `packages/client/dist`, production `node_modules`, runs as non-root `node` user, exposes `3000`, defines `HEALTHCHECK` against `http://127.0.0.1:3000/health`, and executes `node packages/server/dist/index.js`.
   - **Inputs / Outputs / Contracts:** Single self-contained production image.
@@ -786,11 +786,11 @@ Execute phases strictly in order (`Phase 1 → Phase 5`). Do not start a later p
 
 ### 7.2 MVP v1.0 Definition of Done
 
-- [ ] All **25 tasks** (`T1.1`–`T5.3`) completed with zero `TODO` / placeholder stubs.
+- [x] All **25 tasks** (`T1.1`–`T5.3`) completed with zero `TODO` / placeholder stubs.
 - [x] `npm run typecheck`, `npm run build`, and `npm test` all exit `0` cleanly.
 - [x] Zero secret-leak failures in `tests/unit/stateProjector.test.ts` (including Playing Host isolation and zero Killer taps/chips in `GameOverSummary`).
 - [x] Zero external DB/Redis/auth dependencies introduced (`package.json` matches Section 3.2).
 - [x] All 7 spec conflicts in Section 1 resolved consistently across `shared`, `server`, and `client`.
-- [ ] `docker build -t mafia-app .` succeeds and `/health` reports `200 OK`.
+- [x] `docker build -t mafia-app .` succeeds and `/health` reports `200 OK`.
 - [ ] Live playtest completed with **6–10 real phones** over mixed mobile data + Wi-Fi paired to a Bluetooth speaker through at least **2 consecutive matches** (including 1 browser refresh and 1 tie vote).
 - [x] Placeholder `.mp3` files replaced with final spoken announcement recordings prior to public group launch.

@@ -4,8 +4,8 @@
 
 ### 1. Phase Audit Summary
 - **Phase Audited:** Phase 5 — Merged Track A (`phase5/integration-tests`, `20aded9` → `aa5a739`) & Track B (`origin/phase5/docker-audio-deploy`, `ccede85` → `309efcf`) on `main`
-- **Overall Status:** Pass (Code & Native Verification) / Pending Docker Desktop & Live Phone QA *(`T5.1`, `T5.2`, spoken `.mp3` clips, `Dockerfile`, `.dockerignore`, and native production server smoke test are complete and verified; `docker build` runtime verification awaits starting Docker Desktop, and live 6–10 phone Bluetooth playtest remains before public launch)*
-- **Completion Score:** 2 / 3 tasks fully verified (`T5.1`, `T5.2`) + `T5.3` files/native smoke verified (Docker daemon unavailable on local host); `172 / 172` tests passing across `3×` consecutive runs (`92.33%` Stmts / `91.49%` Branch / `93.39%` Funcs / `92.33%` Lines).
+- **Overall Status:** Pass *(All 25 tasks `T1.1`–`T5.3`, spoken `.mp3` clips, `Dockerfile`, container smoke tests, `172/172` tests across `3×` stability runs, and PWA checks pass; only live 6–10 phone Bluetooth speaker playtest remains prior to public launch)*
+- **Completion Score:** 3 / 3 tasks (`T5.1`–`T5.3`) verified; `172 / 172` tests passing (`92.33%` Stmts / `91.49%` Branch / `93.39%` Funcs / `92.33%` Lines).
 
 **Fresh Verification Output (Post-Merge & Post-Flake-Fix):**
 - `npm run typecheck`: exit `0` (`@mafia/shared`, `@mafia/server`, `@mafia/client`, `tsconfig.test.json`)
@@ -17,10 +17,16 @@
 - **Native production smoke test (`PORT=3105 HOST=127.0.0.1 node packages/server/dist/index.js`):**
   - `GET /health`, `/`, `/?room=MK7P4`, `/audio/night_fall.mp3`, `/sw.js` → all `200 OK` with `x-content-type-options: nosniff` and `referrer-policy: no-referrer`.
   - `SIGTERM` exited cleanly with `{ code: 0, sig: null }`.
-- **Docker check:** `DOCKER_AVAILABLE=0` (Docker Desktop daemon not running on host); `docker build -t mafia-app .` + container `/health` smoke test deferred until Docker Desktop is started.
+- **Docker build & container smoke test (Docker Desktop `29.10.2`, `aarch64`):**
+  - `docker build -t mafia-app .`: exit `0` (`31.9s`), image `mafia-app:latest` (`346MB`).
+  - `docker exec mafia-smoke id`: `uid=1000(node) gid=1000(node)` (non-root `USER node`).
+  - `GET /health`, `/`, `/?room=MK7P4`, `/audio/night_fall.mp3`, `/sw.js` → all `200 OK` with `x-content-type-options: nosniff`, `referrer-policy: no-referrer`, and CSP `default-src 'self'`.
+  - WebSocket upgrade + `room:create` round-trip (`socket.io-client`): `ok: true`, `code=6KB3M`, `tokenLen=32`, `/health` reported `activeRooms: 1`.
+  - Container `HEALTHCHECK`: transitioned `starting` → `healthy`.
+  - `docker stop mafia-smoke` (`SIGTERM`): exited cleanly with code `0`; container removed.
 
 ### 2. Missing Implementations / Pending External Verification
-- [ ] **Docker container build & runtime smoke test (`T5.3`):** [Dockerfile](./Dockerfile) and [.dockerignore](./.dockerignore) are in place and reviewed (multi-stage `node:22-alpine`, non-root `USER node`, `npm ci --omit=dev --ignore-scripts`, `HEALTHCHECK`, exec-form `CMD`), but `docker build -t mafia-app .` and container health/SIGTERM verification could not execute because Docker Desktop was not running.
+- [x] **Docker container build & runtime smoke test (`T5.3`):** Verified end-to-end against `mafia-app:latest` (`346MB`), non-root `node` user, HTTP/headers, WebSocket `room:create`, `HEALTHCHECK` (`healthy`), and graceful `SIGTERM` exit `0`.
 - [ ] **Real-device 6–10 phone Bluetooth speaker playtest (`implementation.md` §7.2):** Still required on real iOS Safari + Android Chrome over mixed mobile data + Wi-Fi.
 
 ### 3. Built Wrong / Bugs Fixed During Merge Verification
@@ -34,7 +40,7 @@
 - [x] Merge Track A (`20aded9`) and Track B (`ccede85`) into `main`.
 - [x] Fix random-Host reconnect flakes in [socketGateway.test.ts](./tests/unit/socketGateway.test.ts) and [reconnectAndTiming.test.ts](./tests/integration/reconnectAndTiming.test.ts).
 - [x] Verify all 12 spoken MP3 clips (`295.0 KiB`), `typecheck`, `build`, `test:coverage` (`172/172`), `3×` stability runs, PWA precache, and native production server smoke test + `SIGTERM`.
-- [ ] Start Docker Desktop and run `docker build -t mafia-app .` + container `/health` smoke check, then mark `T5.3` `[x]` in [implementation.md](./implementation.md).
+- [x] Start Docker Desktop and run `docker build -t mafia-app .` + container `/health` / WebSocket / `SIGTERM` smoke check; marked `T5.3` `[x]` in [implementation.md](./implementation.md).
 - [ ] Run live 6–10 phone playtest over mixed mobile data + Wi-Fi paired to a Bluetooth speaker and verify deployment.
 
 ---
