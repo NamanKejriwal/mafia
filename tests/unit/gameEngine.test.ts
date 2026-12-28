@@ -789,4 +789,125 @@ describe('GameEngine', () => {
     expect(room.roundNumber).toBe(2);
     expect(room.publicHistory[room.publicHistory.length - 1]!.eliminatedPlayerId).toBeNull();
   });
+
+  it('SRS-ERR-001: accepts Doctor and Police submissions during the wake buffer without altering phaseEndsAt', () => {
+    const roles = ['KILLER', 'DOCTOR', 'POLICE', 'VILLAGER'] as const;
+
+    const docRoom = makeNightRoom(roles, 'DOCTOR_PHASE');
+    const docEndsAt = docRoom.phaseEndsAt!;
+    expect(docRoom.phaseStartedAt! + 1_000).toBeLessThan(docRoom.wakeBufferEndsAt!);
+    const docRes = doctorConfirm(docRoom, makePlayerId(2), makePlayerId(4), docRoom.phaseStartedAt! + 1_000);
+    expect(docRes.ok).toBe(true);
+    expect(docRoom.phaseEndsAt).toBe(docEndsAt);
+
+    const polRoom = makeNightRoom(roles, 'POLICE_PHASE');
+    const polEndsAt = polRoom.phaseEndsAt!;
+    expect(polRoom.phaseStartedAt! + 1_000).toBeLessThan(polRoom.wakeBufferEndsAt!);
+    const polRes = policeConfirm(polRoom, makePlayerId(3), makePlayerId(1), polRoom.phaseStartedAt! + 1_000);
+    expect(polRes.ok).toBe(true);
+    expect(polRoom.phaseEndsAt).toBe(polEndsAt);
+  });
+
+  it('SRS-ERR-004 & SRS-ERR-005: keeps disconnected Killer in early-lock denominator and resolves 1v1 tie as NOBODY_DIED', () => {
+    const roles = ['KILLER', 'KILLER', 'DOCTOR', 'POLICE', 'VILLAGER', 'VILLAGER'] as const;
+    const room = makeNightRoom(roles, 'KILLER_PHASE', { disconnectedIndices: [0] });
+    const k1 = makePlayerId(1);
+    const k2 = makePlayerId(2);
+    const v1 = makePlayerId(5);
+    const v2 = makePlayerId(6);
+
+    // Offline k1 stays in denominator so k2 alone cannot early-lock
+    const k2Only = killerSelect(room, k2, { targetId: v1 }, DEFAULT_FIXTURE_NOW + 1_000);
+    expect(k2Only.ok).toBe(true);
+    expect(room.night!.killerLockedTargetId).toBeNull();
+
+    // Split 1v1 picks resolve to no kill and wipe killerSelections immediately
+    const k1Pick = killerSelect(room, k1, { targetId: v2, signal: 'DANGEROUS' }, DEFAULT_FIXTURE_NOW + 2_000);
+    expect(k1Pick.ok).toBe(true);
+    expect(room.night!.killerLockedTargetId).toBeNull();
+
+    let now = room.phaseEndsAt!;
+    expect(advancePhaseOnTimeout(room, room.phaseVersion, now).ok).toBe(true);
+    expect(room.phase).toBe('DOCTOR_PHASE');
+    expect(room.night!.resolvedKillerTargetId).toBeNull();
+    expect(room.night!.killerSelections).toEqual({});
+
+    now = room.phaseEndsAt!;
+    expect(advancePhaseOnTimeout(room, room.phaseVersion, now).ok).toBe(true);
+    expect(room.phase).toBe('POLICE_PHASE');
+
+    now = room.phaseEndsAt!;
+    const dawn = advancePhaseOnTimeout(room, room.phaseVersion, now);
+    expect(dawn.ok).toBe(true);
+    if (!dawn.ok) return;
+    expect(room.phase).toBe('DAY_ANNOUNCEMENT');
+    expect(dawn.effects.audioCues.map((c) => c.cueId)).toEqual([
+      'POLICE_SLEEP',
+      'DAWN_WAKE',
+      'NOBODY_DIED',
+    ]);
+    expect(room.playerOrder.every((id) => room.players[id]!.isAlive)).toBe(true);
+  });
+
+  it('SRS-ERR-006: preserves submitted Doctor save and Police check when a teammate actor times out', () => {
+    const roles = ['KILLER', 'DOCTOR', 'DOCTOR', 'POLICE', 'POLICE', 'VILLAGER'] as const;
+    const room = makeNightRoom(roles, 'DOCTOR_PHASE');
+    const k1 = makePlayerId(1);
+    const d1 = makePlayerId(2);
+    const p1 = makePlayerId(4);
+    const v1 = makePlayerId(6);
+
+    room.night!.resolvedKillerTargetId = v1;
+
+    // Only Doctor 1 submits; Doctor 2 times out
+    expect(doctorConfirm(room, d1, v1, DEFAULT_FIXTURE_NOW + 6_000).ok).toBe(true);
+    expect(advancePhaseOnTimeout(room, room.phaseVersion, room.phaseEndsAt!).ok).toBe(true);
+    expect(room.phase).toBe('POLICE_PHASE');
+
+    // Only Police 1 submits; Police 2 times out
+    expect(policeConfirm(room, p1, k1, room.phaseStartedAt! + 6_000).ok).toBe(true);
+    const dawn = advancePhaseOnTimeout(room, room.phaseVersion, room.phaseEndsAt!);
+    expect(dawn.ok).toBe(true);
+    if (!dawn.ok) return;
+
+    expect(room.phase).toBe('DAY_ANNOUNCEMENT');
+    expect(room.players[v1]!.isAlive).toBe(true);
+    expect(room.privateNightHistory[0]?.wasSaved).toBe(true);
+    expect(room.privateNightHistory[0]?.savedTargetIds).toEqual([v1]);
+    expect(room.privateNightHistory[0]?.policeInvestigations).toEqual([
+      { policeId: p1, targetId: k1, isKiller: true },
+    ]);
+  });
+
+  it('SRS-ERR-013 & SRS-ERR-014: rejects dead player votes and treats zero votes or all-SKIP as no elimination', () => {
+    const zeroVoteRoom = makeVotingRoom(1, 'INITIAL', { playerCount: 6, deadIndices: [5] });
+    const deadId = makePlayerId(6);
+
+    // Dead player voting rejected
+    expect(voteConfirm(zeroVoteRoom, deadId, makePlayerId(2), DEFAULT_FIXTURE_NOW)).toMatchObject({
+      ok: false,
+      code: 'PLAYER_DEAD',
+    });
+
+    // Zero votes cast on timeout -> no elimination, advances to NIGHT_START
+    expect(advancePhaseOnTimeout(zeroVoteRoom, zeroVoteRoom.phaseVersion, zeroVoteRoom.phaseEndsAt!).ok).toBe(true);
+    expect(zeroVoteRoom.phase).toBe('NIGHT_START');
+    expect(zeroVoteRoom.publicHistory[zeroVoteRoom.publicHistory.length - 1]).toMatchObject({
+      kind: 'DAY_VOTE',
+      eliminatedPlayerId: null,
+      voteTally: {},
+    });
+
+    // All living players voting SKIP -> no elimination, advances to NIGHT_START
+    const skipRoom = makeVotingRoom(1, 'INITIAL', { playerCount: 6, deadIndices: [5] });
+    for (const id of skipRoom.playerOrder.slice(0, 5)) {
+      expect(voteConfirm(skipRoom, id, 'SKIP', DEFAULT_FIXTURE_NOW).ok).toBe(true);
+    }
+    expect(skipRoom.phase).toBe('NIGHT_START');
+    expect(skipRoom.publicHistory[skipRoom.publicHistory.length - 1]).toMatchObject({
+      kind: 'DAY_VOTE',
+      eliminatedPlayerId: null,
+      voteTally: { SKIP: 5 },
+    });
+  });
 });
