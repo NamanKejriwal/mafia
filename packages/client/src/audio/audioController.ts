@@ -341,11 +341,16 @@ export class AudioController {
   }
 
   setHostMode(isHost: boolean): void {
+    const wasHost = this.isHost;
     this.isHost = isHost;
     if (!isHost) {
-      this.clearQueue();
-      this.ambientActive = false;
-      this.deps.setNightAmbient?.(false, this.volume);
+      if (wasHost || this.queue.length > 0 || this.processing) {
+        this.clearQueue();
+      }
+      if (wasHost || this.ambientActive) {
+        this.ambientActive = false;
+        this.deps.setNightAmbient?.(false, this.volume);
+      }
     } else if (!this.preloaded) {
       this.preloadClips();
     }

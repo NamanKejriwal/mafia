@@ -14,7 +14,9 @@ import {
   type PoliceResultDTO,
   type RoomSessionData,
   type RoomState,
+  type StateProgressDTO,
 } from '@mafia/shared';
+import { applyStateProgress } from '../../packages/client/src/store/useGameStore.js';
 import { buildServer, type BuiltServer } from '../../packages/server/src/app.js';
 import { loadConfig } from '../../packages/server/src/config.js';
 
@@ -172,7 +174,7 @@ function attachTimerController(server: BuiltServer): TimerController {
       }
       pending.delete(key);
       origCancel(key);
-      entry.onExpire(room, entry.phaseVersion, room.phaseEndsAt ?? Date.now());
+      entry.onExpire(room, entry.phaseVersion, room.internalPhaseEndsAt ?? room.phaseEndsAt ?? Date.now());
     },
     clearHistory() {
       history.length = 0;
@@ -247,6 +249,14 @@ describe('Integration: full 8-player multi-match lifecycle (T5.2)', () => {
     socket.on(SERVER_EVENTS.STATE_SNAPSHOT, (snap: ClientGameSnapshot) => {
       client.snapshots.push(snap);
       client.lastSnapshot = snap;
+    });
+    socket.on(SERVER_EVENTS.STATE_PROGRESS, (progress: StateProgressDTO) => {
+      if (client.lastSnapshot) {
+        const merged = applyStateProgress(client.lastSnapshot, progress);
+        if (merged) {
+          client.lastSnapshot = merged;
+        }
+      }
     });
     socket.on(SERVER_EVENTS.AUDIO_CUE, (cue: AudioCueDTO) => {
       client.audioCues.push(cue);
@@ -519,13 +529,14 @@ describe('Integration: full 8-player multi-match lifecycle (T5.2)', () => {
     await delay(80);
     expect(room.phase).toBe('KILLER_PHASE');
     expect(room.phaseEndsAt).toBe(night1EndsAt);
+    expect(room.internalPhaseEndsAt).toBeNull();
     expect(server.timerScheduler.hasPhaseTimer(roomCode)).toBe(true);
     expect(host.audioCues.some((c) => c.cueId === 'DOCTOR_WAKE')).toBe(false);
     for (const nonKiller of [doc, pol, ...villagers]) {
       expect(nonKiller.killerGrids).toHaveLength(0);
     }
 
-    // Both Killers tap Yes -> shortens KILLER_PHASE to 5s post-confirm wind-down
+    // Both Killers tap Yes -> shortens internal KILLER_PHASE timer to 5s post-confirm wind-down
     expect((await emitAck(k1.socket, CLIENT_EVENTS.NIGHT_KILLER_CONFIRM, {})).ok).toBe(true);
     expect(timers.pending.get(roomCode)?.durationMs).toBe(35_000);
     expect((await emitAck(k2.socket, CLIENT_EVENTS.NIGHT_KILLER_CONFIRM, {})).ok).toBe(true);
@@ -534,6 +545,8 @@ describe('Integration: full 8-player multi-match lifecycle (T5.2)', () => {
       'all Killers confirmed final kill',
     );
     expect(timers.pending.get(roomCode)?.durationMs).toBe(5_000);
+    expect(room.phaseEndsAt).toBe(night1EndsAt);
+    expect(room.internalPhaseEndsAt).not.toBeNull();
 
     // Advance KILLER_PHASE -> NIGHT_SLEEP (8s, KILLERS_SLEEP) -> DOCTOR_PHASE (DOCTOR_WAKE)
     clearEventBuffers(clients);

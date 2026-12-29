@@ -12,6 +12,7 @@ import {
   projectKillerGrid,
   projectPoliceResult,
   projectRoomForPlayer,
+  projectStateProgress,
 } from '../../packages/server/src/projection/stateProjector.js';
 
 const FORBIDDEN_SNAPSHOT_KEYS = [
@@ -29,6 +30,11 @@ const FORBIDDEN_SNAPSHOT_KEYS = [
   'killerLockedTargetId',
   'killerConfirmedIds',
   'nextPhaseAfterSleep',
+  'internalPhaseEndsAt',
+  'pausedInternalRemainingMs',
+  'phaseActiveElapsedMs',
+  'phaseActiveResumedAt',
+  'nightTimingHistory',
   'signal',
 ] as const;
 
@@ -607,5 +613,82 @@ describe('StateProjector', () => {
       const bytes = Buffer.byteLength(JSON.stringify(projectRoomForPlayer(runoff8, viewerId, DEFAULT_FIXTURE_NOW)), 'utf8');
       expect(bytes).toBeLessThanOrEqual(2048);
     }
+  });
+
+  it('PERF-001: hides internalPhaseEndsAt from sleeping/non-acting viewers and decoy phases, reveals only to confirmed active actors', () => {
+    const roles = ['VILLAGER', 'KILLER', 'DOCTOR', 'POLICE'] as const;
+    const room = makeNightRoom(roles, 'DOCTOR_PHASE', {
+      configOverrides: { wakeBufferSec: 5, nightActionSec: 30 },
+    });
+    const nominalEndsAt = room.phaseEndsAt!;
+    const nominalWakeEndsAt = room.wakeBufferEndsAt!;
+    room.internalPhaseEndsAt = DEFAULT_FIXTURE_NOW + 12_000;
+
+    // Living Doctor sees early wind-down deadline and cleared wakeBufferEndsAt
+    const docSnap = projectRoomForPlayer(room, makePlayerId(3), DEFAULT_FIXTURE_NOW);
+    expect(docSnap.phaseEndsAt).toBe(DEFAULT_FIXTURE_NOW + 12_000);
+    expect(docSnap.wakeBufferEndsAt).toBeNull();
+    assertNoForbiddenKeys(docSnap);
+
+    // Villager, Killer, Police see nominal deadline & wake buffer untouched
+    for (const sleepingId of [makePlayerId(1), makePlayerId(2), makePlayerId(4)]) {
+      const snap = projectRoomForPlayer(room, sleepingId, DEFAULT_FIXTURE_NOW);
+      expect(snap.phaseEndsAt).toBe(nominalEndsAt);
+      expect(snap.wakeBufferEndsAt).toBe(nominalWakeEndsAt);
+      assertNoForbiddenKeys(snap);
+    }
+
+    // Decoy phase (Doctor dead): even dead Doctor sees nominal deadline
+    room.players[makePlayerId(3)]!.isAlive = false;
+    const deadDocSnap = projectRoomForPlayer(room, makePlayerId(3), DEFAULT_FIXTURE_NOW);
+    expect(deadDocSnap.phaseEndsAt).toBe(nominalEndsAt);
+    expect(deadDocSnap.wakeBufferEndsAt).toBe(nominalWakeEndsAt);
+  });
+
+  it('PERF-002: projects lightweight public-only StateProgressDTO for progress phases and null otherwise', () => {
+    const lobby = makeLobbyRoom(4);
+    lobby.players[makePlayerId(2)]!.lobbyReady = true;
+    const lobbyProgress = projectStateProgress(lobby, DEFAULT_FIXTURE_NOW);
+    expect(lobbyProgress).toEqual({
+      roomCode: lobby.roomCode,
+      serverTimeMs: DEFAULT_FIXTURE_NOW,
+      phase: 'LOBBY',
+      phaseVersion: lobby.phaseVersion,
+      lobbyReadyById: {
+        [makePlayerId(2)]: true,
+        [makePlayerId(3)]: false,
+        [makePlayerId(4)]: false,
+      },
+    });
+    assertNoForbiddenKeys(lobbyProgress);
+
+    lobby.phase = 'ROLE_REVEAL';
+    lobby.players[makePlayerId(1)]!.roleAcked = true;
+    const revealProgress = projectStateProgress(lobby, DEFAULT_FIXTURE_NOW);
+    expect(revealProgress).toMatchObject({
+      phase: 'ROLE_REVEAL',
+      roleAckedById: {
+        [makePlayerId(1)]: true,
+        [makePlayerId(2)]: false,
+      },
+    });
+    assertNoForbiddenKeys(revealProgress);
+
+    const voting = makeVotingRoom(1, 'INITIAL', { playerCount: 6 });
+    voting.vote!.votes[makePlayerId(1)] = 'SKIP';
+    voting.vote!.votes[makePlayerId(2)] = makePlayerId(3);
+    const voteProgress = projectStateProgress(voting, DEFAULT_FIXTURE_NOW);
+    expect(voteProgress).toEqual({
+      roomCode: voting.roomCode,
+      serverTimeMs: DEFAULT_FIXTURE_NOW,
+      phase: 'VOTING',
+      phaseVersion: voting.phaseVersion,
+      voteSubmittedCount: 2,
+      voteTotalLivingCount: 6,
+    });
+    assertNoForbiddenKeys(voteProgress);
+
+    const night = makeNightRoom(['KILLER', 'DOCTOR', 'POLICE', 'VILLAGER'], 'KILLER_PHASE');
+    expect(projectStateProgress(night, DEFAULT_FIXTURE_NOW)).toBeNull();
   });
 });

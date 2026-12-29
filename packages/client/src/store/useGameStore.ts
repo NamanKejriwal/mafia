@@ -1,5 +1,10 @@
 import { create } from 'zustand';
-import type { ClientGameSnapshot, KillerGridDTO, PoliceResultDTO } from '@mafia/shared';
+import type {
+  ClientGameSnapshot,
+  KillerGridDTO,
+  PoliceResultDTO,
+  StateProgressDTO,
+} from '@mafia/shared';
 import {
   loadAudioPrefs,
   saveAudioPrefs,
@@ -34,6 +39,82 @@ function canHoldPoliceResult(
   );
 }
 
+export type OwnProgressAck =
+  | { kind: 'ROOM_READY'; ready: boolean; phaseVersion: number }
+  | { kind: 'ROLE_ACK'; phaseVersion: number }
+  | { kind: 'DAY_VOTE_CONFIRM'; phaseVersion: number; serverTimeAtSend?: number };
+
+export function applyStateProgress(
+  snapshot: ClientGameSnapshot,
+  progress: StateProgressDTO,
+): ClientGameSnapshot | null {
+  if (
+    snapshot.roomCode !== progress.roomCode ||
+    snapshot.phase !== progress.phase ||
+    snapshot.phaseVersion !== progress.phaseVersion
+  ) {
+    return null;
+  }
+
+  if (progress.phase === 'LOBBY' && progress.lobbyReadyById !== undefined) {
+    const readyMap = progress.lobbyReadyById;
+    const players = snapshot.players.map((p) => {
+      if (p.isHost || !Object.prototype.hasOwnProperty.call(readyMap, p.id)) {
+        return p;
+      }
+      const nextReady = readyMap[p.id] === true;
+      return p.lobbyReady === nextReady ? p : { ...p, lobbyReady: nextReady };
+    });
+    return {
+      ...snapshot,
+      serverTimeMs: progress.serverTimeMs,
+      players,
+    };
+  }
+
+  if (progress.phase === 'ROLE_REVEAL' && progress.roleAckedById !== undefined) {
+    const ackMap = progress.roleAckedById;
+    const players = snapshot.players.map((p) => {
+      if (!Object.prototype.hasOwnProperty.call(ackMap, p.id)) {
+        return p;
+      }
+      const nextAcked = ackMap[p.id] === true;
+      return p.roleAcked === nextAcked ? p : { ...p, roleAcked: nextAcked };
+    });
+    const myAcked = Object.prototype.hasOwnProperty.call(ackMap, snapshot.me.id)
+      ? ackMap[snapshot.me.id] === true
+      : snapshot.me.hasSubmittedCurrentAction;
+    return {
+      ...snapshot,
+      serverTimeMs: progress.serverTimeMs,
+      players,
+      me:
+        myAcked === snapshot.me.hasSubmittedCurrentAction
+          ? snapshot.me
+          : { ...snapshot.me, hasSubmittedCurrentAction: myAcked },
+    };
+  }
+
+  if (
+    (progress.phase === 'VOTING' || progress.phase === 'VOTE_TIE_ROUND') &&
+    snapshot.voteContext !== null &&
+    progress.voteSubmittedCount !== undefined &&
+    progress.voteTotalLivingCount !== undefined
+  ) {
+    return {
+      ...snapshot,
+      serverTimeMs: progress.serverTimeMs,
+      voteContext: {
+        ...snapshot.voteContext,
+        submittedCount: progress.voteSubmittedCount,
+        totalLivingCount: progress.voteTotalLivingCount,
+      },
+    };
+  }
+
+  return null;
+}
+
 export interface GameStoreState {
   snapshot: ClientGameSnapshot | null;
   killerGrid: KillerGridDTO | null;
@@ -46,6 +127,8 @@ export interface GameStoreState {
   audioBlocked: boolean;
   audioPrefs: AudioPrefs;
   setSnapshot(snapshot: ClientGameSnapshot | null): void;
+  applyProgress(progress: StateProgressDTO): void;
+  applyOwnProgressAck(ack: OwnProgressAck): void;
   setKillerGrid(grid: KillerGridDTO | null): void;
   setPoliceResult(result: PoliceResultDTO | null): void;
   setConnectionState(state: ConnectionState): void;
@@ -85,6 +168,73 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       policeResult: nextPoliceResult,
       sessionExpired: false,
     });
+  },
+
+  applyProgress: (progress) => {
+    const current = get().snapshot;
+    if (!current) return;
+    const next = applyStateProgress(current, progress);
+    if (next !== null) {
+      set({ snapshot: next });
+    }
+  },
+
+  applyOwnProgressAck: (ack) => {
+    const current = get().snapshot;
+    if (!current || current.phaseVersion !== ack.phaseVersion) {
+      return;
+    }
+
+    if (ack.kind === 'ROOM_READY') {
+      if (current.phase !== 'LOBBY' || current.me.isHost) return;
+      const players = current.players.map((p) =>
+        p.id === current.me.id ? { ...p, lobbyReady: ack.ready } : p,
+      );
+      set({ snapshot: { ...current, players } });
+      return;
+    }
+
+    if (ack.kind === 'ROLE_ACK') {
+      if (current.phase !== 'ROLE_REVEAL') return;
+      const players = current.players.map((p) =>
+        p.id === current.me.id ? { ...p, roleAcked: true } : p,
+      );
+      set({
+        snapshot: {
+          ...current,
+          players,
+          me: { ...current.me, hasSubmittedCurrentAction: true },
+        },
+      });
+      return;
+    }
+
+    if (ack.kind === 'DAY_VOTE_CONFIRM') {
+      if (
+        (current.phase !== 'VOTING' && current.phase !== 'VOTE_TIE_ROUND') ||
+        current.voteContext === null ||
+        current.me.hasSubmittedCurrentAction
+      ) {
+        return;
+      }
+      const shouldIncrement =
+        ack.serverTimeAtSend === undefined || current.serverTimeMs === ack.serverTimeAtSend;
+      set({
+        snapshot: {
+          ...current,
+          me: { ...current.me, hasSubmittedCurrentAction: true },
+          voteContext: shouldIncrement
+            ? {
+                ...current.voteContext,
+                submittedCount: Math.min(
+                  current.voteContext.totalLivingCount,
+                  current.voteContext.submittedCount + 1,
+                ),
+              }
+            : current.voteContext,
+        },
+      });
+    }
   },
 
   setKillerGrid: (grid) => {

@@ -18,6 +18,7 @@ import type {
   ErrorCode,
   KillerGridDTO,
   PoliceResultDTO,
+  StateProgressDTO,
 } from './types.js';
 
 export const CLIENT_EVENTS = {
@@ -47,6 +48,7 @@ export const CLIENT_EVENTS = {
 
 export const SERVER_EVENTS = {
   STATE_SNAPSHOT: 'state:snapshot',
+  STATE_PROGRESS: 'state:progress',
   KILLER_GRID_UPDATE: 'killer:grid_update',
   POLICE_RESULT: 'police:result',
   AUDIO_CUE: 'audio:cue',
@@ -89,6 +91,7 @@ export interface ClientToServerEvents {
 
 export interface ServerToClientEvents {
   [SERVER_EVENTS.STATE_SNAPSHOT]: (snapshot: ClientGameSnapshot) => void;
+  [SERVER_EVENTS.STATE_PROGRESS]: (progress: StateProgressDTO) => void;
   [SERVER_EVENTS.KILLER_GRID_UPDATE]: (grid: KillerGridDTO) => void;
   [SERVER_EVENTS.POLICE_RESULT]: (result: PoliceResultDTO) => void;
   [SERVER_EVENTS.AUDIO_CUE]: (cue: AudioCueDTO) => void;

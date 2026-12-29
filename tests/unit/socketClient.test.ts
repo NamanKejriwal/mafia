@@ -79,6 +79,7 @@ vi.mock('../../packages/client/src/audio/audioController.js', () => ({
 }));
 
 import {
+  CLIENT_SOCKET_OPTIONS,
   connectSocket,
   emitAck,
   formatErrorCode,
@@ -297,6 +298,7 @@ describe('socketClient', () => {
 
     expect(useGameStore.getState().superseded).toBe(true);
     expect(useGameStore.getState().connectionState).toBe('offline');
+    expect(audioSpy.setHostMode).toHaveBeenCalledWith(false);
     expect(fakeSocketState.mockSocket.io.opts.reconnection).toBe(false);
     expect(fakeSocketState.mockSocket.disconnect).toHaveBeenCalled();
     expect(loadSession()).toEqual({
@@ -305,6 +307,47 @@ describe('socketClient', () => {
       sessionToken: 'tok-shared-with-new-tab',
     });
     expect(storageMap.has(SESSION_STORAGE_KEY)).toBe(true);
+  });
+
+  it('enables tryAllTransports with websocket+polling fallback (PERF-003)', () => {
+    expect(CLIENT_SOCKET_OPTIONS.transports).toEqual(['websocket', 'polling']);
+    expect(CLIENT_SOCKET_OPTIONS.tryAllTransports).toBe(true);
+  });
+
+  it('wires STATE_PROGRESS and immediate own post-ack updates (PERF-002)', async () => {
+    connectSocket();
+    fakeSocketState.fire(
+      SERVER_EVENTS.STATE_SNAPSHOT,
+      makeSnapshot({
+        phase: 'LOBBY',
+        phaseVersion: 4,
+        me: { id: 'p2', isHost: false },
+        players: [
+          { id: 'p1', displayName: 'Host', isHost: true, isAlive: true, isConnected: true },
+          { id: 'p2', displayName: 'Me', isHost: false, isAlive: true, isConnected: true, lobbyReady: false },
+          { id: 'p3', displayName: 'Peer', isHost: false, isAlive: true, isConnected: true, lobbyReady: false },
+        ],
+      }),
+    );
+
+    fakeSocketState.mockSocket.emit.mockImplementation(
+      (_ev: string, _payload: unknown, ack: (res: unknown) => void) => {
+        ack({ ok: true, serverTimeMs: 11_000 });
+      },
+    );
+    const res = await emitAck(CLIENT_EVENTS.ROOM_READY, { ready: true });
+    expect(res.ok).toBe(true);
+    // Updated locally right on ack before any STATE_PROGRESS packet arrives
+    expect(useGameStore.getState().snapshot?.players[1]?.lobbyReady).toBe(true);
+
+    fakeSocketState.fire(SERVER_EVENTS.STATE_PROGRESS, {
+      roomCode: 'MK7P4',
+      serverTimeMs: 11_150,
+      phase: 'LOBBY',
+      phaseVersion: 4,
+      lobbyReadyById: { p2: true, p3: true },
+    });
+    expect(useGameStore.getState().snapshot?.players[2]?.lobbyReady).toBe(true);
   });
 
   it('ERROR_ACTION handles ROOM_NOT_FOUND, UNAUTHORIZED, and generic errors cleanly', () => {

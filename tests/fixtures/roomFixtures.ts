@@ -71,6 +71,11 @@ function makeBaseRoom(config: GameConfig, players: Record<string, PlayerState>, 
     phaseStartedAt: null,
     wakeBufferEndsAt: null,
     phaseEndsAt: null,
+    internalPhaseEndsAt: null,
+    pausedInternalRemainingMs: null,
+    phaseActiveElapsedMs: 0,
+    phaseActiveResumedAt: null,
+    nightTimingHistory: { KILLER: [], DOCTOR: [], POLICE: [] },
     config,
     players,
     playerOrder,
@@ -179,6 +184,9 @@ export function makeNightRoom(
   room.phaseStartedAt = nowMs;
   room.wakeBufferEndsAt = nowMs + config.wakeBufferSec * 1000;
   room.phaseEndsAt = room.wakeBufferEndsAt + config.nightActionSec * 1000;
+  room.internalPhaseEndsAt = null;
+  room.phaseActiveElapsedMs = 0;
+  room.phaseActiveResumedAt = nowMs;
   room.night = night;
 
   return room;

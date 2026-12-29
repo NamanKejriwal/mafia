@@ -12,7 +12,9 @@ import {
   type KillerGridDTO,
   type PoliceResultDTO,
   type RoomSessionData,
+  type StateProgressDTO,
 } from '@mafia/shared';
+import { applyStateProgress } from '../../packages/client/src/store/useGameStore.js';
 import { loadConfig } from '../../packages/server/src/config.js';
 import { AudioCueDispatcher } from '../../packages/server/src/services/audioCueDispatcher.js';
 import { SessionManager } from '../../packages/server/src/services/sessionManager.js';
@@ -149,6 +151,11 @@ describe('SocketGateway', () => {
     hostSocket.on(SERVER_EVENTS.STATE_SNAPSHOT, (snap: ClientGameSnapshot) => {
       hostEntry.lastSnapshot = snap;
     });
+    hostSocket.on(SERVER_EVENTS.STATE_PROGRESS, (progress: StateProgressDTO) => {
+      if (hostEntry.lastSnapshot) {
+        hostEntry.lastSnapshot = applyStateProgress(hostEntry.lastSnapshot, progress) ?? hostEntry.lastSnapshot;
+      }
+    });
     const createRes = await emitAck<RoomSessionData>(hostSocket, CLIENT_EVENTS.ROOM_CREATE, {
       displayName: 'Host',
     });
@@ -166,6 +173,11 @@ describe('SocketGateway', () => {
       };
       sock.on(SERVER_EVENTS.STATE_SNAPSHOT, (snap: ClientGameSnapshot) => {
         entry.lastSnapshot = snap;
+      });
+      sock.on(SERVER_EVENTS.STATE_PROGRESS, (progress: StateProgressDTO) => {
+        if (entry.lastSnapshot) {
+          entry.lastSnapshot = applyStateProgress(entry.lastSnapshot, progress) ?? entry.lastSnapshot;
+        }
       });
       const joinRes = await emitAck<RoomSessionData>(sock, CLIENT_EVENTS.ROOM_JOIN, {
         roomCode: hostEntry.session.roomCode,

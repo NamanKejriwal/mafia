@@ -32,7 +32,13 @@ export type JoinRoomResult =
   | { ok: false; code: ErrorCode; message: string };
 
 export type ReconnectResult =
-  | { ok: true; room: RoomState; player: PlayerState; supersededSocketId: string | null }
+  | {
+      ok: true;
+      room: RoomState;
+      player: PlayerState;
+      supersededSocketId: string | null;
+      presenceChanged: boolean;
+    }
   | { ok: false; code: ErrorCode; message: string };
 
 export interface DisconnectResult {
@@ -98,6 +104,11 @@ export class SessionManager {
       phaseStartedAt: null,
       wakeBufferEndsAt: null,
       phaseEndsAt: null,
+      internalPhaseEndsAt: null,
+      pausedInternalRemainingMs: null,
+      phaseActiveElapsedMs: 0,
+      phaseActiveResumedAt: null,
+      nightTimingHistory: { KILLER: [], DOCTOR: [], POLICE: [] },
       config: { ...DEFAULT_GAME_CONFIG },
       players: { [playerId]: host },
       playerOrder: [playerId],
@@ -189,12 +200,26 @@ export class SessionManager {
       return { ok: false, code: 'UNAUTHORIZED', message: 'Invalid session credentials' };
     }
 
+    const priorCtx = this.socketIndexMap.get(newSocketId);
+    const isSameSocketResync =
+      priorCtx !== undefined &&
+      priorCtx.roomCode === room.roomCode &&
+      priorCtx.playerId === player.id &&
+      player.activeSocketId === newSocketId &&
+      player.isConnected === true;
+
+    if (isSameSocketResync) {
+      player.lastSeenAt = this.nowFn();
+      this.roomStore.save(room);
+      return { ok: true, room, player, supersededSocketId: null, presenceChanged: false };
+    }
+
     const supersededSocketId = this.bindSocket(newSocketId, room.roomCode, player.id);
     player.isConnected = true;
     player.lastSeenAt = this.nowFn();
     this.roomStore.save(room);
 
-    return { ok: true, room, player, supersededSocketId };
+    return { ok: true, room, player, supersededSocketId, presenceChanged: true };
   }
 
   bindSocket(socketId: string, roomCode: string, playerId: string): string | null {
@@ -318,16 +343,27 @@ export class SessionManager {
     onEvict?: (room: RoomState, evictedSocketIds: string[]) => void,
   ): void {
     const expired = this.roomStore.listExpired(this.nowFn(), ttlMs);
+    if (expired.length === 0) {
+      return;
+    }
+
+    const expiredCodes = new Set<string>();
+    const evictedByRoom = new Map<string, string[]>();
     for (const room of expired) {
-      const evictedSocketIds: string[] = [];
-      for (const [socketId, ctx] of this.socketIndexMap.entries()) {
-        if (ctx.roomCode === room.roomCode) {
-          this.socketIndexMap.delete(socketId);
-          evictedSocketIds.push(socketId);
-        }
+      expiredCodes.add(room.roomCode);
+      evictedByRoom.set(room.roomCode, []);
+    }
+
+    for (const [socketId, ctx] of this.socketIndexMap.entries()) {
+      if (expiredCodes.has(ctx.roomCode)) {
+        this.socketIndexMap.delete(socketId);
+        evictedByRoom.get(ctx.roomCode)?.push(socketId);
       }
+    }
+
+    for (const room of expired) {
       this.roomStore.delete(room.roomCode);
-      onEvict?.(room, evictedSocketIds);
+      onEvict?.(room, evictedByRoom.get(room.roomCode) ?? []);
     }
   }
 }

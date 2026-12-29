@@ -108,12 +108,16 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<Bui
       root: clientDistDir,
       prefix: '/',
       cacheControl: false,
+      preCompressed: true,
       setHeaders: (res, filePath) => {
         const normalized = filePath.replace(/\\/g, '/');
         if (normalized.endsWith('/index.html')) {
           res.setHeader('Cache-Control', 'no-store');
+        } else if (normalized.endsWith('/sw.js')) {
+          res.setHeader('Cache-Control', 'no-cache');
         } else if (normalized.includes('/assets/')) {
           res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          res.setHeader('Vary', 'Accept-Encoding');
         }
       },
     });

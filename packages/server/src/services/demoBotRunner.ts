@@ -470,7 +470,9 @@ export class DemoBotRunner {
     }
 
     if (room.phase === 'POLICE_PHASE' && room.night !== null) {
-      const policeBots = this.livingBotIdsByRole(room, record, 'POLICE');
+      const policeBots = this.livingBotIdsByRole(room, record, 'POLICE').filter(
+        (id) => !Object.prototype.hasOwnProperty.call(room.night!.policeChecks, id),
+      );
       policeBots.forEach((botId, idx) => {
         const pool = room.playerOrder.filter(
           (id) => id !== botId && room.players[id]?.isAlive === true,

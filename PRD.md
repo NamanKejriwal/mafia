@@ -154,14 +154,14 @@ Priorities: **P0** = Must-have for MVP launch, **P1** = High-value MVP polish, *
 | ID | Priority | Requirement |
 |---|---|---|
 | FR-018 | P0 | Every night executes phases in strict sequence: `NIGHT_START` → `KILLER_PHASE` → `DOCTOR_PHASE` → `POLICE_PHASE` → `NIGHT_RESOLUTION`. |
-| FR-019 | P0 | **Dead roles are never skipped.** If all Doctors or all Police are eliminated, the server still plays their wake/sleep announcements and runs their full fixed `5s + 30s` cycle. |
-| FR-020 | P0 | Every role phase runs on a **single shared server clock**: a `5s` Wake/Ready buffer followed by an Action window of up to `30s` (`35s` total by default). |
-| FR-021 | P0 | During the `5s` buffer, living active-role players see a large **"Ready to Act"** button. Tapping it immediately opens their action UI; if they do not tap, their action UI auto-opens at `0s` of the buffer. All players share the same `30s → 0s` finish time. |
+| FR-019 | P0 | **Dead roles are never skipped.** If all Doctors or all Police are eliminated, the server still plays their wake/sleep announcements and runs a **randomized decoy timer** around that role's rolling average duration (clamped within `wakeBufferSec + nightActionSec`, with jitter so dead turns never have an identical length). |
+| FR-020 | P0 | Every role phase exposes a **nominal shared server deadline** (`phaseStartedAt + wakeBufferSec + nightActionSec`, `35s` by default) to sleeping/non-acting players. Internally, once all living actors of that role confirm, the server shortens only the internal timer (Killer/Doctor: `5s` wind-down; Police: `8s` read window) without broadcasting shortened `phaseEndsAt` values or room-wide snapshots to sleeping players. |
+| FR-021 | P0 | During the `5s` buffer, living active-role players see a large **"Ready to Act"** button. Tapping it immediately opens their action UI; if they do not tap, their action UI auto-opens at `0s` of the buffer. Sleeping players always see the nominal full deadline and never receive mid-phase private action broadcasts. |
 | FR-022 | P0 | **Killers:** All living Killers share a **Live Tap-Consensus Grid** showing living non-Killer players, real-time name tags of each Killer's current pick, and 4 optional 1-tap signal chips (`Police?`, `Doctor?`, `Dangerous`, `Trust me`). Tapping changes selection immediately; no free-text input exists. |
-| FR-023 | P0 | If all living Killers select the same target before `0:00`, the target locks immediately and Killer screens display *"Target locked — close your eyes and wait for audio"* while the phase finishes its fixed clock silently. |
+| FR-023 | P0 | If all living Killers select and confirm the same target before `0:00`, the target locks immediately and only living Killers transition to the `5s` post-confirm wind-down while sleeping players continue seeing the nominal phase deadline with zero network leaks. |
 | FR-024 | P0 | If the Killer action timer reaches `0:00` without unanimity, the server selects the player with the **strict maximum number of taps**. If there is a tie for max taps or zero taps, **no kill occurs**. |
-| FR-025 | P0 | **Doctors:** Every living Doctor independently selects one living player (self included; consecutive nights on the same player allowed) and confirms to lock. |
-| FR-026 | P0 | **Police:** Every living Police independently selects one living non-self player and confirms. The server immediately returns the private result (`Killer` or `Not a Killer`), which stays visible on screen until the fixed `30s` timer ends. |
+| FR-025 | P0 | **Doctors:** Every living Doctor independently selects one living player (self included; consecutive nights on the same player allowed) and confirms to lock. Once all living Doctors confirm, only living Doctors see the `5s` post-confirm wind-down. |
+| FR-026 | P0 | **Police:** Every living Police independently selects one living non-self player and confirms. The server immediately returns the private result (`Killer` or `Not a Killer`), and once all living Police confirm, keeps an `8s` post-confirm read window (`min(remainingMs, 8s)`) before transitioning—without leaking the early finish to sleeping players. |
 | FR-027 | P0 | **Simultaneous Dawn Resolution:** All submitted night actions resolve together after `POLICE_PHASE` completes. Any player selected by Killers is eliminated unless protected by at least one Doctor. |
 
 ### 6.5 Daytime, Voting, Win Check & Results
@@ -311,7 +311,7 @@ See the [review guide](docs/lobby-and-eliminations.md) for demo timers, spectato
 - No submission before `0:00` → that Police's investigation is skipped.
 
 ### 8.6 Anti-Leak & Simultaneous Resolution Rules
-- **Dead roles are never skipped:** Announcements and fixed `5s + 30s` durations run identically even when all Doctors or all Police are dead.
+- **Dead roles are never skipped:** Announcements still run identically when all Doctors or all Police are dead, using a randomized decoy duration around each role's per-room rolling average (clamped within `wakeBufferSec + nightActionSec`).
 - **Simultaneous dawn resolution:** Killer elimination, Doctor protection(s), and Police investigation(s) are evaluated simultaneously at dawn. A Doctor targeted by Killers can therefore save themselves that same night; a Police targeted by Killers still receives their investigation result before dawn announces their death (unless saved).
 
 ### 8.7 Daytime Voting & Tie Rules

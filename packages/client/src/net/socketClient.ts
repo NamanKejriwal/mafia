@@ -5,6 +5,7 @@ import {
   type AckResponse,
   type ClientToServerEvents,
   type ErrorCode,
+  type RoomReadyPayload,
   type ServerToClientEvents,
 } from '@mafia/shared';
 import { audioController } from '../audio/audioController.js';
@@ -72,15 +73,18 @@ export function formatErrorCode(code: ErrorCode, fallback?: string): string {
   }
 }
 
+export const CLIENT_SOCKET_OPTIONS = {
+  transports: ['websocket', 'polling'] as Array<'websocket' | 'polling'>,
+  tryAllTransports: true,
+  autoConnect: false,
+  reconnection: true,
+  reconnectionDelay: 500,
+  reconnectionDelayMax: 5_000,
+};
+
 function getSocket(): TypedClientSocket {
   if (!socketInstance) {
-    socketInstance = io({
-      transports: ['websocket', 'polling'],
-      autoConnect: false,
-      reconnection: true,
-      reconnectionDelay: 500,
-      reconnectionDelayMax: 5_000,
-    });
+    socketInstance = io(CLIENT_SOCKET_OPTIONS);
   }
 
   if (!listenersBound) {
@@ -122,6 +126,11 @@ function getSocket(): TypedClientSocket {
       audioController.setHostMode(snapshot.me.isHost);
     });
 
+    sock.on(SERVER_EVENTS.STATE_PROGRESS, (progress) => {
+      clockSync.recordSnapshotTime(progress.serverTimeMs);
+      useGameStore.getState().applyProgress(progress);
+    });
+
     sock.on(SERVER_EVENTS.KILLER_GRID_UPDATE, (grid) => {
       useGameStore.getState().setKillerGrid(grid);
     });
@@ -141,6 +150,7 @@ function getSocket(): TypedClientSocket {
     sock.on(SERVER_EVENTS.SESSION_SUPERSEDED, () => {
       // Do NOT clear localStorage here — the newer tab in this browser shares it.
       const store = useGameStore.getState();
+      audioController.setHostMode(false);
       store.setSuperseded(true);
       store.setConnectionState('offline');
       sock.io.opts.reconnection = false;
@@ -151,12 +161,14 @@ function getSocket(): TypedClientSocket {
       const store = useGameStore.getState();
       if (payload.code === 'ROOM_NOT_FOUND') {
         clearSession();
+        audioController.setHostMode(false);
         store.resetSession();
         store.setSessionExpired(true);
         return;
       }
       if (payload.code === 'UNAUTHORIZED') {
         clearSession();
+        audioController.setHostMode(false);
         store.resetSession();
         store.setActionError(payload.message || formatErrorCode(payload.code));
         return;
@@ -195,6 +207,9 @@ export function emitAck<E extends keyof ClientToServerEvents>(
 ): Promise<AckResponse<EventData<E>>> {
   const sock = connectSocket();
   const sentAtMs = Date.now();
+  const initialSnapshot = useGameStore.getState().snapshot;
+  const phaseVersionAtSend = initialSnapshot?.phaseVersion;
+  const serverTimeAtSend = initialSnapshot?.serverTimeMs;
 
   return new Promise<AckResponse<EventData<E>>>((resolve) => {
     let settled = false;
@@ -216,6 +231,26 @@ export function emitAck<E extends keyof ClientToServerEvents>(
       const receivedAtMs = Date.now();
       if (typeof response?.serverTimeMs === 'number') {
         clockSync.recordRttSample(sentAtMs, receivedAtMs, response.serverTimeMs);
+      }
+      if (response?.ok && phaseVersionAtSend !== undefined) {
+        if (event === CLIENT_EVENTS.ROOM_READY) {
+          useGameStore.getState().applyOwnProgressAck({
+            kind: 'ROOM_READY',
+            ready: (payload as RoomReadyPayload).ready,
+            phaseVersion: phaseVersionAtSend,
+          });
+        } else if (event === CLIENT_EVENTS.ROLE_ACK) {
+          useGameStore.getState().applyOwnProgressAck({
+            kind: 'ROLE_ACK',
+            phaseVersion: phaseVersionAtSend,
+          });
+        } else if (event === CLIENT_EVENTS.DAY_VOTE_CONFIRM) {
+          useGameStore.getState().applyOwnProgressAck({
+            kind: 'DAY_VOTE_CONFIRM',
+            phaseVersion: phaseVersionAtSend,
+            ...(serverTimeAtSend !== undefined ? { serverTimeAtSend } : {}),
+          });
+        }
       }
       resolve(response);
     };
@@ -243,10 +278,12 @@ export async function attemptAutoReconnect(): Promise<void> {
     if (!res.ok) {
       if (res.code === 'ROOM_NOT_FOUND') {
         clearSession();
+        audioController.setHostMode(false);
         useGameStore.getState().resetSession();
         useGameStore.getState().setSessionExpired(true);
       } else if (res.code === 'UNAUTHORIZED') {
         clearSession();
+        audioController.setHostMode(false);
         useGameStore.getState().resetSession();
         useGameStore.getState().setActionError(formatErrorCode(res.code, res.message));
       }

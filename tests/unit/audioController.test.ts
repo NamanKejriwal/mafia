@@ -438,10 +438,10 @@ describe('AudioController night ambient bed', () => {
       },
     });
 
-    // Non-Host cannot enable ambient
+    // Non-Host cannot enable ambient (no redundant call when already non-Host)
     controller.setHostMode(false);
     controller.setNightAmbient(true);
-    expect(ambientCalls).toEqual([{ active: false, volume: 0.85 }]);
+    expect(ambientCalls).toEqual([]);
 
     // Host enables ambient and ducks around cue playback
     controller.setHostMode(true);
@@ -452,7 +452,6 @@ describe('AudioController night ambient bed', () => {
     await flushMicrotasks();
 
     expect(ambientCalls).toEqual([
-      { active: false, volume: 0.85 },
       { active: true, volume: 0.85 },
       { active: true, volume: 0.5 },
     ]);
@@ -461,5 +460,29 @@ describe('AudioController night ambient bed', () => {
     // Switching off Host stops ambient
     controller.setHostMode(false);
     expect(ambientCalls[ambientCalls.length - 1]).toEqual({ active: false, volume: 0.5 });
+  });
+
+  it('PERF-008: skips redundant cancelSpeech on repeated non-Host snapshots and cancels on Host demotion', () => {
+    const { controller, getCancelled } = createFakeAudioDeps();
+
+    // Repeated non-Host updates must not invoke cancelSpeech()
+    controller.setHostMode(false);
+    controller.setHostMode(false);
+    controller.setHostMode(false);
+    expect(getCancelled()).toBe(0);
+
+    // Promoting to Host then demoting cancels speech once
+    controller.setHostMode(true);
+    expect(getCancelled()).toBe(0);
+    controller.setHostMode(false);
+    expect(getCancelled()).toBe(1);
+
+    // Subsequent non-Host updates remain no-ops
+    controller.setHostMode(false);
+    expect(getCancelled()).toBe(1);
+
+    // Explicit resetSeq() still cancels speech for room leave / cleanup
+    controller.resetSeq();
+    expect(getCancelled()).toBe(2);
   });
 });

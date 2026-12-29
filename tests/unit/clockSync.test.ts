@@ -1,5 +1,53 @@
-import { beforeEach, describe, expect, it } from 'vitest';
-import { ClockSync } from '../../packages/client/src/net/clockSync.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const reactMockState = vi.hoisted(() => {
+  let stateValue: unknown;
+  let stateSetCalls = 0;
+  let effectCleanup: (() => void) | undefined;
+  return {
+    reset() {
+      stateValue = undefined;
+      stateSetCalls = 0;
+      effectCleanup?.();
+      effectCleanup = undefined;
+    },
+    getValue: () => stateValue,
+    getSetCalls: () => stateSetCalls,
+    useState<T>(init: () => T): [T, (next: T) => void] {
+      if (stateValue === undefined) {
+        stateValue = init();
+      }
+      const setState = (next: T) => {
+        if (!Object.is(stateValue, next)) {
+          stateValue = next;
+          stateSetCalls += 1;
+        }
+      };
+      return [stateValue as T, setState];
+    },
+    useEffect(fn: () => void | (() => void)) {
+      effectCleanup?.();
+      const res = fn();
+      effectCleanup = typeof res === 'function' ? res : undefined;
+    },
+    cleanup() {
+      effectCleanup?.();
+      effectCleanup = undefined;
+    },
+  };
+});
+
+vi.mock('react', () => ({
+  useState: reactMockState.useState,
+  useEffect: reactMockState.useEffect,
+}));
+
+import {
+  COUNTDOWN_TICK_MS,
+  ClockSync,
+  clockSync,
+  useCountdown,
+} from '../../packages/client/src/net/clockSync.js';
 
 describe('ClockSync', () => {
   let sync: ClockSync;
@@ -65,5 +113,70 @@ describe('ClockSync', () => {
     sync.reset();
     expect(sync.getOffsetMs()).toBe(0);
     expect(sync.recordSnapshotTime(4_200, 4_000)).toBe(200);
+  });
+});
+
+describe('useCountdown (PERF-006)', () => {
+  const origWindow = globalThis.window;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(10_000);
+    clockSync.reset();
+    reactMockState.reset();
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        setInterval: globalThis.setInterval.bind(globalThis),
+        clearInterval: globalThis.clearInterval.bind(globalThis),
+      },
+    });
+  });
+
+  afterEach(() => {
+    reactMockState.cleanup();
+    vi.useRealTimers();
+    if (origWindow === undefined) {
+      delete (globalThis as { window?: unknown }).window;
+    } else {
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        value: origWindow,
+      });
+    }
+  });
+
+  it('samples every 200ms, only updates state on integer-second changes, and hits exact zero', () => {
+    expect(COUNTDOWN_TICK_MS).toBe(200);
+    const target = 15_000; // 5 seconds ahead
+
+    const initial = useCountdown(target, false);
+    expect(initial).toEqual({ remainingMs: 5_000, secondsLeft: 5 });
+    expect(reactMockState.getSetCalls()).toBe(0);
+
+    // Advance 800ms inside second 5 (4 ticks) -> still secondsLeft=5, zero state updates
+    vi.advanceTimersByTime(800);
+    expect(reactMockState.getSetCalls()).toBe(0);
+
+    // Cross into second 4 (at t=10_200..11_000) -> 1 state update
+    vi.advanceTimersByTime(200);
+    expect(reactMockState.getValue()).toBe(4);
+    expect(reactMockState.getSetCalls()).toBe(1);
+
+    // Advance remaining 4 seconds to target=15_000
+    vi.advanceTimersByTime(4_000);
+    expect(reactMockState.getValue()).toBe(0);
+    expect(reactMockState.getSetCalls()).toBe(5); // exactly 1 update per second instead of 25
+
+    const done = useCountdown(target, false);
+    expect(done).toEqual({ remainingMs: 0, secondsLeft: 0 });
+  });
+
+  it('does not start an interval when paused or target is null', () => {
+    const spy = vi.spyOn(globalThis, 'setInterval');
+    expect(useCountdown(null, false)).toEqual({ remainingMs: 0, secondsLeft: 0 });
+    expect(useCountdown(15_000, true)).toEqual({ remainingMs: 0, secondsLeft: 0 });
+    expect(spy).not.toHaveBeenCalled();
+    spy.mockRestore();
   });
 });

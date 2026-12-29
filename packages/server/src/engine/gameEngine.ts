@@ -1,3 +1,4 @@
+import { randomInt } from 'node:crypto';
 import {
   CONFIG_BOUNDS,
   DAY_ANNOUNCEMENT_MS,
@@ -5,6 +6,7 @@ import {
   KILLER_POST_CONFIRM_MS,
   NIGHT_SLEEP_MS,
   NIGHT_START_MS,
+  POLICE_POST_CONFIRM_MS,
   VOTE_RESOLUTION_MS,
   VOTE_TIE_DEFENSE_MS,
   validateGameConfig,
@@ -13,6 +15,8 @@ import {
   type AudioCueId,
   type ErrorCode,
   type KillerSelectPayload,
+  type NightRoleKey,
+  type NightTimingHistory,
   type PlayerState,
   type PoliceResultDTO,
   type PublicHistoryEntry,
@@ -31,6 +35,8 @@ export type TimerSpec =
 
 export interface EngineEffects {
   snapshotAll: boolean;
+  snapshotTo: string[];
+  progressUpdate: boolean;
   killerGridBroadcast: boolean;
   policeResultTo: { playerId: string; dto: PoliceResultDTO } | null;
   audioCues: AudioCueDTO[];
@@ -74,6 +80,8 @@ export function getAudioCueFallbackText(cueId: AudioCueId, playerName?: string):
 function emptyEffects(): EngineEffects {
   return {
     snapshotAll: false,
+    snapshotTo: [],
+    progressUpdate: false,
     killerGridBroadcast: false,
     policeResultTo: null,
     audioCues: [],
@@ -81,6 +89,106 @@ function emptyEffects(): EngineEffects {
     killersJoin: [],
     killersLeave: [],
   };
+}
+
+const MAX_TIMING_SAMPLES = 10;
+
+function createEmptyNightTimingHistory(): NightTimingHistory {
+  return {
+    KILLER: [],
+    DOCTOR: [],
+    POLICE: [],
+  };
+}
+
+function phaseToNightRole(phase: RoomState['phase']): NightRoleKey | null {
+  switch (phase) {
+    case 'KILLER_PHASE':
+      return 'KILLER';
+    case 'DOCTOR_PHASE':
+      return 'DOCTOR';
+    case 'POLICE_PHASE':
+      return 'POLICE';
+    default:
+      return null;
+  }
+}
+
+function postConfirmMsForRole(role: NightRoleKey): number {
+  switch (role) {
+    case 'KILLER':
+      return KILLER_POST_CONFIRM_MS;
+    case 'DOCTOR':
+      return DOCTOR_POST_CONFIRM_MS;
+    case 'POLICE':
+      return POLICE_POST_CONFIRM_MS;
+  }
+}
+
+export function computeDecoyDurationMs(
+  room: Readonly<RoomState>,
+  role: NightRoleKey,
+  wakeMs: number,
+  actionMs: number,
+  randomUnitFn?: () => number,
+): number {
+  const totalMs = wakeMs + actionMs;
+  const postConfirmMs = postConfirmMsForRole(role);
+  const minBoundMs = Math.min(totalMs, Math.max(wakeMs + 3_000, postConfirmMs + 3_000));
+  if (minBoundMs >= totalMs) {
+    return totalMs;
+  }
+
+  const samples = room.nightTimingHistory?.[role] ?? [];
+  let centerMs: number;
+  if (samples.length > 0) {
+    const sum = samples.reduce((acc, v) => acc + v, 0);
+    centerMs = sum / samples.length;
+  } else {
+    const fraction = role === 'KILLER' ? 0.35 : 0.25;
+    centerMs = wakeMs + Math.round(actionMs * fraction) + postConfirmMs;
+  }
+  centerMs = Math.max(minBoundMs, Math.min(totalMs, centerMs));
+
+  const jitterMs = Math.min(5_000, Math.max(2_000, Math.round(centerMs * 0.2)));
+  const low = Math.max(minBoundMs, Math.round(centerMs - jitterMs));
+  const high = Math.min(totalMs, Math.round(centerMs + jitterMs));
+  if (high <= low) {
+    return low;
+  }
+
+  if (randomUnitFn !== undefined) {
+    const unit = Math.max(0, Math.min(0.999999, randomUnitFn()));
+    return low + Math.floor(unit * (high - low + 1));
+  }
+  return randomInt(low, high + 1);
+}
+
+function recordNightRoleDuration(room: RoomState, role: NightRoleKey, nowMs: number): void {
+  const activeSegment =
+    room.phaseActiveResumedAt != null
+      ? Math.max(0, nowMs - room.phaseActiveResumedAt)
+      : room.phaseStartedAt != null
+        ? Math.max(0, nowMs - room.phaseStartedAt)
+        : 0;
+  const totalActiveMs = (room.phaseActiveElapsedMs ?? 0) + activeSegment;
+  const maxMs = (room.config.wakeBufferSec + room.config.nightActionSec) * 1000;
+  const clamped = Math.max(1_000, Math.min(maxMs, Math.round(totalActiveMs)));
+
+  if (!room.nightTimingHistory) {
+    room.nightTimingHistory = createEmptyNightTimingHistory();
+  }
+  const bucket = room.nightTimingHistory[role];
+  bucket.push(clamped);
+  if (bucket.length > MAX_TIMING_SAMPLES) {
+    bucket.splice(0, bucket.length - MAX_TIMING_SAMPLES);
+  }
+}
+
+function clearNightPhaseTiming(room: RoomState): void {
+  room.internalPhaseEndsAt = null;
+  room.phaseActiveElapsedMs = 0;
+  room.phaseActiveResumedAt = null;
 }
 
 function fail(code: ErrorCode, message: string): EngineResult {
@@ -150,6 +258,7 @@ function clearPauseState(room: RoomState): void {
   room.isPaused = false;
   room.pausedByHostDisconnect = false;
   room.pausedRemainingMs = null;
+  room.pausedInternalRemainingMs = null;
   room.pausedWakeBufferRemainingMs = null;
 }
 
@@ -175,6 +284,7 @@ function enterNightSleep(
   nowMs: number,
 ): void {
   clearPauseState(room);
+  clearNightPhaseTiming(room);
   room.phase = 'NIGHT_SLEEP';
   room.phaseVersion += 1;
   room.phaseStartedAt = nowMs;
@@ -192,6 +302,7 @@ function enterNightSleep(
 
 function enterNightStart(room: RoomState, effects: EngineEffects, nowMs: number): void {
   clearPauseState(room);
+  clearNightPhaseTiming(room);
   room.roundNumber += 1;
   room.phase = 'NIGHT_START';
   room.phaseVersion += 1;
@@ -224,10 +335,23 @@ function enterNightRolePhase(
   room.phaseStartedAt = nowMs;
   room.wakeBufferEndsAt = nowMs + wakeMs;
   room.phaseEndsAt = nowMs + totalMs;
+  room.phaseActiveElapsedMs = 0;
+  room.phaseActiveResumedAt = nowMs;
   room.updatedAt = nowMs;
 
+  const role = phaseToNightRole(phase)!;
+  const livingActors = getLivingIdsByRole(room, role);
+  let timerDurationMs: number;
+  if (livingActors.length > 0) {
+    room.internalPhaseEndsAt = null;
+    timerDurationMs = totalMs;
+  } else {
+    timerDurationMs = computeDecoyDurationMs(room, role, wakeMs, actionMs);
+    room.internalPhaseEndsAt = nowMs + timerDurationMs;
+  }
+
   emitCue(room, effects, wakeCue, nowMs);
-  effects.timerSpec = { action: 'SCHEDULE', phaseVersion: room.phaseVersion, durationMs: totalMs };
+  effects.timerSpec = { action: 'SCHEDULE', phaseVersion: room.phaseVersion, durationMs: timerDurationMs };
   effects.snapshotAll = true;
 }
 
@@ -238,6 +362,7 @@ function enterGameOver(
   nowMs: number,
 ): void {
   clearPauseState(room);
+  clearNightPhaseTiming(room);
   room.phase = 'GAME_OVER';
   room.phaseVersion += 1;
   room.winner = winner;
@@ -444,7 +569,12 @@ function runVoteResolution(room: RoomState, effects: EngineEffects, nowMs: numbe
   enterVoteResolution(room, effects, nowMs);
 }
 
-function advanceCurrentPhase(room: RoomState, effects: EngineEffects, nowMs: number): void {
+function advanceCurrentPhase(
+  room: RoomState,
+  effects: EngineEffects,
+  nowMs: number,
+  fromTimeout = false,
+): void {
   switch (room.phase) {
     case 'ROLE_REVEAL':
       enterNightStart(room, effects, nowMs);
@@ -455,6 +585,10 @@ function advanceCurrentPhase(room: RoomState, effects: EngineEffects, nowMs: num
       effects.killerGridBroadcast = true;
       return;
     case 'KILLER_PHASE':
+      if (fromTimeout && getLivingIdsByRole(room, 'KILLER').length > 0) {
+        recordNightRoleDuration(room, 'KILLER', nowMs);
+      }
+      clearNightPhaseTiming(room);
       if (room.night) {
         room.night.resolvedKillerTargetId = resolveKillerTarget(room.night);
         // Zero-retention wipe of Killer taps and Signal Chips immediately on phase exit
@@ -465,9 +599,17 @@ function advanceCurrentPhase(room: RoomState, effects: EngineEffects, nowMs: num
       enterNightSleep(room, effects, 'KILLERS_SLEEP', 'DOCTOR_PHASE', nowMs);
       return;
     case 'DOCTOR_PHASE':
+      if (fromTimeout && getLivingIdsByRole(room, 'DOCTOR').length > 0) {
+        recordNightRoleDuration(room, 'DOCTOR', nowMs);
+      }
+      clearNightPhaseTiming(room);
       enterNightSleep(room, effects, 'DOCTOR_SLEEP', 'POLICE_PHASE', nowMs);
       return;
     case 'POLICE_PHASE':
+      if (fromTimeout && getLivingIdsByRole(room, 'POLICE').length > 0) {
+        recordNightRoleDuration(room, 'POLICE', nowMs);
+      }
+      clearNightPhaseTiming(room);
       enterNightSleep(room, effects, 'POLICE_SLEEP', 'NIGHT_RESOLUTION', nowMs);
       return;
     case 'NIGHT_SLEEP': {
@@ -523,6 +665,8 @@ function resetRoomToLobby(room: RoomState, effects: EngineEffects, nowMs: number
   }
 
   clearPauseState(room);
+  clearNightPhaseTiming(room);
+  room.nightTimingHistory = createEmptyNightTimingHistory();
   room.phase = 'LOBBY';
   room.phaseVersion += 1;
   room.roundNumber = 0;
@@ -619,11 +763,13 @@ export function setLobbyReady(room: RoomState, actorId: string, ready: boolean, 
   if (!player?.isConnected) return fail('UNAUTHORIZED', 'Player is not connected');
   if (room.phase !== 'LOBBY') return fail('WRONG_PHASE', 'Ready checks are only available in the lobby');
 
-  if (player.isHost) return { ok: true, room, effects: emptyEffects() };
+  if (player.isHost || player.lobbyReady === ready) {
+    return { ok: true, room, effects: emptyEffects() };
+  }
   player.lobbyReady = ready;
   room.updatedAt = nowMs;
   const effects = emptyEffects();
-  effects.snapshotAll = true;
+  effects.progressUpdate = true;
   return { ok: true, room, effects };
 }
 
@@ -649,6 +795,8 @@ export function startGame(room: RoomState, actorId: string, nowMs: number): Engi
   const effects = emptyEffects();
 
   clearPauseState(room);
+  clearNightPhaseTiming(room);
+  room.nightTimingHistory = createEmptyNightTimingHistory();
   room.matchStartedAt = nowMs;
   room.phase = 'ROLE_REVEAL';
   room.phaseVersion += 1;
@@ -704,7 +852,7 @@ export function ackRole(room: RoomState, actorId: string, nowMs: number): Engine
   if (allAcked) {
     enterNightStart(room, effects, nowMs);
   } else {
-    effects.snapshotAll = true;
+    effects.progressUpdate = true;
   }
 
   return { ok: true, room, effects };
@@ -724,7 +872,8 @@ export function killerSelect(
   if (!actor.isAlive) return fail('PLAYER_DEAD', 'Eliminated players cannot act');
   if (actor.role !== 'KILLER') return fail('FORBIDDEN_ROLE', 'Only Killers can select a target');
   if (room.isPaused) return fail('WRONG_PHASE', 'Game is currently paused');
-  if (room.phaseEndsAt !== null && nowMs > room.phaseEndsAt) {
+  const effectiveEndsAt = room.internalPhaseEndsAt ?? room.phaseEndsAt;
+  if (effectiveEndsAt !== null && nowMs > effectiveEndsAt) {
     return fail('TIME_EXPIRED', 'Action window has expired');
   }
   if (room.night.killerLockedTargetId !== null) {
@@ -750,7 +899,8 @@ export function killerSelect(
   const effects = emptyEffects();
   if (unanimousTargetId !== null) {
     room.night.killerLockedTargetId = unanimousTargetId;
-    effects.snapshotAll = true;
+    // Notify only authorized living Killers — never broadcast to sleeping players
+    effects.snapshotTo = livingKillerIds;
   }
   // Early unanimous lock does NOT shorten the shared phase timer until all Killers confirm
   effects.killerGridBroadcast = true;
@@ -770,7 +920,8 @@ export function killerConfirm(
   if (!actor.isAlive) return fail('PLAYER_DEAD', 'Eliminated players cannot act');
   if (actor.role !== 'KILLER') return fail('FORBIDDEN_ROLE', 'Only Killers can confirm');
   if (room.isPaused) return fail('WRONG_PHASE', 'Game is currently paused');
-  if (room.phaseEndsAt !== null && nowMs > room.phaseEndsAt) {
+  const effectiveEndsAt = room.internalPhaseEndsAt ?? room.phaseEndsAt;
+  if (effectiveEndsAt !== null && nowMs > effectiveEndsAt) {
     return fail('TIME_EXPIRED', 'Action window has expired');
   }
   if (room.night.killerLockedTargetId === null) {
@@ -797,14 +948,14 @@ export function killerConfirm(
       room.phaseEndsAt !== null ? Math.max(0, room.phaseEndsAt - nowMs) : KILLER_POST_CONFIRM_MS;
     const nextDurationMs = Math.min(remainingMs, KILLER_POST_CONFIRM_MS);
     room.phaseVersion += 1;
-    room.wakeBufferEndsAt = null;
-    room.phaseEndsAt = nowMs + nextDurationMs;
+    // Keep nominal phaseEndsAt/wakeBufferEndsAt untouched for sleeping players
+    room.internalPhaseEndsAt = nowMs + nextDurationMs;
     effects.timerSpec = {
       action: 'SCHEDULE',
       phaseVersion: room.phaseVersion,
       durationMs: nextDurationMs,
     };
-    effects.snapshotAll = true;
+    effects.snapshotTo = livingKillerIds;
   }
   effects.killerGridBroadcast = true;
   return { ok: true, room, effects };
@@ -824,7 +975,8 @@ export function doctorConfirm(
   if (!actor.isAlive) return fail('PLAYER_DEAD', 'Eliminated players cannot act');
   if (actor.role !== 'DOCTOR') return fail('FORBIDDEN_ROLE', 'Only Doctors can protect players');
   if (room.isPaused) return fail('WRONG_PHASE', 'Game is currently paused');
-  if (room.phaseEndsAt !== null && nowMs > room.phaseEndsAt) {
+  const effectiveEndsAt = room.internalPhaseEndsAt ?? room.phaseEndsAt;
+  if (effectiveEndsAt !== null && nowMs > effectiveEndsAt) {
     return fail('TIME_EXPIRED', 'Action window has expired');
   }
   if (hasOwn(room.night.doctorSaves, actorId)) {
@@ -852,15 +1004,17 @@ export function doctorConfirm(
         : DOCTOR_POST_CONFIRM_MS;
     const nextDurationMs = Math.min(remainingMs, DOCTOR_POST_CONFIRM_MS);
     room.phaseVersion += 1;
-    room.wakeBufferEndsAt = null;
-    room.phaseEndsAt = nowMs + nextDurationMs;
+    // Keep nominal phaseEndsAt/wakeBufferEndsAt untouched for sleeping players
+    room.internalPhaseEndsAt = nowMs + nextDurationMs;
     effects.timerSpec = {
       action: 'SCHEDULE',
       phaseVersion: room.phaseVersion,
       durationMs: nextDurationMs,
     };
+    effects.snapshotTo = livingDoctorIds;
+  } else {
+    effects.snapshotTo = [actorId];
   }
-  effects.snapshotAll = true;
   return { ok: true, room, effects };
 }
 
@@ -878,7 +1032,8 @@ export function policeConfirm(
   if (!actor.isAlive) return fail('PLAYER_DEAD', 'Eliminated players cannot act');
   if (actor.role !== 'POLICE') return fail('FORBIDDEN_ROLE', 'Only Police can investigate players');
   if (room.isPaused) return fail('WRONG_PHASE', 'Game is currently paused');
-  if (room.phaseEndsAt !== null && nowMs > room.phaseEndsAt) {
+  const effectiveEndsAt = room.internalPhaseEndsAt ?? room.phaseEndsAt;
+  if (effectiveEndsAt !== null && nowMs > effectiveEndsAt) {
     return fail('TIME_EXPIRED', 'Action window has expired');
   }
   if (hasOwn(room.night.policeChecks, actorId)) {
@@ -895,8 +1050,30 @@ export function policeConfirm(
   room.night.policeResults[actorId] = { targetId: target.id, isKiller };
   room.updatedAt = nowMs;
 
+  const livingPoliceIds = getLivingIdsByRole(room, 'POLICE');
+  const allPoliceChecked =
+    livingPoliceIds.length > 0 &&
+    livingPoliceIds.every((id) => hasOwn(room.night!.policeChecks, id));
+
   const effects = emptyEffects();
-  effects.snapshotAll = true;
+  if (allPoliceChecked) {
+    const remainingMs =
+      room.phaseEndsAt !== null
+        ? Math.max(0, room.phaseEndsAt - nowMs)
+        : POLICE_POST_CONFIRM_MS;
+    const nextDurationMs = Math.min(remainingMs, POLICE_POST_CONFIRM_MS);
+    room.phaseVersion += 1;
+    // Keep nominal phaseEndsAt/wakeBufferEndsAt untouched for sleeping players
+    room.internalPhaseEndsAt = nowMs + nextDurationMs;
+    effects.timerSpec = {
+      action: 'SCHEDULE',
+      phaseVersion: room.phaseVersion,
+      durationMs: nextDurationMs,
+    };
+    effects.snapshotTo = livingPoliceIds;
+  } else {
+    effects.snapshotTo = [actorId];
+  }
   effects.policeResultTo = {
     playerId: actorId,
     dto: {
@@ -949,7 +1126,7 @@ export function voteConfirm(
   if (allVoted) {
     runVoteResolution(room, effects, nowMs);
   } else {
-    effects.snapshotAll = true;
+    effects.progressUpdate = true;
   }
 
   return { ok: true, room, effects };
@@ -964,7 +1141,7 @@ export function advancePhaseOnTimeout(
   if (room.isPaused || room.phaseVersion !== expectedPhaseVersion) {
     return { ok: true, room, effects };
   }
-  advanceCurrentPhase(room, effects, nowMs);
+  advanceCurrentPhase(room, effects, nowMs, true);
   return { ok: true, room, effects };
 }
 
@@ -991,10 +1168,18 @@ export function pauseGame(
     return fail('WRONG_PHASE', 'Game is already paused');
   }
 
+  if (isNightRolePhase(room.phase) && room.phaseActiveResumedAt != null) {
+    room.phaseActiveElapsedMs =
+      (room.phaseActiveElapsedMs ?? 0) + Math.max(0, nowMs - room.phaseActiveResumedAt);
+    room.phaseActiveResumedAt = null;
+  }
+
   room.isPaused = true;
   room.pausedByHostDisconnect = options?.byHostDisconnect === true;
   room.pausedRemainingMs =
     room.phaseEndsAt !== null ? Math.max(0, room.phaseEndsAt - nowMs) : null;
+  room.pausedInternalRemainingMs =
+    room.internalPhaseEndsAt != null ? Math.max(0, room.internalPhaseEndsAt - nowMs) : null;
   room.pausedWakeBufferRemainingMs =
     room.wakeBufferEndsAt !== null && room.wakeBufferEndsAt > nowMs
       ? room.wakeBufferEndsAt - nowMs
@@ -1017,6 +1202,7 @@ export function resumeGame(room: RoomState, actorId: string, nowMs: number): Eng
   }
 
   const remainingMs = room.pausedRemainingMs;
+  const internalRemainingMs = room.pausedInternalRemainingMs ?? null;
   const wakeRemainingMs = room.pausedWakeBufferRemainingMs;
 
   clearPauseState(room);
@@ -1026,13 +1212,22 @@ export function resumeGame(room: RoomState, actorId: string, nowMs: number): Eng
   const effects = emptyEffects();
   if (remainingMs !== null) {
     room.phaseEndsAt = nowMs + remainingMs;
+    room.internalPhaseEndsAt =
+      internalRemainingMs !== null ? nowMs + internalRemainingMs : null;
     room.wakeBufferEndsAt =
       wakeRemainingMs !== null
         ? nowMs + wakeRemainingMs
         : isNightRolePhase(room.phase) && room.wakeBufferEndsAt !== null
           ? nowMs
           : null;
-    effects.timerSpec = { action: 'SCHEDULE', phaseVersion: room.phaseVersion, durationMs: remainingMs };
+    if (isNightRolePhase(room.phase)) {
+      room.phaseActiveResumedAt = nowMs;
+    }
+    effects.timerSpec = {
+      action: 'SCHEDULE',
+      phaseVersion: room.phaseVersion,
+      durationMs: internalRemainingMs ?? remainingMs,
+    };
   }
   effects.snapshotAll = true;
   return { ok: true, room, effects };
@@ -1101,12 +1296,14 @@ export function kickPlayer(
     return { ok: true, room, effects };
   }
 
-  target.isAlive = false;
+  if (target.isAlive) {
+    target.isAlive = false;
+    target.eliminatedAtNight = room.roundNumber > 0 ? room.roundNumber : null;
+    target.eliminatedAtPhase = null;
+  }
   target.isConnected = false;
   target.activeSocketId = null;
   target.sessionTokenHash = '';
-  target.eliminatedAtNight = room.roundNumber > 0 ? room.roundNumber : null;
-  target.eliminatedAtPhase = null;
   room.updatedAt = nowMs;
 
   if (target.role === 'KILLER') {
@@ -1123,6 +1320,10 @@ export function kickPlayer(
     if (room.night.killerLockedTargetId === targetPlayerId) {
       room.night.killerLockedTargetId = null;
       room.night.killerConfirmedIds = [];
+      if (room.phase === 'KILLER_PHASE') {
+        room.internalPhaseEndsAt = null;
+        room.pausedInternalRemainingMs = null;
+      }
     } else if (room.night.killerConfirmedIds) {
       room.night.killerConfirmedIds = room.night.killerConfirmedIds.filter(
         (id) => id !== targetPlayerId,

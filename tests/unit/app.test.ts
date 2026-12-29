@@ -1,6 +1,7 @@
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { brotliCompressSync, brotliDecompressSync, gunzipSync, gzipSync } from 'node:zlib';
 import { afterEach, describe, expect, it } from 'vitest';
 import { loadConfig } from '../../packages/server/src/config.js';
 import {
@@ -27,8 +28,18 @@ describe('Fastify app (T3.6)', () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'mafia-client-dist-'));
     tempDirs.push(dir);
     mkdirSync(path.join(dir, 'assets'), { recursive: true });
+    mkdirSync(path.join(dir, 'audio'), { recursive: true });
+    const jsContent = 'console.log("mafia");'.repeat(20);
+    const cssContent = 'body{color:#f2ede4;background:#111110;}'.repeat(10);
     writeFileSync(path.join(dir, 'index.html'), '<!doctype html><html><body>MAFIA SPA</body></html>');
-    writeFileSync(path.join(dir, 'assets', 'app-abc123.js'), 'console.log("mafia");');
+    writeFileSync(path.join(dir, 'sw.js'), 'self.addEventListener("install", () => {});');
+    writeFileSync(path.join(dir, 'audio', 'chime_soft.mp3'), Buffer.from('0123456789abcdef'));
+    writeFileSync(path.join(dir, 'assets', 'app-abc123.js'), jsContent);
+    writeFileSync(path.join(dir, 'assets', 'app-abc123.js.br'), brotliCompressSync(Buffer.from(jsContent)));
+    writeFileSync(path.join(dir, 'assets', 'app-abc123.js.gz'), gzipSync(Buffer.from(jsContent)));
+    writeFileSync(path.join(dir, 'assets', 'app-abc123.css'), cssContent);
+    writeFileSync(path.join(dir, 'assets', 'app-abc123.css.br'), brotliCompressSync(Buffer.from(cssContent)));
+    writeFileSync(path.join(dir, 'assets', 'app-abc123.css.gz'), gzipSync(Buffer.from(cssContent)));
     return dir;
   }
 
@@ -140,6 +151,73 @@ describe('Fastify app (T3.6)', () => {
 
     const res = await server.app.inject({ method: 'GET', url: '/health' });
     expect((res.json() as { activeRooms: number }).activeRooms).toBe(0);
+  });
+
+  it('PERF-007: negotiates br, gzip, and identity for hashed assets, sets Vary/CSP, /sw.js no-cache, and leaves audio ranged/uncompressed', async () => {
+    const distDir = makeTempClientDist();
+    const config = loadConfig({ NODE_ENV: 'test', LOG_LEVEL: 'silent' });
+    const server = await buildServer({ config, clientDistDir: distDir });
+    servers.push(server);
+
+    const expectedJs = 'console.log("mafia");'.repeat(20);
+    const expectedCss = 'body{color:#f2ede4;background:#111110;}'.repeat(10);
+
+    // Brotli negotiation
+    const brRes = await server.app.inject({
+      method: 'GET',
+      url: '/assets/app-abc123.js',
+      headers: { 'accept-encoding': 'br, gzip' },
+    });
+    expect(brRes.statusCode).toBe(200);
+    expect(brRes.headers['content-encoding']).toBe('br');
+    expect(brRes.headers['vary']).toBe('Accept-Encoding');
+    expect(brRes.headers['cache-control']).toBe('public, max-age=31536000, immutable');
+    expect(String(brRes.headers['content-type'])).toContain('javascript');
+    expect(String(brRes.headers['content-security-policy'])).toContain("default-src 'self'");
+    expect(brotliDecompressSync(brRes.rawPayload).toString('utf8')).toBe(expectedJs);
+
+    // Gzip negotiation for CSS
+    const gzRes = await server.app.inject({
+      method: 'GET',
+      url: '/assets/app-abc123.css',
+      headers: { 'accept-encoding': 'gzip' },
+    });
+    expect(gzRes.statusCode).toBe(200);
+    expect(gzRes.headers['content-encoding']).toBe('gzip');
+    expect(gzRes.headers['vary']).toBe('Accept-Encoding');
+    expect(String(gzRes.headers['content-type'])).toContain('text/css');
+    expect(gunzipSync(gzRes.rawPayload).toString('utf8')).toBe(expectedCss);
+
+    // Identity fallback
+    const idRes = await server.app.inject({
+      method: 'GET',
+      url: '/assets/app-abc123.js',
+      headers: { 'accept-encoding': 'identity' },
+    });
+    expect(idRes.statusCode).toBe(200);
+    expect(idRes.headers['content-encoding']).toBeUndefined();
+    expect(idRes.headers['vary']).toBe('Accept-Encoding');
+    expect(idRes.body).toBe(expectedJs);
+
+    // /sw.js Cache-Control: no-cache and uncompressed
+    const swRes = await server.app.inject({
+      method: 'GET',
+      url: '/sw.js',
+      headers: { 'accept-encoding': 'br, gzip' },
+    });
+    expect(swRes.statusCode).toBe(200);
+    expect(swRes.headers['cache-control']).toBe('no-cache');
+    expect(swRes.headers['content-encoding']).toBeUndefined();
+
+    // Audio range request served uncompressed as 206
+    const audioRes = await server.app.inject({
+      method: 'GET',
+      url: '/audio/chime_soft.mp3',
+      headers: { 'accept-encoding': 'br, gzip', range: 'bytes=0-3' },
+    });
+    expect(audioRes.statusCode).toBe(206);
+    expect(audioRes.headers['content-encoding']).toBeUndefined();
+    expect(audioRes.body).toBe('0123');
   });
 
   it('closes cleanly after listening on an ephemeral port', async () => {

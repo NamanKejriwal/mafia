@@ -5,7 +5,7 @@ const RTT_SMOOTH_NEXT = 0.3;
 const SNAPSHOT_SMOOTH_PREV = 0.8;
 const SNAPSHOT_SMOOTH_NEXT = 0.2;
 const HARD_SNAP_THRESHOLD_MS = 5_000;
-const COUNTDOWN_TICK_MS = 200;
+export const COUNTDOWN_TICK_MS = 200;
 
 export class ClockSync {
   private offsetMs = 0;
@@ -65,13 +65,13 @@ export function useCountdown(
   targetEpochMs: number | null,
   isPaused = false,
 ): { remainingMs: number; secondsLeft: number } {
-  const [remainingMs, setRemainingMs] = useState<number>(() =>
-    clockSync.computeRemainingMs(targetEpochMs),
+  const [secondsLeft, setSecondsLeft] = useState<number>(() =>
+    clockSync.computeSecondsLeft(targetEpochMs),
   );
 
   useEffect(() => {
     const update = () => {
-      setRemainingMs(clockSync.computeRemainingMs(targetEpochMs));
+      setSecondsLeft(clockSync.computeSecondsLeft(targetEpochMs));
     };
 
     update();
@@ -84,7 +84,7 @@ export function useCountdown(
   }, [targetEpochMs, isPaused]);
 
   return {
-    remainingMs,
-    secondsLeft: remainingMs === 0 ? 0 : Math.ceil(remainingMs / 1_000),
+    remainingMs: secondsLeft * 1_000,
+    secondsLeft,
   };
 }

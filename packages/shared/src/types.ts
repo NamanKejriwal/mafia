@@ -1,4 +1,11 @@
 export type Role = 'KILLER' | 'DOCTOR' | 'POLICE' | 'VILLAGER';
+export type NightRoleKey = 'KILLER' | 'DOCTOR' | 'POLICE';
+
+export interface NightTimingHistory {
+  KILLER: number[];
+  DOCTOR: number[];
+  POLICE: number[];
+}
 export type Team = 'MAFIA' | 'CITY';
 export type GameMode = 'CLASSIC' | 'MASKED';
 export type TieBreakRule = 'RUNOFF' | 'FULL_REVOTE';
@@ -170,6 +177,11 @@ export interface RoomState {
   phaseStartedAt: number | null;
   wakeBufferEndsAt: number | null;
   phaseEndsAt: number | null;
+  internalPhaseEndsAt?: number | null;
+  pausedInternalRemainingMs?: number | null;
+  phaseActiveElapsedMs?: number;
+  phaseActiveResumedAt?: number | null;
+  nightTimingHistory?: NightTimingHistory;
   config: GameConfig;
   players: Record<string, PlayerState>;
   playerOrder: string[];
@@ -271,6 +283,17 @@ export interface ClientGameSnapshot {
   } | null;
   publicHistory: PublicHistoryEntry[];
   gameOver: GameOverSummary | null;
+}
+
+export interface StateProgressDTO {
+  roomCode: string;
+  serverTimeMs: number;
+  phase: 'LOBBY' | 'ROLE_REVEAL' | 'VOTING' | 'VOTE_TIE_ROUND';
+  phaseVersion: number;
+  lobbyReadyById?: Record<string, boolean>;
+  roleAckedById?: Record<string, boolean>;
+  voteSubmittedCount?: number;
+  voteTotalLivingCount?: number;
 }
 
 export type AckResponse<T = undefined> =
