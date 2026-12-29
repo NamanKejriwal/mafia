@@ -2,13 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertCircle, WifiOff } from 'lucide-react';
 import {
   CLIENT_EVENTS,
-  KILLER_POST_CONFIRM_MS,
   KILLER_SIGNALS,
   KILLER_SIGNAL_LABELS,
   type ClientGameSnapshot,
   type KillerSelectPayload,
   type KillerSignal,
 } from '@mafia/shared';
+import { SleepingScreen } from './SleepingScreen.js';
 import { Button } from '../components/Button.js';
 import { CountdownTimer, TimeBar } from '../components/CountdownTimer.js';
 import { PlayerCard } from '../components/PlayerCard.js';
@@ -138,7 +138,6 @@ export function KillerNightScreen({ snapshot }: KillerNightScreenProps) {
     const iHaveConfirmed = confirmedLocally || confirmedIds.includes(me.id);
     const allConfirmed = Boolean(killerGrid?.allConfirmed);
     const livingFellowKillers = fellowKillers.filter((k) => k.isAlive);
-    const totalLivingKillers = 1 + livingFellowKillers.length;
 
     const handleFinalConfirm = async () => {
       if (confirming || iHaveConfirmed) return;
@@ -156,101 +155,72 @@ export function KillerNightScreen({ snapshot }: KillerNightScreenProps) {
       }
     };
 
-    if (!allConfirmed) {
-      return (
-        <div className="flex h-full flex-col bg-[#111110]">
-          <TimeBar
-            secondsLeft={secondsLeft}
-            totalSeconds={totalActionSec}
-            accent={secondsLeft <= 8 ? 'ochre' : 'vermilion'}
-          />
-          <div className="safe-bottom flex flex-1 flex-col justify-between px-6 pt-12">
-            <div>
-              <CountdownTimer
-                secondsLeft={secondsLeft}
-                size="sm"
-                urgentThresholdSec={8}
-                isPaused={isPaused}
-              />
-              <h2 className="font-display mt-3 text-[44px] leading-[0.98] tracking-[-0.02em] text-[#f2ede4]">
-                Confirm {lockedName}?
-              </h2>
-              <p className="mt-3 max-w-[280px] text-[14px] leading-relaxed text-[#a19b91]">
-                All Killers must tap Yes to finalize the target.
-              </p>
-
-              <div className="mt-6 flex flex-wrap gap-2">
-                <span
-                  className={`rounded-[8px] border px-3 py-1.5 text-[12px] font-semibold ${
-                    iHaveConfirmed
-                      ? 'border-[#3b8c5e] bg-[#1e3126] text-[#f2ede4]'
-                      : 'border-[#3a362f] bg-[#1a1917] text-[#a19b91]'
-                  }`}
-                >
-                  You · {iHaveConfirmed ? 'Confirmed' : 'Waiting…'}
-                </span>
-                {livingFellowKillers.map((k) => {
-                  const done = confirmedIds.includes(k.id);
-                  return (
-                    <span
-                      key={k.id}
-                      className={`rounded-[8px] border px-3 py-1.5 text-[12px] font-semibold ${
-                        done
-                          ? 'border-[#3b8c5e] bg-[#1e3126] text-[#f2ede4]'
-                          : 'border-[#3a362f] bg-[#1a1917] text-[#a19b91]'
-                      }`}
-                    >
-                      {k.displayName} · {done ? 'Confirmed' : 'Waiting…'}
-                    </span>
-                  );
-                })}
-              </div>
-
-              {inlineHint && (
-                <p
-                  role="status"
-                  className="mt-4 flex items-center gap-1.5 text-[12px] font-medium text-[#c89b3c]"
-                >
-                  <AlertCircle className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                  <span>{inlineHint}</span>
-                </p>
-              )}
-            </div>
-
-            <div className="pt-6">
-              {iHaveConfirmed ? (
-                <Button type="button" variant="sage" disabled>
-                  Confirmed — waiting for teammate ({confirmedIds.length}/{totalLivingKillers})
-                </Button>
-              ) : (
-                <Button
-                  type="button"
-                  variant="vermilion"
-                  loading={confirming}
-                  onClick={() => {
-                    void handleFinalConfirm();
-                  }}
-                >
-                  Yes, confirm kill
-                </Button>
-              )}
-            </div>
-          </div>
-        </div>
-      );
-    }
+    if (iHaveConfirmed || allConfirmed) return <SleepingScreen />;
 
     return (
-      <div className="flex h-full flex-col bg-[#090909]">
-        <TimeBar secondsLeft={secondsLeft} totalSeconds={wakeBufferEndsAt === null ? KILLER_POST_CONFIRM_MS / 1000 : totalActionSec} accent="vermilion" />
-        <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
-          <CountdownTimer secondsLeft={secondsLeft} size="sm" isPaused={isPaused} />
-          <h2 className="font-display mt-3 text-[44px] leading-none tracking-[-0.02em] text-[#f2ede4]">
-            Locked on {lockedName}.
-          </h2>
-          <p className="mt-3 max-w-[260px] text-[14px] leading-relaxed text-[#a19b91]">
-            Kill confirmed — put your phone down and close your eyes.
-          </p>
+      <div className="flex h-full flex-col bg-[#111110]">
+        <TimeBar
+          secondsLeft={secondsLeft}
+          totalSeconds={totalActionSec}
+          accent={secondsLeft <= 8 ? 'ochre' : 'vermilion'}
+        />
+        <div className="safe-bottom flex flex-1 flex-col justify-between px-6 pt-12">
+          <div>
+            <CountdownTimer
+              secondsLeft={secondsLeft}
+              size="sm"
+              urgentThresholdSec={8}
+              isPaused={isPaused}
+            />
+            <h2 className="font-display mt-3 text-[44px] leading-[0.98] tracking-[-0.02em] text-[#f2ede4]">
+              Confirm {lockedName}?
+            </h2>
+            <p className="mt-3 max-w-[280px] text-[14px] leading-relaxed text-[#a19b91]">
+              All Killers must tap Yes to finalize the target.
+            </p>
+
+            <div className="mt-6 flex flex-wrap gap-2">
+              <span className="rounded-[8px] border border-[#3a362f] bg-[#1a1917] px-3 py-1.5 text-[12px] font-semibold text-[#a19b91]">
+                You · Waiting…
+              </span>
+              {livingFellowKillers.map((k) => {
+                const done = confirmedIds.includes(k.id);
+                return (
+                  <span
+                    key={k.id}
+                    className={`rounded-[8px] border px-3 py-1.5 text-[12px] font-semibold ${
+                      done
+                        ? 'border-[#3b8c5e] bg-[#1e3126] text-[#f2ede4]'
+                        : 'border-[#3a362f] bg-[#1a1917] text-[#a19b91]'
+                    }`}
+                  >
+                    {k.displayName} · {done ? 'Confirmed' : 'Waiting…'}
+                  </span>
+                );
+              })}
+            </div>
+
+            {inlineHint && (
+              <p
+                role="status"
+                className="mt-4 flex items-center gap-1.5 text-[12px] font-medium text-[#c89b3c]"
+              >
+                <AlertCircle className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                <span>{inlineHint}</span>
+              </p>
+            )}
+          </div>
+
+          <div className="pt-6">
+            <Button
+              type="button"
+              variant="vermilion"
+              loading={confirming}
+              onClick={() => void handleFinalConfirm()}
+            >
+              Yes, confirm kill
+            </Button>
+          </div>
         </div>
       </div>
     );

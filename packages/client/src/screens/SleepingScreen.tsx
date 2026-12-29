@@ -29,7 +29,7 @@ export function SleepingScreen() {
         <h1 className="font-display text-[clamp(46px,14vw,62px)] leading-[0.98] tracking-[-0.025em] text-[#868480]">
           City is <em className="block">sleeping.</em>
         </h1>
-        <p className="mx-auto mt-6 max-w-[24ch] text-[15px] leading-relaxed text-[#74736f]">
+        <p className="mx-auto mt-6 max-w-[24ch] text-[15px] leading-relaxed text-[#7c7a76]">
           Keep your eyes closed and wait for the voice.
         </p>
       </div>

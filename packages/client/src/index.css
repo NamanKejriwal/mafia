@@ -38,6 +38,11 @@
     color: var(--color-bone);
   }
 
+  button {
+    min-width: 48px;
+    min-height: 48px;
+  }
+
   button,
   a,
   input,

@@ -23,6 +23,7 @@ export function SpectatorScreen({ snapshot, elimination, onOpenHostMenu, childre
   const [watching, setWatching] = useState(defaultWatchGame(snapshot.me));
   const { title, emblem, color } = variants[elimination.kind];
   const phase = spectatorPhase(snapshot.phase);
+  const night = phase === 'Night';
   const alive = snapshot.players.filter((player) => player.isAlive).length;
   const host = snapshot.me.isHost && (
     <button type="button" onClick={onOpenHostMenu} className="flex min-h-12 items-center gap-2 px-2">
@@ -33,7 +34,7 @@ export function SpectatorScreen({ snapshot, elimination, onOpenHostMenu, childre
   if (watching) {
     return (
       <div className="flex h-full flex-col">
-        <div className="flex items-center justify-between border-b border-hairline px-5 text-sm text-stone">
+        <div className={`flex items-center justify-between border-b px-5 text-sm ${night ? 'border-[#171717] bg-sleep text-[#66645f]' : 'border-hairline text-stone'}`}>
           <button type="button" onClick={() => setWatching(false)} className="flex min-h-12 items-center gap-2">
             <ArrowLeft size={16} aria-hidden="true" /> Back to spectator screen
           </button>
@@ -46,7 +47,7 @@ export function SpectatorScreen({ snapshot, elimination, onOpenHostMenu, childre
 
   return (
     <div className="ledger-scroll flex h-full flex-col overflow-y-auto bg-canvas">
-      <header className="flex min-h-14 shrink-0 items-center justify-between border-b border-hairline px-5 text-sm text-stone">
+      <header className={`flex min-h-14 shrink-0 items-center justify-between border-b px-5 text-sm ${night ? 'border-[#171717] bg-sleep text-[#66645f]' : 'border-hairline text-stone'}`}>
         <span className="flex items-center gap-2"><Eye size={16} aria-hidden="true" /> Spectator</span>
         {host}
       </header>

@@ -74,7 +74,7 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
     const value = Number(raw);
     const { min, max } = CONFIG_BOUNDS[key];
     if (!/^\d+$/.test(raw) || value < min || value > max) return true;
-    timerPatch[key] = value;
+    if (value !== config[key]) timerPatch[key] = value;
     return false;
   });
 
@@ -114,6 +114,7 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
     if (invalidTimer) return Promise.resolve(false);
     if (pendingSave.current?.drafts === timerDrafts) return pendingSave.current.result;
     if (Object.keys(timerPatch).length === 0) {
+      if (!pendingSave.current && Object.keys(timerDrafts).length) setTimerDrafts({});
       return pendingSave.current?.result ?? Promise.resolve(true);
     }
 
@@ -523,6 +524,7 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
                             <input
                               type="text"
                               inputMode="numeric"
+                              pattern="[0-9]*"
                               aria-label={label + ' (s)'}
                               aria-invalid={invalidTimer?.key === key}
                               disabled={starting}
@@ -578,8 +580,12 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
       <footer className="safe-bottom shrink-0 border-t border-hairline bg-canvas px-5">
         <div className="flex min-h-12 items-center justify-between gap-2 text-[13px]">
           <span aria-live="polite" className="shrink-0 font-medium tabular-nums text-stone">
-            <span className={everyoneReady ? 'text-[#7dd3a2]' : 'text-bone'}>{readyCount}</span>
-            {' '}of {guests.length} ready
+            {guests.length === 0 ? 'Waiting for players' : (
+              <>
+                <span className={everyoneReady ? 'text-[#7dd3a2]' : 'text-bone'}>{readyCount}</span>
+                {' '}of {guests.length} ready
+              </>
+            )}
           </span>
           {isHost ? (
             <button

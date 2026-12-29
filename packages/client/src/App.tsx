@@ -48,6 +48,7 @@ function isActiveMatchPhase(phase: ClientGameSnapshot['phase']): boolean {
 
 export function App() {
   const snapshot = useGameStore((s) => s.snapshot);
+  const killerGrid = useGameStore((s) => s.killerGrid);
   const connectionState = useGameStore((s) => s.connectionState);
   const superseded = useGameStore((s) => s.superseded);
   const sessionExpired = useGameStore((s) => s.sessionExpired);
@@ -269,9 +270,11 @@ export function App() {
       snapshot.phase === 'NIGHT_SLEEP' ||
       snapshot.phase === 'NIGHT_RESOLUTION' ||
       (snapshot.phase === 'KILLER_PHASE' &&
-        !(snapshot.me.isAlive && snapshot.me.role === 'KILLER')) ||
+        (!(snapshot.me.isAlive && snapshot.me.role === 'KILLER') ||
+          killerGrid?.confirmedIds?.includes(snapshot.me.id) || killerGrid?.allConfirmed)) ||
       (snapshot.phase === 'DOCTOR_PHASE' &&
-        !(snapshot.me.isAlive && snapshot.me.role === 'DOCTOR')) ||
+        (!(snapshot.me.isAlive && snapshot.me.role === 'DOCTOR') ||
+          snapshot.me.hasSubmittedCurrentAction)) ||
       (snapshot.phase === 'POLICE_PHASE' &&
         !(snapshot.me.isAlive && snapshot.me.role === 'POLICE')));
 
@@ -292,7 +295,7 @@ export function App() {
             : 'bg-[#111110]'
         }`}
       >
-        {!isOnSleepingScreen && !superseded && !sessionExpired && (
+        {!isOnSleepingScreen && !(snapshot && isNightPhase(snapshot.phase)) && !superseded && !sessionExpired && (
           <ConnectionBadge state={connectionState} />
         )}
 
@@ -362,7 +365,7 @@ export function App() {
                 type="button"
                 aria-label="Dismiss error"
                 onClick={() => setActionError(null)}
-                className="tactile-press min-h-[36px] shrink-0 cursor-pointer rounded-[6px] border border-[#38342e] px-2.5 text-[12px] font-semibold text-[#f2ede4]"
+                className="tactile-press min-h-[48px] shrink-0 cursor-pointer rounded-[6px] border border-[#38342e] px-2.5 text-[12px] font-semibold text-[#f2ede4]"
               >
                 OK
               </button>

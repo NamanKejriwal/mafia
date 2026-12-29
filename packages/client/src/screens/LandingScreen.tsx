@@ -275,7 +275,7 @@ export function LandingScreen() {
               setDemoError(null);
               setDemoOpen(true);
             }}
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3 text-[12px] font-medium text-[#a19b91] transition-colors duration-150 hover:text-[#f2ede4]"
+            className="inline-flex min-h-[48px] items-center gap-1.5 rounded-full px-3 text-[12px] font-medium text-[#a19b91] transition-colors duration-150 hover:text-[#f2ede4]"
           >
             <FlaskConical className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
             <span>Demo mode (solo test with bots)</span>
@@ -308,7 +308,7 @@ export function LandingScreen() {
               type="button"
               aria-label="Close demo mode"
               onClick={() => setDemoOpen(false)}
-              className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-full text-[#a19b91] transition-colors hover:bg-[#22201d] hover:text-[#f2ede4]"
+              className="flex min-h-[48px] min-w-[48px] items-center justify-center rounded-full text-[#a19b91] transition-colors hover:bg-[#22201d] hover:text-[#f2ede4]"
             >
               <X className="h-4 w-4" strokeWidth={1.75} />
             </button>
@@ -351,13 +351,13 @@ export function LandingScreen() {
                     setDemoPasscode(e.target.value);
                     setDemoError(null);
                   }}
-                  className="min-h-[48px] w-full rounded-[10px] border border-[#2f2c27] bg-[#111110] py-2 pl-3.5 pr-12 text-[15px] text-[#f2ede4] placeholder-[#6e6a62] outline-none focus:border-[#f2ede4] disabled:opacity-45"
+                  className="min-h-[48px] w-full rounded-[10px] border border-[#2f2c27] bg-[#111110] py-2 pl-3.5 pr-14 text-[15px] text-[#f2ede4] placeholder-[#6e6a62] outline-none focus:border-[#f2ede4] disabled:opacity-45"
                 />
                 <button
                   type="button"
                   aria-label={showPasscode ? 'Hide passcode' : 'Show passcode'}
                   onClick={() => setShowPasscode((prev) => !prev)}
-                  className="absolute right-1 top-1/2 flex h-[40px] w-[40px] -translate-y-1/2 items-center justify-center rounded-lg text-[#a19b91] hover:text-[#f2ede4]"
+                  className="absolute right-1 top-1/2 flex h-[48px] w-[48px] -translate-y-1/2 items-center justify-center rounded-lg text-[#a19b91] hover:text-[#f2ede4]"
                 >
                   {showPasscode ? (
                     <EyeOff className="h-4 w-4" strokeWidth={1.75} />
@@ -397,7 +397,7 @@ export function LandingScreen() {
                     type="button"
                     disabled={demoLoading}
                     onClick={() => setDemoPlayers(count)}
-                    className={`min-h-[44px] rounded-[10px] border text-[13px] font-medium transition-colors ${
+                    className={`min-h-[48px] rounded-[10px] border text-[13px] font-medium transition-colors ${
                       demoPlayers === count
                         ? 'border-[#f2ede4] bg-[#f2ede4] text-[#111110]'
                         : 'border-[#2f2c27] bg-[#111110] text-[#a19b91]'
@@ -428,7 +428,7 @@ export function LandingScreen() {
                     type="button"
                     disabled={demoLoading}
                     onClick={() => setDemoRole(option.id)}
-                    className={`min-h-[38px] rounded-full border px-3 text-[12px] font-medium transition-colors ${
+                    className={`min-h-[48px] rounded-full border px-3 text-[12px] font-medium transition-colors ${
                       demoRole === option.id
                         ? 'border-[#d43b2c] bg-[#d43b2c] text-[#f2ede4]'
                         : 'border-[#2f2c27] bg-[#111110] text-[#a19b91]'
