@@ -171,8 +171,6 @@ export interface RoomState {
   wakeBufferEndsAt: number | null;
   phaseEndsAt: number | null;
   config: GameConfig;
-  // Only demo rooms can opt out of early completion for individually edited timers.
-  demoTimers?: { fullNight: boolean; fullVote: boolean };
   players: Record<string, PlayerState>;
   playerOrder: string[];
   night: ActiveNightState | null;

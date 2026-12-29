@@ -18,12 +18,12 @@ Open [localhost on port 3000](http://localhost:3000/). Use separate browser prof
 
 ## Lobby and rematch
 
-1. Create a room with four or more players. Confirm everyone starts in Waiting. Each person including the host taps **I am ready** on their own device. The roster and ready count update for everyone.
-2. Test speaker audio on the host. Leave one player unready. Start game stays disabled. Once all players are connected and ready and the configuration is valid, the host can start manually.
-3. Undo readiness, disconnect a player or add a player. Verify that start is blocked again. A disconnected player must reconnect and confirm again or be removed by the host.
-4. Start the match. The private role peek and acknowledgement are a separate step. After Play Again or a restart to the lobby, humans must confirm again. Demo bots start ready.
+1. Create a room. Only guests see **I am ready** and can undo it. The roster shows no Waiting label for the host. An eight-player demo starts at **7 of 7 ready**.
+2. Check the hint above **Start game**. It should show only the first blocker in this order: fewer than four players, invalid rules or timers, number of guests still needed, then speaker unlock.
+3. Test speaker audio and start. This confirms the host's readiness. Try undoing guest readiness, adding a player or disconnecting one before start. The guest must reconnect and confirm again or be removed.
+4. Role acknowledgement after starting remains separate. Play Again resets guest readiness. Bots remain ready.
 
-The authenticated `room:ready` event accepts only `{ ready: boolean }`. The server derives the player from the socket. It exposes `players[].lobbyReady` in lobby snapshots and rejects an otherwise valid `room:start` with `PLAYERS_NOT_READY` before assigning roles. Speaker unlock remains a host browser check.
+The authenticated `room:ready` event accepts only `{ ready: boolean }` for the sender. Host requests have no effect. Only guests have `players[].lobbyReady` in lobby snapshots. An otherwise valid `room:start` fails with `PLAYERS_NOT_READY` if anyone is disconnected or any guest is unready. Speaker unlock remains a host browser check.
 
 ## Demo timers
 
@@ -34,9 +34,11 @@ The authenticated `room:ready` event accepts only `{ ready: boolean }`. The serv
 | Discussion | 30–600 | 45 | 180 | 125 |
 | Voting | 15–180 | 25 | 60 | 54 |
 
-Enter the examples in Customize rules. Change the reveal mode, close the panel and refresh after saving. Check all four values. An out-of-range entry must show an error and block start. Try starting directly from the last input to check the pending save.
+Enter the examples in Customize rules. Change the reveal mode, close the panel and refresh after saving. Check all four values. An empty or out-of-range entry must show an error and block start. Try starting directly from the last input to check the pending save.
 
-In a demo, the example night has an 8-second wake buffer followed by 36 seconds of action. Confirm early as Killer or Doctor and check that the deadline holds. Submit all ballots early and check that voting still lasts 54 seconds. Repeat on the next round. Explicit night and voting settings opt out of their respective early finishes independently. Unedited demo timers and ordinary rooms retain the usual early completion rules. Host controls can still advance supported phases.
+Demo and regular rooms use the same maximum deadlines. With the example values, each night turn begins with an 8-second wake buffer and up to 36 seconds of action. Confirm early as all living Killers or Doctors. Their phase should wind down in five seconds or less without extending the deadline. Pause two seconds into a five-second wind-down and resume. The bar should show three seconds left on the five-second scale.
+
+Submit all ballots before 54 seconds and verify immediate resolution or tie handling. Repeat after changing the timers back to their defaults and after Play Again. No hidden timer overrides should remain.
 
 ## Information visible before game over
 
@@ -53,7 +55,9 @@ Check both the player list and public history. In Masked, a voted-out Killer get
 ## Spectators and final results
 
 - Compare a voted-out player, a night victim and a voted-out Classic Killer. Check that the original elimination round survives refresh and subsequent rounds.
-- Toggle **Watch Game** and return. Check discussion, read-only vote progress and the static sleeping screen. Night turns must not expose the active role. Eliminated Killers cannot access teammate selections. Eliminated hosts retain host controls.
+- Toggle **Watch Game** and return. Check discussion, read-only vote progress and the static sleeping screen. Night turns must not expose the active role. Eliminated Killers cannot access teammate selections. Eliminated hosts open Watch Game by default with Start discussion, End discussion and vote, Open revote now or Continue as appropriate. Switch to the personal view and back.
+- A newly voted-out player sees the full tally during that vote resolution. The next phase opens spectator mode unless the match ends. Earlier victims retain their chosen view.
+- At game over, have a voted-out Classic Killer leave. Their public vote verdict must remain in history. Repeat in Masked and verify that no role was added to the vote entry.
 - Leave one eliminated player on their personal view and another in Watch Game. Finish the match. Compare the winner, roster, roles and history on those devices and a surviving player's device. A decisive night kill goes directly to the summary with the last victim named.
 
 ## Review and rollout

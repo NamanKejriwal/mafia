@@ -96,7 +96,7 @@ flowchart TD
 2. **Allowlist Zero-Trust Projection:** Clients never receive raw `RoomState`. Every outbound payload is constructed from scratch by `StateProjector.projectRoomForPlayer(room, playerId)` using an explicit allowlist.
 3. **Single Shared Server Clock:** Every phase uses server-assigned UTC timestamps (`phaseStartedAt`, `wakeBufferEndsAt`, `phaseEndsAt`). Clients render countdowns purely from `phaseEndsAt - (Date.now() + clockOffsetMs)`.
 4. **Monotonic Stale-Timer Protection:** Every phase transition increments `room.phaseVersion`. Scheduled `setTimeout` callbacks capture `expectedVersion` and no-op if the room has moved on, paused, or restarted.
-5. **Fixed-Clock Leak Prevention:** `KILLER_PHASE`, `DOCTOR_PHASE`, and `POLICE_PHASE` always run their full configured `wakeBufferMs + actionDurationMs` (`5s + 30s` default), even when locked early or when all actors of that role are dead.
+5. **Night deadlines** use the configured wake buffer plus action window in every room. All living Killer or Doctor confirmations cap the remaining phase at five seconds. A null `wakeBufferEndsAt` during that wind-down survives pause and resume. Police and empty roles retain their normal deadline.
 6. **Host Isolation:** The Playing Host receives no hidden game state beyond their own assigned secret role.
 
 ---
@@ -185,8 +185,8 @@ type ErrorCode =
 | `room:reconnect` | Session token | Any | `{ roomCode, playerId, sessionToken }` | Validates token via `crypto.timingSafeEqual`; supersedes any stale socket; re-joins private socket rooms; pushes fresh `state:snapshot` (+ `killer:grid_update` / `police:result` if applicable). |
 | `room:config_update` | Host | `LOBBY` | `Partial<GameConfig>` | Updates role counts, game mode, tie-break rule, timers; broadcasts updated lobby snapshot. |
 | `room:kick` | Host | `LOBBY` or paused | `{ targetPlayerId: string }` | Removes player (cannot kick self). If in active game, marks player eliminated/removed and checks win condition `[RECOMMENDED]`. |
-| `room:ready` | Player | `LOBBY` | `{ ready: boolean }` | Set the authenticated player's flag and broadcast lobby snapshots. |
-| `room:start` | Host | `LOBBY` | `{}` | Validates config (`players >= 4`, `killers >= 1`, `killers < nonKillers`, sum ≤ total). Requires all players connected and ready. Assigns roles, transitions to `ROLE_REVEAL`. |
+| `room:ready` | Player | `LOBBY` | `{ ready: boolean }` | Set the authenticated guest's flag and broadcast lobby snapshots. Ignore host requests. |
+| `room:start` | Host | `LOBBY` | `{}` | Validates config (`players >= 4`, `killers >= 1`, `killers < nonKillers`, sum ≤ total). Requires all players connected and all guests ready. Start confirms host readiness. Assigns roles, transitions to `ROLE_REVEAL`. |
 | `room:play_again` | Host | `GAME_OVER` | `{}` | Resets roles, night state, votes, and history while keeping connected players and `GameConfig`; returns to `LOBBY`. |
 | `role:ack` | Living player | `ROLE_REVEAL` | `{}` | Marks player ready (idempotent). When all players ready, starts `NIGHT_START`. |
 | `night:killer_select` | Living Killer | `KILLER_PHASE` (active window) | `{ targetId: string, signal?: KillerSignal }` | Updates this Killer's live pick & optional chip (`POLICE_Q`, `DOCTOR_Q`, `DANGEROUS`, `TRUST_ME`; mapped to display labels in UI). Allowed to change freely until unanimous early lock or `phaseEndsAt`. Broadcasts `killer:grid_update` to `room:<code>:killers` only. |
@@ -238,8 +238,7 @@ sequenceDiagram
     S-->>P: state:snapshot (updated roster)
 
     P->>S: room:ready { ready: true }
-    H->>S: room:ready { ready: true }
-    S-->>H: state:snapshot (all ready)
+    S-->>H: state:snapshot (all guests ready)
     H->>S: room:start {}
     S->>S: validate config + crypto.randomInt Fisher-Yates shuffle
     S->>Store: persist secret roles, status: ROLE_REVEAL
@@ -515,7 +514,7 @@ export interface PublicPlayerDTO {
   isHost: boolean;
   isAlive: boolean;
   isConnected: boolean;
-  lobbyReady?: boolean;                    // LOBBY only
+  lobbyReady?: boolean;                    // Non-host players in LOBBY only
   roleAcked?: boolean;                      // populated in ROLE_REVEAL only
   revealedRole?: Role;                      // populated per GameMode or GAME_OVER
 }
@@ -666,8 +665,8 @@ Every mutating event must pass **all** checks in its row before `GameEngine` run
 | `room:join` | No | No | N/A | None | `LOBBY` | Unique name, `< maxPlayers` |
 | `room:config_update` | Yes | **Yes** | No | Any | `LOBBY` | Bounds & enum validation |
 | `room:kick` | Yes | **Yes** | No | Any | `LOBBY` / paused | Exists, `target !== self` |
-| `room:ready` | Yes | No | No | Any | `LOBBY` | Connected sender only |
-| `room:start` | Yes | **Yes** | No | Any | `LOBBY` | Everyone connected and ready, `players >= 4`, `K >= 1`, `K < nonK`, `K+D+P <= N` |
+| `room:ready` | Yes | No | No | Any | `LOBBY` | Connected guest only |
+| `room:start` | Yes | **Yes** | No | Any | `LOBBY` | Everyone connected, all guests ready, `players >= 4`, `K >= 1`, `K < nonK`, `K+D+P <= N` |
 | `role:ack` | Yes | No | Yes | Any | `ROLE_REVEAL` | Not already acked (idempotent) |
 | `night:killer_select` | Yes | No | **Yes** | `KILLER` | `KILLER_PHASE` (not locked) | Alive, `role !== 'KILLER'` |
 | `night:doctor_confirm` | Yes | No | **Yes** | `DOCTOR` | `DOCTOR_PHASE` | Alive (self & repeats allowed), not submitted |

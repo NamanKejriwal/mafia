@@ -285,6 +285,7 @@ export class SessionManager {
     if (player && (player.activeSocketId !== null || player.isConnected)) {
       player.activeSocketId = null;
       player.isConnected = false;
+      player.lobbyReady = false;
       player.lastSeenAt = this.nowFn();
       if (room) {
         this.roomStore.save(room);

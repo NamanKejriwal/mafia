@@ -37,9 +37,12 @@ function projectPublicHistoryEntry(room: Readonly<RoomState>, entry: Readonly<Pu
     eliminatedPlayerId: entry.eliminatedPlayerId,
     eliminatedPlayerName: entry.eliminatedPlayerName,
   };
-  if (entry.kind === 'DAY_VOTE' && entry.eliminatedPlayerId &&
-      isRevealedKiller(room, room.players[entry.eliminatedPlayerId])) {
-    projected.revealedRole = 'KILLER';
+  const id = entry.eliminatedPlayerId;
+  if (entry.kind === 'DAY_VOTE' && id && room.config.gameMode === 'CLASSIC') {
+    const revealed = Object.prototype.hasOwnProperty.call(room.players, id)
+      ? isRevealedKiller(room, room.players[id])
+      : room.phase === 'GAME_OVER' && entry.revealedRole === 'KILLER';
+    if (revealed) projected.revealedRole = 'KILLER';
   }
   if (entry.voteRound !== undefined) {
     projected.voteRound = entry.voteRound;
@@ -132,7 +135,7 @@ export function projectRoomForPlayer(
       isConnected: p.isConnected,
     };
 
-    if (room.phase === 'LOBBY') {
+    if (room.phase === 'LOBBY' && !p.isHost) {
       dto.lobbyReady = p.isConnected && p.lobbyReady;
     }
     if (showRoleAcked) {

@@ -44,8 +44,10 @@ export interface LobbyScreenProps {
 export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScreenProps) {
   const { roomCode, players, config, me } = snapshot;
   const isHost = me.isHost;
-  const readyCount = players.filter((p) => p.isConnected && p.lobbyReady).length;
-  const everyoneReady = readyCount === players.length && readyCount > 0;
+  const guests = players.filter((p) => !p.isHost);
+  const readyCount = guests.filter((p) => p.isConnected && p.lobbyReady).length;
+  const waitingCount = guests.length - readyCount;
+  const everyoneReady = guests.length > 0 && waitingCount === 0;
   const myReady = players.some((p) => p.id === me.id && p.isConnected && p.lobbyReady);
   const [changingReady, setChangingReady] = useState(false);
 
@@ -68,7 +70,7 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
   const timerPatch: RoomConfigUpdatePayload = {};
   const invalidTimer = timers.find(({ key }) => {
     const raw = timerDrafts[key];
-    if (!raw) return false;
+    if (raw === undefined) return false;
     const value = Number(raw);
     const { min, max } = CONFIG_BOUNDS[key];
     if (!/^\d+$/.test(raw) || value < min || value > max) return true;
@@ -86,6 +88,13 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
   const villagers =
     players.length - (config.killerCount + config.doctorCount + config.policeCount);
   const validation = validateGameConfig(players.length, config);
+  const startBlocker = (() => {
+    if (players.length < 4) return 'At least 4 players are needed.';
+    if (!validation.valid || invalidTimer) return 'Check the rules and timers.';
+    if (waitingCount) return `Waiting for ${waitingCount} player${waitingCount === 1 ? '' : 's'} to get ready.`;
+    if (!audioUnlocked) return 'Tap Test speaker audio to unlock.';
+    return null;
+  })();
   const matchesPreset =
     config.killerCount === suggested.killerCount &&
     config.doctorCount === suggested.doctorCount &&
@@ -105,7 +114,6 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
     if (invalidTimer) return Promise.resolve(false);
     if (pendingSave.current?.drafts === timerDrafts) return pendingSave.current.result;
     if (Object.keys(timerPatch).length === 0) {
-      if (Object.keys(timerDrafts).length) setTimerDrafts({});
       return pendingSave.current?.result ?? Promise.resolve(true);
     }
 
@@ -160,7 +168,7 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
   };
 
   const handleStart = async () => {
-    if (!everyoneReady || changingReady || !validation.valid || !audioUnlocked || starting) return;
+    if (startBlocker || starting) return;
     setLocalError(null);
     setActionError(null);
     setStarting(true);
@@ -292,13 +300,13 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
                       <span className="shrink-0 text-[12px] text-[#c89b3c]">You</span>
                     )}
                   </div>
-                  <div className={isHost && p.id === me.id ? 'ml-auto mr-[76px] shrink-0' : 'ml-auto shrink-0'}>
+                  <div className="ml-auto shrink-0">
                     {!p.isConnected ? (
                       <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-[#c89b3c]">
                         <WifiOff className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
                         Offline
                       </span>
-                    ) : p.lobbyReady ? (
+                    ) : p.isHost ? null : p.lobbyReady ? (
                       <span className="inline-flex items-center gap-1 text-xs font-medium text-[#7dd3a2]">
                         <Check size={15} strokeWidth={2.5} aria-hidden="true" /> Ready
                       </span>
@@ -306,25 +314,29 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
                       <span className="text-xs text-stone">Waiting</span>
                     )}
                   </div>
-                  {isHost && p.id !== me.id && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (isConfirm) {
-                          setKickConfirm(null);
-                          void handleKick(p.id);
-                        } else {
-                          setKickConfirm(p.id);
-                        }
-                      }}
-                      className={`tactile-press min-h-[48px] w-[68px] shrink-0 cursor-pointer rounded-[6px] text-[12px] font-medium ${
-                        isConfirm
-                          ? 'bg-[#d43b2c] text-[#f2ede4]'
-                          : 'text-[#a19b91] hover:bg-[#1a1917] hover:text-[#f2ede4]'
-                      }`}
-                    >
-                      {isConfirm ? 'Confirm' : 'Remove'}
-                    </button>
+                  {isHost && (
+                    <div className="w-[68px] shrink-0">
+                      {p.id !== me.id && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (isConfirm) {
+                              setKickConfirm(null);
+                              void handleKick(p.id);
+                            } else {
+                              setKickConfirm(p.id);
+                            }
+                          }}
+                          className={`tactile-press min-h-[48px] w-full cursor-pointer rounded-[6px] text-[12px] font-medium ${
+                            isConfirm
+                              ? 'bg-[#d43b2c] text-[#f2ede4]'
+                              : 'text-[#a19b91] hover:bg-[#1a1917] hover:text-[#f2ede4]'
+                          }`}
+                        >
+                          {isConfirm ? 'Confirm' : 'Remove'}
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
               );
@@ -515,7 +527,6 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
                               aria-invalid={invalidTimer?.key === key}
                               disabled={starting}
                               value={timerDrafts[key] ?? String(config[key])}
-                              placeholder={String(config[key])}
                               onChange={(event) => {
                                 const raw = event.target.value;
                                 setTimerDrafts((prev) => ({ ...prev, [key]: raw }));
@@ -568,7 +579,7 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
         <div className="flex min-h-12 items-center justify-between gap-2 text-[13px]">
           <span aria-live="polite" className="shrink-0 font-medium tabular-nums text-stone">
             <span className={everyoneReady ? 'text-[#7dd3a2]' : 'text-bone'}>{readyCount}</span>
-            {' '}of {players.length} ready
+            {' '}of {guests.length} ready
           </span>
           {isHost ? (
             <button
@@ -586,26 +597,32 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
           )}
         </div>
         <div className="grid gap-2.5">
-          <Button
-            variant={myReady ? 'outline' : 'bone'}
-            className={myReady ? 'border-[#34604a] bg-[#14251c] text-[#91dfb3] hover:bg-[#1b3125]' : ''}
-            aria-pressed={myReady}
-            disabled={starting}
-            loading={changingReady}
-            onClick={() => void toggleReady()}
-          >
-            {!changingReady && <Check size={18} strokeWidth={2.5} aria-hidden="true" />}
-            {myReady ? 'Ready · Undo' : 'I am ready'}
-          </Button>
-          {isHost && (
+          {isHost ? (
+            <>
+              {startBlocker && (
+                <p role="status" className="text-center text-xs text-stone">{startBlocker}</p>
+              )}
+              <Button
+                variant="vermilion"
+                className="disabled:border-hairline disabled:bg-surface disabled:text-stone disabled:opacity-100"
+                disabled={startBlocker !== null}
+                loading={starting}
+                onClick={() => void handleStart()}
+              >
+                Start game
+              </Button>
+            </>
+          ) : (
             <Button
-              variant="vermilion"
-              className="disabled:border-hairline disabled:bg-surface disabled:text-stone disabled:opacity-100"
-              disabled={!everyoneReady || changingReady || !validation.valid || !!invalidTimer || !audioUnlocked}
-              loading={starting}
-              onClick={() => void handleStart()}
+              variant={myReady ? 'outline' : 'bone'}
+              className={myReady ? 'border-[#34604a] bg-[#14251c] text-[#91dfb3] hover:bg-[#1b3125]' : ''}
+              aria-pressed={myReady}
+              disabled={starting}
+              loading={changingReady}
+              onClick={() => void toggleReady()}
             >
-              Start game
+              {!changingReady && <Check size={18} strokeWidth={2.5} aria-hidden="true" />}
+              {myReady ? 'Ready · Undo' : 'I am ready'}
             </Button>
           )}
         </div>

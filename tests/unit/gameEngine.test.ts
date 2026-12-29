@@ -64,7 +64,7 @@ describe('GameEngine', () => {
     expect(getAudioCueFallbackText('PLAYER_ELIMINATED_NIGHT', 'Priya')).toContain('Priya');
   });
 
-  it('keeps host-set demo deadlines through confirmations, voting and the next night', () => {
+  it('uses edited demo timers as deadlines and still completes confirmed phases early', () => {
     let now = DEFAULT_FIXTURE_NOW;
     const room = makeLobbyRoom(4);
     const host = makePlayerId(1);
@@ -75,7 +75,7 @@ describe('GameEngine', () => {
     const timers = { wakeBufferSec: 8, nightActionSec: 37, discussionSec: 77, votingSec: 41 };
     expect(updateConfig(room, host, timers, now).ok).toBe(true);
     expect(updateConfig(room, host, { gameMode: 'CLASSIC' }, now).ok).toBe(true);
-    for (const id of room.playerOrder) setLobbyReady(room, id, true, now);
+    for (const id of room.playerOrder.slice(1)) setLobbyReady(room, id, true, now);
     expect(startGame(room, host, now).ok).toBe(true);
     for (const id of room.playerOrder) ackRole(room, id, now);
 
@@ -86,6 +86,7 @@ describe('GameEngine', () => {
     };
     advance('KILLER_PHASE');
     expect(room.wakeBufferEndsAt).toBe(now + 8_000);
+    expect(room.phaseEndsAt).toBe(now + 45_000);
     const doctor = idsByRole(room, 'DOCTOR')[0]!;
     for (const id of idsByRole(room, 'KILLER')) {
       expect(killerSelect(room, id, { targetId: doctor, submit: true }, now + 9000).ok).toBe(true);
@@ -93,11 +94,12 @@ describe('GameEngine', () => {
     for (const id of idsByRole(room, 'KILLER')) {
       expect(killerConfirm(room, id, now + 10000).ok).toBe(true);
     }
-    expect(room.phaseEndsAt).toBe(now + 45_000);
+    expect(room.phaseEndsAt).toBe(now + 15_000);
     advance('NIGHT_SLEEP');
     advance('DOCTOR_PHASE');
-    expect(doctorConfirm(room, doctor, doctor, now + 9000).ok).toBe(true);
     expect(room.phaseEndsAt).toBe(now + 45_000);
+    expect(doctorConfirm(room, doctor, doctor, now + 9000).ok).toBe(true);
+    expect(room.phaseEndsAt).toBe(now + 14_000);
     advance('NIGHT_SLEEP');
     advance('POLICE_PHASE');
     expect(room.phaseEndsAt).toBe(now + 45_000);
@@ -106,17 +108,48 @@ describe('GameEngine', () => {
     advance('DISCUSSION');
     expect(room.phaseEndsAt).toBe(now + 77_000);
     advance('VOTING');
+    expect(room.phaseEndsAt).toBe(now + 41_000);
     for (const id of room.playerOrder) {
       expect(voteConfirm(room, id, 'SKIP', now + 1000).ok).toBe(true);
     }
-    expect(room.phase).toBe('VOTING');
-    expect(room.phaseEndsAt).toBe(now + 41_000);
-    advance('VOTE_RESOLUTION');
+    expect(room.phase).toBe('VOTE_RESOLUTION');
     advance('NIGHT_START');
     advance('KILLER_PHASE');
     expect(room.wakeBufferEndsAt).toBe(now + 8_000);
     expect(room.phaseEndsAt).toBe(now + 45_000);
     expect(room.config).toMatchObject(timers);
+  });
+
+  it.each(['KILLER_PHASE', 'DOCTOR_PHASE'] as const)('resumes the five-second %s wind-down', (phase) => {
+    const room = makeNightRoom(['KILLER', 'DOCTOR', 'POLICE', 'VILLAGER'], phase);
+    const host = makePlayerId(1);
+    const doctor = makePlayerId(2);
+    const now = DEFAULT_FIXTURE_NOW + 8_000;
+    if (phase === 'KILLER_PHASE') {
+      expect(killerSelect(room, host, { targetId: doctor, submit: true }, now).ok).toBe(true);
+      expect(killerConfirm(room, host, now).ok).toBe(true);
+    } else {
+      expect(doctorConfirm(room, doctor, doctor, now).ok).toBe(true);
+    }
+    expect(room.phaseEndsAt).toBe(now + 5_000);
+    expect(pauseGame(room, host, now + 2_000).ok).toBe(true);
+    expect(resumeGame(room, host, now + 20_000).ok).toBe(true);
+    expect(room.phaseEndsAt).toBe(now + 23_000);
+    expect(room.wakeBufferEndsAt).toBeNull();
+  });
+
+  it('requires a connected host but only guests need explicit readiness', () => {
+    const room = makeLobbyRoom(4);
+    const host = makePlayerId(1);
+    const now = DEFAULT_FIXTURE_NOW;
+    expect(setLobbyReady(room, host, true, now).ok).toBe(true);
+    expect(room.players[host]!.lobbyReady).toBe(false);
+    expect(startGame(room, host, now)).toMatchObject({ code: 'PLAYERS_NOT_READY' });
+    for (const id of room.playerOrder.slice(1)) setLobbyReady(room, id, true, now);
+    room.players[host]!.isConnected = false;
+    expect(startGame(room, host, now)).toMatchObject({ code: 'PLAYERS_NOT_READY' });
+    room.players[host]!.isConnected = true;
+    expect(startGame(room, host, now).ok).toBe(true);
   });
 
   it('walks a complete 8-player match from LOBBY through GAME_OVER and Play Again', () => {
@@ -133,7 +166,7 @@ describe('GameEngine', () => {
     expect(room.config.gameMode).toBe('MASKED');
 
     // Start game
-    for (const id of room.playerOrder) setLobbyReady(room, id, true, now);
+    for (const id of room.playerOrder.slice(1)) setLobbyReady(room, id, true, now);
     const started = startGame(room, hostId, now);
     expect(started.ok).toBe(true);
     if (!started.ok) return;
@@ -852,7 +885,7 @@ describe('GameEngine', () => {
     expect(ackRole(lobby, hostId, now)).toMatchObject({ ok: false, code: 'WRONG_PHASE' });
 
     // Start game -> test startGame WRONG_PHASE and dead ackRole, forceAdvance from ROLE_REVEAL
-    for (const id of lobby.playerOrder) setLobbyReady(lobby, id, true, now);
+    for (const id of lobby.playerOrder.slice(1)) setLobbyReady(lobby, id, true, now);
     expect(startGame(lobby, hostId, now).ok).toBe(true);
     expect(startGame(lobby, hostId, now)).toMatchObject({ ok: false, code: 'WRONG_PHASE' });
     expect(updateConfig(lobby, hostId, { killerCount: 1 }, now)).toMatchObject({ ok: false, code: 'WRONG_PHASE' });

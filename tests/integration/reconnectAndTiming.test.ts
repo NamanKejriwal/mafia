@@ -276,7 +276,7 @@ describe('Integration: reconnect, dead-role timing, offline killer, host auto-pa
   }
 
   async function startAndAckAll(clients: readonly TestClient[], host: TestClient): Promise<void> {
-    for (const socket of clients.map((c) => c.socket)) {
+    for (const socket of clients.filter((c) => c !== host).map((c) => c.socket)) {
       expect((await emitAck(socket, CLIENT_EVENTS.ROOM_READY, { ready: true })).ok).toBe(true);
     }
     expect((await emitAck(host.socket, CLIENT_EVENTS.ROOM_START, {})).ok).toBe(true);

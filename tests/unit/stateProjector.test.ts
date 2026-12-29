@@ -1,4 +1,4 @@
-import { voteConfirm } from '../../packages/server/src/engine/gameEngine.js';
+import { leaveRoom, voteConfirm } from '../../packages/server/src/engine/gameEngine.js';
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_FIXTURE_NOW,
@@ -15,6 +15,7 @@ import {
 } from '../../packages/server/src/projection/stateProjector.js';
 
 const FORBIDDEN_SNAPSHOT_KEYS = [
+  'isBot',
   'sessionTokenHash',
   'activeSocketId',
   'normalizedName',
@@ -137,9 +138,24 @@ describe('StateProjector', () => {
         expect(result.players[1]).not.toHaveProperty('revealedIsKiller');
         room.phase = 'GAME_OVER';
         expect(snapshot().players[1]?.revealedRole).toBe(role);
+        expect(leaveRoom(room, target, DEFAULT_FIXTURE_NOW).ok).toBe(true);
+        expect(snapshot().publicHistory.at(-1)?.revealedRole).toBe(expected);
+        expect(snapshot().gameOver?.voteHistory.at(-1)?.revealedRole).toBe(expected);
       },
     );
   }
+
+  it('does not use inherited player records as public role evidence', () => {
+    const room = makeVotingRoom(1, 'INITIAL', { playerCount: 6 });
+    Object.setPrototypeOf(room.players, {
+      inherited: { role: 'KILLER', isAlive: false, eliminatedAtPhase: 'DAY' },
+    });
+    room.publicHistory = [{
+      kind: 'DAY_VOTE', number: 1, eliminatedPlayerId: 'inherited', eliminatedPlayerName: 'Unknown',
+    }];
+    const snap = projectRoomForPlayer(room, makePlayerId(1), DEFAULT_FIXTURE_NOW);
+    expect(snap.publicHistory[0]).not.toHaveProperty('revealedRole');
+  });
 
   it('applies reveal rules strictly per GameMode and includes roleAcked only in ROLE_REVEAL', () => {
     const roles = ['KILLER', 'DOCTOR', 'POLICE', 'VILLAGER'] as const;

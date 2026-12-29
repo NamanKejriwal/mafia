@@ -3,7 +3,7 @@ import { ArrowLeft, Eye, Settings2 } from 'lucide-react';
 import type { ClientGameSnapshot } from '@mafia/shared';
 import { Button } from '../components/Button.js';
 import { Emblem } from './EliminationResult.js';
-import { type getElimination, spectatorPhase } from './spectator.js';
+import { defaultWatchGame, type getElimination, spectatorPhase } from './spectator.js';
 
 const variants = {
   candle: { title: "You didn't survive the night.", emblem: 'candle', color: '#a1b9da' },
@@ -20,7 +20,7 @@ interface Props {
 }
 
 export function SpectatorScreen({ snapshot, elimination, onOpenHostMenu, children }: Props) {
-  const [watching, setWatching] = useState(false);
+  const [watching, setWatching] = useState(defaultWatchGame(snapshot.me));
   const { title, emblem, color } = variants[elimination.kind];
   const phase = spectatorPhase(snapshot.phase);
   const alive = snapshot.players.filter((player) => player.isAlive).length;

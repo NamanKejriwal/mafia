@@ -311,8 +311,9 @@ describe('Integration: Demo Mode (passcode gate & server-side bots)', () => {
     expect(created.ok).toBe(true);
     const roomCode = created.ok ? created.data!.roomCode : '';
 
-    expect(await emitAck(host.socket, CLIENT_EVENTS.ROOM_START, {})).toMatchObject({ code: 'PLAYERS_NOT_READY' });
-    expect((await emitAck(host.socket, CLIENT_EVENTS.ROOM_READY, { ready: true })).ok).toBe(true);
+    // Bots are already ready and Start is the host's confirmation.
+    const lobby = roomStore.get(roomCode)!;
+    expect(Object.values(lobby.players).filter((p) => !p.isHost && p.lobbyReady)).toHaveLength(7);
     const started = await emitAck(host.socket, CLIENT_EVENTS.ROOM_START, {});
     expect(started.ok).toBe(true);
 

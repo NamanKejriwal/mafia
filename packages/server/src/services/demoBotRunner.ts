@@ -172,7 +172,6 @@ export class DemoBotRunner {
     room.config.killerCount = preset.killerCount;
     room.config.doctorCount = preset.doctorCount;
     room.config.policeCount = preset.policeCount;
-    room.demoTimers = { fullNight: false, fullVote: false };
     room.config.wakeBufferSec = 5;
     room.config.nightActionSec = 20;
     room.config.discussionSec = 45;

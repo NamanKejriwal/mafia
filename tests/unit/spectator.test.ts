@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { getElimination, spectatorPhase } from '../../packages/client/src/screens/spectator.js';
+import { defaultWatchGame, getElimination, spectatorPhase } from '../../packages/client/src/screens/spectator.js';
 import { projectRoomForPlayer } from '../../packages/server/src/projection/stateProjector.js';
 import { DEFAULT_FIXTURE_NOW, makeNightRoom, makePlayerId } from '../fixtures/roomFixtures.js';
 
@@ -38,6 +38,22 @@ describe('Personal spectator screens', () => {
     expect(getElimination({ ...snap, phase: 'GAME_OVER' })).toBeNull();
     expect(getElimination({ ...snap, phase: 'LOBBY' })).toBeNull();
     expect(getElimination({ ...snap, me: { ...snap.me, isAlive: true } })).toBeNull();
+  });
+
+  it('shows the current vote breakdown first, then the spectator view', () => {
+    const snap = eliminatedPlayer('KILLER', 'DAY');
+    snap.phase = 'VOTE_RESOLUTION';
+    snap.roundNumber = 1;
+    expect(getElimination(snap)).toBeNull();
+    expect(getElimination({ ...snap, phase: 'NIGHT_START' })?.kind).toBe('caught');
+    expect(getElimination({ ...snap, roundNumber: 2 })?.kind).toBe('caught');
+    expect(getElimination({ ...eliminatedPlayer('VILLAGER', 'NIGHT'), phase: 'VOTE_RESOLUTION', roundNumber: 1 })?.kind).toBe('candle');
+  });
+
+  it('opens Watch Game for an eliminated host and the personal view for guests', () => {
+    const { me } = eliminatedPlayer('VILLAGER', 'NIGHT');
+    expect(defaultWatchGame({ ...me, isHost: true })).toBe(true);
+    expect(defaultWatchGame({ ...me, isHost: false })).toBe(false);
   });
 
   it('hides which role is acting at night', () => {

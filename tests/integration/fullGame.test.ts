@@ -359,7 +359,7 @@ describe('Integration: full 8-player multi-match lifecycle (T5.2)', () => {
 
     // 2. Private role assignment & Host isolation (SRS-FR-009..012)
     resetRateLimits(server, clients);
-    for (const socket of clients.map((c) => c.socket)) {
+    for (const socket of clients.filter((c) => c !== host).map((c) => c.socket)) {
       expect((await emitAck(socket, CLIENT_EVENTS.ROOM_READY, { ready: true })).ok).toBe(true);
     }
     const startRes = await emitAck(host.socket, CLIENT_EVENTS.ROOM_START, {});
@@ -851,9 +851,9 @@ describe('Integration: full 8-player multi-match lifecycle (T5.2)', () => {
     expect(host.lastSnapshot!.gameOver).toBeNull();
     expect(clients.every((c) => c.lastSnapshot!.me.isAlive && c.lastSnapshot!.me.role === null)).toBe(true);
 
-    expect(host.lastSnapshot!.players.every((p) => p.lobbyReady === false)).toBe(true);
+    expect(host.lastSnapshot!.players.every((p) => p.isHost ? p.lobbyReady === undefined : p.lobbyReady === false)).toBe(true);
     // Start Match 2 and verify clean Night 1 Killer channel isolation
-    for (const socket of clients.map((c) => c.socket)) {
+    for (const socket of clients.filter((c) => c !== host).map((c) => c.socket)) {
       expect((await emitAck(socket, CLIENT_EVENTS.ROOM_READY, { ready: true })).ok).toBe(true);
     }
     expect((await emitAck(host.socket, CLIENT_EVENTS.ROOM_START, {})).ok).toBe(true);

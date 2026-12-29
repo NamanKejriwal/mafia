@@ -426,6 +426,10 @@ function runVoteResolution(room: RoomState, effects: EngineEffects, nowMs: numbe
       eliminated.eliminatedAtPhase = 'DAY';
       entry.eliminatedPlayerId = eliminated.id;
       entry.eliminatedPlayerName = eliminated.displayName;
+      // Preserve the public verdict if the player leaves after game over.
+      if (room.config.gameMode === 'CLASSIC' && eliminated.role === 'KILLER') {
+        entry.revealedRole = 'KILLER';
+      }
       if (eliminated.role === 'KILLER') {
         effects.killersLeave.push(eliminated.id);
       }
@@ -599,10 +603,6 @@ export function updateConfig(
   if (patch.policeCount !== undefined) room.config.policeCount = patch.policeCount;
   if (patch.gameMode !== undefined) room.config.gameMode = patch.gameMode;
   if (patch.tieBreakRule !== undefined) room.config.tieBreakRule = patch.tieBreakRule;
-  if (room.demoTimers) {
-    if (patch.nightActionSec !== undefined) room.demoTimers.fullNight = true;
-    if (patch.votingSec !== undefined) room.demoTimers.fullVote = true;
-  }
   if (patch.wakeBufferSec !== undefined) room.config.wakeBufferSec = patch.wakeBufferSec;
   if (patch.nightActionSec !== undefined) room.config.nightActionSec = patch.nightActionSec;
   if (patch.discussionSec !== undefined) room.config.discussionSec = patch.discussionSec;
@@ -619,6 +619,7 @@ export function setLobbyReady(room: RoomState, actorId: string, ready: boolean, 
   if (!player?.isConnected) return fail('UNAUTHORIZED', 'Player is not connected');
   if (room.phase !== 'LOBBY') return fail('WRONG_PHASE', 'Ready checks are only available in the lobby');
 
+  if (player.isHost) return { ok: true, room, effects: emptyEffects() };
   player.lobbyReady = ready;
   room.updatedAt = nowMs;
   const effects = emptyEffects();
@@ -639,9 +640,9 @@ export function startGame(room: RoomState, actorId: string, nowMs: number): Engi
 
   if (!room.playerOrder.every((id) => {
     const player = room.players[id];
-    return player?.isConnected && player.lobbyReady;
+    return player?.isConnected && (player.isHost || player.lobbyReady);
   })) {
-    return fail('PLAYERS_NOT_READY', 'Every player must be connected and ready to start.');
+    return fail('PLAYERS_NOT_READY', 'Everyone must be connected and all non-host players ready.');
   }
 
   const assignments = assignRoles(room.playerOrder, room.config);
@@ -791,7 +792,7 @@ export function killerConfirm(
     livingKillerIds.length > 0 && livingKillerIds.every((id) => confirmed.includes(id));
 
   const effects = emptyEffects();
-  if (isNowAllConfirmed && !wasAlreadyAllConfirmed && !room.demoTimers?.fullNight) {
+  if (isNowAllConfirmed && !wasAlreadyAllConfirmed) {
     const remainingMs =
       room.phaseEndsAt !== null ? Math.max(0, room.phaseEndsAt - nowMs) : KILLER_POST_CONFIRM_MS;
     const nextDurationMs = Math.min(remainingMs, KILLER_POST_CONFIRM_MS);
@@ -844,7 +845,7 @@ export function doctorConfirm(
     livingDoctorIds.every((id) => hasOwn(room.night!.doctorSaves, id));
 
   const effects = emptyEffects();
-  if (allDoctorsSaved && !room.demoTimers?.fullNight) {
+  if (allDoctorsSaved) {
     const remainingMs =
       room.phaseEndsAt !== null
         ? Math.max(0, room.phaseEndsAt - nowMs)
@@ -945,7 +946,7 @@ export function voteConfirm(
   const livingIds = getLivingIdsByRole(room);
   const allVoted = livingIds.every((id) => hasOwn(room.vote!.votes, id));
 
-  if (allVoted && !room.demoTimers?.fullVote) {
+  if (allVoted) {
     runVoteResolution(room, effects, nowMs);
   } else {
     effects.snapshotAll = true;
@@ -1028,7 +1029,7 @@ export function resumeGame(room: RoomState, actorId: string, nowMs: number): Eng
     room.wakeBufferEndsAt =
       wakeRemainingMs !== null
         ? nowMs + wakeRemainingMs
-        : isNightRolePhase(room.phase)
+        : isNightRolePhase(room.phase) && room.wakeBufferEndsAt !== null
           ? nowMs
           : null;
     effects.timerSpec = { action: 'SCHEDULE', phaseVersion: room.phaseVersion, durationMs: remainingMs };
@@ -1240,6 +1241,7 @@ export function leaveRoom(
     const nextHost = room.players[nextHostId];
     if (nextHost) {
       nextHost.isHost = true;
+      nextHost.lobbyReady = false;
     }
   }
 
