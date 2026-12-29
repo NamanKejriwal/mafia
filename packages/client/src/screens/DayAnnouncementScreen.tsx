@@ -1,3 +1,4 @@
+import { EliminationResult } from './EliminationResult.js';
 import { useState } from 'react';
 import { AlertCircle, Settings2 } from 'lucide-react';
 import { CLIENT_EVENTS, DAY_ANNOUNCEMENT_MS, type ClientGameSnapshot } from '@mafia/shared';
@@ -15,7 +16,7 @@ export function DayAnnouncementScreen({
   snapshot,
   onOpenHostMenu,
 }: DayAnnouncementScreenProps) {
-  const { publicHistory, roundNumber, config, me, phaseEndsAt, isPaused } = snapshot;
+  const { publicHistory, roundNumber, me, phaseEndsAt, isPaused } = snapshot;
   const { secondsLeft } = useCountdown(phaseEndsAt, isPaused);
 
   const [advancing, setAdvancing] = useState(false);
@@ -43,17 +44,6 @@ export function DayAnnouncementScreen({
     null;
 
   const victimName = outcome?.eliminatedPlayerName ?? null;
-  const revealText = (() => {
-    if (!victimName) return null;
-    if (config.gameMode === 'ROLE_REVEAL' && outcome?.revealedRole) {
-      return `Role: ${outcome.revealedRole.charAt(0)}${outcome.revealedRole.slice(1).toLowerCase()}`;
-    }
-    if (config.gameMode === 'KILLER_REVEAL' && outcome?.revealedIsKiller !== undefined) {
-      return outcome.revealedIsKiller ? 'Team check: Killer' : 'Team check: Not a killer';
-    }
-    return 'Role hidden (Classic mode)';
-  })();
-
   return (
     <div className="flex h-full flex-col justify-between bg-[#111110]">
       <TimeBar
@@ -80,17 +70,10 @@ export function DayAnnouncementScreen({
         )}
       </div>
 
-      <div className="animate-fade-up px-6">
-        <div className="border-y border-[#33302b] py-10 text-left">
-          {victimName ? (
-            <>
-              <h1 className="font-display text-[56px] leading-[0.94] tracking-[-0.02em] text-[#f2ede4]">
-                {victimName} was eliminated.
-              </h1>
-              {revealText && (
-                <p className="mt-4 text-[15px] font-medium text-[#c89b3c]">{revealText}</p>
-              )}
-            </>
+      <div className="ledger-scroll animate-fade-up min-h-0 overflow-y-auto px-6">
+        <div className="border-y border-[#33302b] py-6 text-left">
+          {victimName && outcome ? (
+            <EliminationResult outcome={outcome} mode={snapshot.config.gameMode} />
           ) : (
             <>
               <h1 className="font-display text-[52px] leading-[0.96] tracking-[-0.02em] text-[#f2ede4]">

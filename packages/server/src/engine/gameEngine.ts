@@ -426,12 +426,9 @@ function runVoteResolution(room: RoomState, effects: EngineEffects, nowMs: numbe
       eliminated.eliminatedAtPhase = 'DAY';
       entry.eliminatedPlayerId = eliminated.id;
       entry.eliminatedPlayerName = eliminated.displayName;
-      if (eliminated.role !== null) {
-        if (room.config.gameMode === 'ROLE_REVEAL') {
-          entry.revealedRole = eliminated.role;
-        } else if (room.config.gameMode === 'KILLER_REVEAL') {
-          entry.revealedIsKiller = eliminated.role === 'KILLER';
-        }
+      // Preserve the public verdict if the player leaves after game over.
+      if (room.config.gameMode === 'CLASSIC' && eliminated.role === 'KILLER') {
+        entry.revealedRole = 'KILLER';
       }
       if (eliminated.role === 'KILLER') {
         effects.killersLeave.push(eliminated.id);
@@ -552,6 +549,7 @@ function resetRoomToLobby(room: RoomState, effects: EngineEffects, nowMs: number
     p.isAlive = true;
     p.role = null;
     p.team = null;
+    p.lobbyReady = p.isBot === true;
     p.roleAcked = false;
     p.eliminatedAtNight = null;
     p.eliminatedAtPhase = null;
@@ -616,6 +614,19 @@ export function updateConfig(
   return { ok: true, room, effects };
 }
 
+export function setLobbyReady(room: RoomState, actorId: string, ready: boolean, nowMs: number): EngineResult {
+  const player = getPlayer(room, actorId);
+  if (!player?.isConnected) return fail('UNAUTHORIZED', 'Player is not connected');
+  if (room.phase !== 'LOBBY') return fail('WRONG_PHASE', 'Ready checks are only available in the lobby');
+
+  if (player.isHost) return { ok: true, room, effects: emptyEffects() };
+  player.lobbyReady = ready;
+  room.updatedAt = nowMs;
+  const effects = emptyEffects();
+  effects.snapshotAll = true;
+  return { ok: true, room, effects };
+}
+
 export function startGame(room: RoomState, actorId: string, nowMs: number): EngineResult {
   const actor = getPlayer(room, actorId);
   if (!actor) return fail('UNAUTHORIZED', 'Player not in room');
@@ -625,6 +636,13 @@ export function startGame(room: RoomState, actorId: string, nowMs: number): Engi
   const validation = validateGameConfig(room.playerOrder.length, room.config);
   if (!validation.valid) {
     return fail('INVALID_CONFIG', validation.reason);
+  }
+
+  if (!room.playerOrder.every((id) => {
+    const player = room.players[id];
+    return player?.isConnected && (player.isHost || player.lobbyReady);
+  })) {
+    return fail('PLAYERS_NOT_READY', 'Everyone must be connected and all non-host players ready.');
   }
 
   const assignments = assignRoles(room.playerOrder, room.config);
@@ -1011,7 +1029,7 @@ export function resumeGame(room: RoomState, actorId: string, nowMs: number): Eng
     room.wakeBufferEndsAt =
       wakeRemainingMs !== null
         ? nowMs + wakeRemainingMs
-        : isNightRolePhase(room.phase)
+        : isNightRolePhase(room.phase) && room.wakeBufferEndsAt !== null
           ? nowMs
           : null;
     effects.timerSpec = { action: 'SCHEDULE', phaseVersion: room.phaseVersion, durationMs: remainingMs };
@@ -1223,6 +1241,7 @@ export function leaveRoom(
     const nextHost = room.players[nextHostId];
     if (nextHost) {
       nextHost.isHost = true;
+      nextHost.lobbyReady = false;
     }
   }
 

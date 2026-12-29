@@ -157,6 +157,8 @@ export class DemoBotRunner {
         activeSocketId: null,
         role: null,
         team: null,
+        isBot: true,
+        lobbyReady: true,
         roleAcked: false,
         eliminatedAtNight: null,
         eliminatedAtPhase: null,

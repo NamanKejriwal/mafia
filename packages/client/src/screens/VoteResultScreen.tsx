@@ -1,3 +1,4 @@
+import { EliminationResult } from './EliminationResult.js';
 import { useState } from 'react';
 import { AlertCircle, Settings2 } from 'lucide-react';
 import { CLIENT_EVENTS, VOTE_RESOLUTION_MS, type ClientGameSnapshot } from '@mafia/shared';
@@ -42,17 +43,6 @@ export function VoteResultScreen({ snapshot, onOpenHostMenu }: VoteResultScreenP
 
   const eliminatedId = outcome?.eliminatedPlayerId ?? null;
   const eliminatedName = outcome?.eliminatedPlayerName ?? null;
-  const revealText = (() => {
-    if (!eliminatedName) return null;
-    if (config.gameMode === 'ROLE_REVEAL' && outcome?.revealedRole) {
-      return `Role: ${outcome.revealedRole.charAt(0)}${outcome.revealedRole.slice(1).toLowerCase()}`;
-    }
-    if (config.gameMode === 'KILLER_REVEAL' && outcome?.revealedIsKiller !== undefined) {
-      return outcome.revealedIsKiller ? 'Team check: Killer' : 'Team check: Not a killer';
-    }
-    return 'Role hidden (Classic mode)';
-  })();
-
   const playerNameById = new Map(players.map((p) => [p.id, p.displayName]));
   const tallyEntries = outcome?.voteTally
     ? Object.entries(outcome.voteTally).sort((a, b) => b[1] - a[1])
@@ -100,15 +90,8 @@ export function VoteResultScreen({ snapshot, onOpenHostMenu }: VoteResultScreenP
 
       <div className="ledger-scroll flex-1 overflow-y-auto">
         <div className="animate-fade-up border-b border-[#282622] px-6 py-8">
-          {eliminatedName ? (
-            <>
-              <h1 className="font-display text-[52px] leading-[0.94] tracking-[-0.02em] text-[#f2ede4]">
-                {eliminatedName} was voted out.
-              </h1>
-              {revealText && (
-                <p className="mt-4 text-[15px] font-medium text-[#c89b3c]">{revealText}</p>
-              )}
-            </>
+          {eliminatedName && outcome ? (
+            <EliminationResult outcome={outcome} mode={config.gameMode} />
           ) : (
             <>
               <h1 className="font-display text-[50px] leading-[0.96] tracking-[-0.02em] text-[#f2ede4]">

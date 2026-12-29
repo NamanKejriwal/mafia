@@ -82,7 +82,7 @@ This product is **not** an online remote multiplayer game. The following are exp
 - Host room creation with short alphanumeric room code (e.g., 4–6 chars) and copy/share support.
 - Player self-join via room code and unique display name (no accounts).
 - Configurable role counts (Killers, Doctors, Police; Villagers auto-calculated) with suggested presets by player count.
-- Configurable timers (discussion, voting, night defaults), game mode (Classic, Role Reveal, Killer Reveal), and vote tie-break rule (Runoff vs. Full Revote).
+- Configurable timers (discussion, voting, night defaults), game mode (Classic or Masked), and vote tie-break rule (Runoff vs. Full Revote).
 - Server-side random role assignment and private reveal with ready confirmation.
 - Pre-game Host audio permission check and test clip playback.
 - Centralized public audio announcements (Web Speech API + pre-recorded clip fallback) played on Host's connected speaker.
@@ -127,8 +127,8 @@ Priorities: **P0** = Must-have for MVP launch, **P1** = High-value MVP polish, *
 | FR-004 | P0 | Display names must be trimmed, sanitized, length-bounded (2–20 chars), and unique case-insensitively within the room. |
 | FR-005 | P0 | Host can kick a player while in `LOBBY` (and mark/remove disconnected players cleanly during gameplay via Host Controls). |
 | FR-006 | P0 | The game suggests default counts for Killers, Doctors, and Police based on current player count; the Host can override any count before starting. |
-| FR-007 | P0 | Start-game validation enforces: `4 <= totalPlayers <= 20` (**U-05**), `killers >= 1`, `killers < (totalPlayers - killers)` (prevents instant Mafia win), and `killers + doctors + police <= totalPlayers`. |
-| FR-008 | P0 | Host configures Game Mode (`Classic` default, `Role Reveal`, `Killer Reveal`), Tie-Break Rule (`Runoff` default or `Full Revote`), Discussion Timer (default `180s`), Voting Timer (default `60s`), and Night Action Timer (default `30s`, `5s` wake buffer). |
+| FR-007 | P0 | Only non-host players mark themselves ready or undo it. The ready count excludes the host. Start game confirms host readiness and requires everyone connected and every other player ready. Start-game validation enforces `4 <= totalPlayers <= 20` (**U-05**), `killers >= 1`, `killers < (totalPlayers - killers)` (prevents instant Mafia win), and `killers + doctors + police <= totalPlayers`. |
+| FR-008 | P0 | Host configures Game Mode (`Classic` default or `Masked`), Tie-Break Rule (`Runoff` default or `Full Revote`), Discussion Timer (default `180s`), Voting Timer (default `60s`), and Night Action Timer (default `30s`, `5s` wake buffer). |
 | FR-009 | P1 | Host can share the room code or a deep link pre-filling the room code parameter (`?room=ABCD`) for convenience without leaking any role data. |
 
 ### 6.2 Role Assignment & Privacy
@@ -155,7 +155,7 @@ Priorities: **P0** = Must-have for MVP launch, **P1** = High-value MVP polish, *
 |---|---|---|
 | FR-018 | P0 | Every night executes phases in strict sequence: `NIGHT_START` → `KILLER_PHASE` → `DOCTOR_PHASE` → `POLICE_PHASE` → `NIGHT_RESOLUTION`. |
 | FR-019 | P0 | **Dead roles are never skipped.** If all Doctors or all Police are eliminated, the server still plays their wake/sleep announcements and runs their full fixed `5s + 30s` cycle. |
-| FR-020 | P0 | Every role phase runs on a **single shared server clock**: a `5s` Wake/Ready buffer immediately followed by a fixed `30s` Action window (`35s` total by default). |
+| FR-020 | P0 | Every role phase runs on a **single shared server clock**: a `5s` Wake/Ready buffer followed by an Action window of up to `30s` (`35s` total by default). |
 | FR-021 | P0 | During the `5s` buffer, living active-role players see a large **"Ready to Act"** button. Tapping it immediately opens their action UI; if they do not tap, their action UI auto-opens at `0s` of the buffer. All players share the same `30s → 0s` finish time. |
 | FR-022 | P0 | **Killers:** All living Killers share a **Live Tap-Consensus Grid** showing living non-Killer players, real-time name tags of each Killer's current pick, and 4 optional 1-tap signal chips (`Police?`, `Doctor?`, `Dangerous`, `Trust me`). Tapping changes selection immediately; no free-text input exists. |
 | FR-023 | P0 | If all living Killers select the same target before `0:00`, the target locks immediately and Killer screens display *"Target locked — close your eyes and wait for audio"* while the phase finishes its fixed clock silently. |
@@ -168,12 +168,12 @@ Priorities: **P0** = Must-have for MVP launch, **P1** = High-value MVP polish, *
 
 | ID | Priority | Requirement |
 |---|---|---|
-| FR-028 | P0 | At dawn, announce the public outcome (`"Last night, <Name> was eliminated."` or `"Nobody was eliminated last night."`) and apply the configured reveal mode to any eliminated player. |
+| FR-028 | P0 | At dawn, announce the public outcome (`"Last night, <Name> was eliminated."` or `"Nobody was eliminated last night."`) without revealing the victim's role. |
 | FR-029 | P0 | Evaluate win conditions immediately after night resolution and again after every daytime elimination. |
 | FR-030 | P0 | During `DISCUSSION`, all devices display the living player list and synchronized countdown timer. Host can **Pause**, **Resume**, or **End Discussion Early**. |
 | FR-031 | P0 | During `VOTING`, every living player submits one locked private vote for any living non-self player OR **"Skip (Vote Nobody)"**. Votes remain secret until voting closes. |
-| FR-032 | P0 | When all living players have voted (or timer expires), tally votes: if `Skip` is strictly highest or tied for highest, nobody is eliminated; if a single player is strictly highest, that player is eliminated; if 2+ players tie for highest, apply the pre-configured tie rule (**Runoff among tied players only** OR **Full Revote**). A second tie results in no elimination. |
-| FR-033 | P0 | Eliminated players immediately transition to spectator view (cannot act, vote, or access secret role channels). |
+| FR-032 | P0 | When all living players have voted or the timer expires, tally votes: if `Skip` is strictly highest or tied for highest, nobody is eliminated; if a single player is strictly highest, that player is eliminated; if 2+ players tie for highest, apply the pre-configured tie rule (**Runoff among tied players only** OR **Full Revote**). A second tie results in no elimination. |
+| FR-033 | P0 | Newly voted-out players see the tally before entering spectator view. Eliminated players cannot act, vote or access secret role channels. Eliminated hosts default to Watch Game for phase controls. Watch Game follows public phases. All players see the same summary at game over. |
 | FR-034 | P0 | Upon `GAME_OVER`, reveal the winning team, all players' roles, elimination order, night-by-night outcomes (including saves and investigations), and voting rounds. **Never** display Killer tap history or signal chips. |
 | FR-035 | P1 | Provide a **"Play Again with Same Group"** action that returns all connected players to `LOBBY` preserving names and settings. |
 
@@ -279,16 +279,17 @@ All counts remain configurable by the Host before starting (minimum 4 players).
 ### 8.2 Game Modes (Reveal Rules)
 
 Selected before start and locked for the entire game:
-- **Classic Mode (default):** Eliminated players' roles stay hidden until `GAME_OVER`.
-- **Role Reveal Mode:** Eliminated player's exact role is announced publicly upon elimination.
-- **Killer Reveal Mode:** Announces only whether the eliminated player was a `Killer` or `Not a Killer`.
+- **Classic (default)** reveals a Killer when the village votes them out. All other roles stay hidden until game over.
+- **Masked** hides all roles on elimination until game over.
+
+See the [review guide](docs/lobby-and-eliminations.md) for demo timers, spectator behavior and acceptance checks.
 
 ### 8.3 Killer Coordination Rules
 - **No leadership:** No Captain, hierarchy, or rotation. All living Killers are equal.
 - **Eligible targets:** Living non-Killer players only. Killers cannot target themselves, other Killers, or eliminated players.
 - **Live Tap-Consensus Grid:** Each Killer has at most one active target selection at a time, visible immediately to all other living Killers as a name badge on that target card.
 - **1-Tap Signal Chips:** Killers may optionally toggle one silent tag attached to their pick: `Police?`, `Doctor?`, `Dangerous`, `Trust me`. Tags are cleared after the phase ends and never persisted.
-- **Early lock:** When all living Killers have tapped the **same** target, the choice locks immediately. The phase still waits out the remaining shared `30s` clock before announcing sleep.
+- **Early lock:** When all living Killers have tapped the **same** target, the choice locks immediately. Once all living Killers confirm, the phase ends after five seconds or at the original deadline, whichever comes first.
 - **Timeout resolution (`0:00`):**
   - Strictly highest tap count → that target is selected for elimination.
   - Tie for highest tap count (e.g., `1 vs 1`) → **no kill**.
@@ -418,7 +419,7 @@ The MVP is accepted when all criteria below pass on real mobile devices over mix
 - [ ] Killers see the Live Tap-Consensus Grid + 1-Tap Signal Chips (`Police?`, `Doctor?`, `Dangerous`, `Trust me`), lock early on unanimity, and resolve by strict max taps at `0:00` (tie / 0 taps = no kill).
 - [ ] Multiple Doctors act independently and can protect themselves and the same player consecutively every night.
 - [ ] Multiple Police act independently, cannot investigate themselves, and immediately see a private result readable for the remainder of the `30s` clock.
-- [ ] Dawn resolves night actions simultaneously and applies Classic, Role Reveal, or Killer Reveal accurately.
+- [ ] Dawn resolves night actions simultaneously and hides eliminated roles in both Classic and Masked.
 - [ ] Daytime voting includes **Skip (Vote Nobody)** and handles both configurable tie rules (Runoff vs. Full Revote); second tie eliminates nobody.
 - [ ] Win conditions (City: `0` Killers; Mafia: `Killers >= Non-Killers`) trigger immediately after night and day resolutions.
 - [ ] Browser refreshes by any player (including Host) recover seamlessly without leaking secrets.
@@ -476,7 +477,7 @@ The MVP is accepted when all criteria below pass on real mobile devices over mix
 - **Wake Buffer (`5s`):** Shared short grace period after a role's wake announcement so players can uncover their eyes and tap **Ready to Act** before the `30s` clock starts.
 - **Live Tap-Consensus Grid:** Shared silent targeting grid where living Killers see each other's current selections in real time without free-text chat.
 - **1-Tap Signal Chip:** Optional predefined tactical tag (`Police?`, `Doctor?`, `Dangerous`, `Trust me`) attached to a Killer's target selection.
-- **Fixed-Clock Anti-Leak:** Running every role's `5s + 30s` phase to completion regardless of early lock or dead-role status so nobody can infer identities from timing.
+- **Night deadlines** apply equally in regular and demo rooms. When all living Killers or Doctors confirm, at most five seconds remain for that role. Empty roles still run their full window.
 - **Simultaneous Dawn Resolution:** Evaluating Killer target, Doctor save(s), and Police investigation(s) together at the end of the night.
 
 ### 16.2 Recommended Technical Stack (For Architecture Phase)

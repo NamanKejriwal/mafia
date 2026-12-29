@@ -28,6 +28,10 @@ export function GameOverScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: GameOv
     return null;
   }
 
+  const lastEvent = snapshot.publicHistory.at(-1);
+  const finalVictim = gameOver.winner === 'MAFIA' && lastEvent?.kind === 'NIGHT_OUTCOME'
+    ? lastEvent.eliminatedPlayerName : null;
+
   const heading =
     gameOver.winner === 'CITY'
       ? 'City wins.'
@@ -101,6 +105,11 @@ export function GameOverScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: GameOv
           >
             {heading}
           </h1>
+          {finalVictim && (
+            <p className="mt-3 break-words text-[16px] text-[#d8d2c8]">
+              {finalVictim} was killed last night.
+            </p>
+          )}
           <p className="mt-2.5 text-[14px] text-[#a19b91]">
             {formatDuration(gameOver.durationSec)} · {gameOver.totalNights} night
             {gameOver.totalNights !== 1 ? 's' : ''} played

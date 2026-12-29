@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -26,6 +26,15 @@ import { Button } from '../components/Button.js';
 import { emitAck, formatErrorCode } from '../net/socketClient.js';
 import { useGameStore } from '../store/useGameStore.js';
 
+const timers = [
+  { key: 'wakeBufferSec', label: 'Wake buffer' },
+  { key: 'nightActionSec', label: 'Night turn' },
+  { key: 'discussionSec', label: 'Discussion' },
+  { key: 'votingSec', label: 'Voting' },
+] as const;
+type TimerKey = (typeof timers)[number]['key'];
+type TimerDrafts = Partial<Record<TimerKey, string>>;
+
 export interface LobbyScreenProps {
   snapshot: ClientGameSnapshot;
   onOpenHostMenu: () => void;
@@ -35,6 +44,12 @@ export interface LobbyScreenProps {
 export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScreenProps) {
   const { roomCode, players, config, me } = snapshot;
   const isHost = me.isHost;
+  const guests = players.filter((p) => !p.isHost);
+  const readyCount = guests.filter((p) => p.isConnected && p.lobbyReady).length;
+  const waitingCount = guests.length - readyCount;
+  const everyoneReady = guests.length > 0 && waitingCount === 0;
+  const myReady = players.some((p) => p.id === me.id && p.isConnected && p.lobbyReady);
+  const [changingReady, setChangingReady] = useState(false);
 
   const audioUnlocked = useGameStore((s) => s.audioUnlocked);
   const setAudioUnlocked = useGameStore((s) => s.setAudioUnlocked);
@@ -49,47 +64,19 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
   const [leaving, setLeaving] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
 
-  type TimerKey = 'wakeBufferSec' | 'nightActionSec' | 'discussionSec' | 'votingSec';
-  const [focusedTimer, setFocusedTimer] = useState<TimerKey | null>(null);
-  const [timerDrafts, setTimerDrafts] = useState<Record<TimerKey, string>>(() => ({
-    wakeBufferSec: String(config.wakeBufferSec),
-    nightActionSec: String(config.nightActionSec),
-    discussionSec: String(config.discussionSec),
-    votingSec: String(config.votingSec),
-  }));
-
-  useEffect(() => {
-    setTimerDrafts((prev) => ({
-      wakeBufferSec:
-        focusedTimer === 'wakeBufferSec' ? prev.wakeBufferSec : String(config.wakeBufferSec),
-      nightActionSec:
-        focusedTimer === 'nightActionSec' ? prev.nightActionSec : String(config.nightActionSec),
-      discussionSec:
-        focusedTimer === 'discussionSec' ? prev.discussionSec : String(config.discussionSec),
-      votingSec: focusedTimer === 'votingSec' ? prev.votingSec : String(config.votingSec),
-    }));
-  }, [
-    config.wakeBufferSec,
-    config.nightActionSec,
-    config.discussionSec,
-    config.votingSec,
-    focusedTimer,
-  ]);
-
-  const commitTimer = (key: TimerKey) => {
-    setFocusedTimer((curr) => (curr === key ? null : curr));
-    const parsed = Number.parseInt(timerDrafts[key], 10);
-    if (!Number.isFinite(parsed)) {
-      setTimerDrafts((prev) => ({ ...prev, [key]: String(config[key]) }));
-      return;
-    }
-    const bounds = CONFIG_BOUNDS[key];
-    const clamped = Math.max(bounds.min, Math.min(bounds.max, parsed));
-    setTimerDrafts((prev) => ({ ...prev, [key]: String(clamped) }));
-    if (clamped !== config[key]) {
-      void patchConfig({ [key]: clamped });
-    }
-  };
+  // Only edited fields override snapshots while the host types or a save is pending.
+  const [timerDrafts, setTimerDrafts] = useState<TimerDrafts>({});
+  const pendingSave = useRef<{ drafts: TimerDrafts; result: Promise<boolean> } | null>(null);
+  const timerPatch: RoomConfigUpdatePayload = {};
+  const invalidTimer = timers.find(({ key }) => {
+    const raw = timerDrafts[key];
+    if (raw === undefined) return false;
+    const value = Number(raw);
+    const { min, max } = CONFIG_BOUNDS[key];
+    if (!/^\d+$/.test(raw) || value < min || value > max) return true;
+    timerPatch[key] = value;
+    return false;
+  });
 
   useEffect(() => {
     if (!kickConfirm) return undefined;
@@ -101,6 +88,13 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
   const villagers =
     players.length - (config.killerCount + config.doctorCount + config.policeCount);
   const validation = validateGameConfig(players.length, config);
+  const startBlocker = (() => {
+    if (players.length < 4) return 'At least 4 players are needed.';
+    if (!validation.valid || invalidTimer) return 'Check the rules and timers.';
+    if (waitingCount) return `Waiting for ${waitingCount} player${waitingCount === 1 ? '' : 's'} to get ready.`;
+    if (!audioUnlocked) return 'Tap Test speaker audio to unlock.';
+    return null;
+  })();
   const matchesPreset =
     config.killerCount === suggested.killerCount &&
     config.doctorCount === suggested.doctorCount &&
@@ -113,6 +107,26 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
     if (!res.ok) {
       setLocalError(formatErrorCode(res.code, res.message));
     }
+    return res.ok;
+  };
+
+  const saveTimers = () => {
+    if (invalidTimer) return Promise.resolve(false);
+    if (pendingSave.current?.drafts === timerDrafts) return pendingSave.current.result;
+    if (Object.keys(timerPatch).length === 0) {
+      return pendingSave.current?.result ?? Promise.resolve(true);
+    }
+
+    // Blur and Start can fire on the same tap. Share the request and keep newer edits.
+    const result = patchConfig(timerPatch).then((ok) => {
+      if (pendingSave.current?.drafts === timerDrafts) {
+        pendingSave.current = null;
+        if (ok) setTimerDrafts((current) => current === timerDrafts ? {} : current);
+      }
+      return ok;
+    });
+    pendingSave.current = { drafts: timerDrafts, result };
+    return result;
   };
 
   const handleCopy = () => {
@@ -140,12 +154,26 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
     }
   };
 
+  const toggleReady = async () => {
+    if (changingReady || starting) return;
+    setChangingReady(true);
+    setLocalError(null);
+    setActionError(null);
+    try {
+      const res = await emitAck(CLIENT_EVENTS.ROOM_READY, { ready: !myReady });
+      if (!res.ok) setLocalError(formatErrorCode(res.code, res.message));
+    } finally {
+      setChangingReady(false);
+    }
+  };
+
   const handleStart = async () => {
-    if (!validation.valid || !audioUnlocked || starting) return;
+    if (startBlocker || starting) return;
     setLocalError(null);
     setActionError(null);
     setStarting(true);
     try {
+      if (!(await saveTimers())) return;
       const res = await emitAck(CLIENT_EVENTS.ROOM_START, {});
       if (!res.ok) {
         setLocalError(formatErrorCode(res.code, res.message));
@@ -271,32 +299,44 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
                     {p.id === me.id && (
                       <span className="shrink-0 text-[12px] text-[#c89b3c]">You</span>
                     )}
-                    {!p.isConnected && (
+                  </div>
+                  <div className="ml-auto shrink-0">
+                    {!p.isConnected ? (
                       <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-[#c89b3c]">
                         <WifiOff className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
-                        offline
+                        Offline
                       </span>
+                    ) : p.isHost ? null : p.lobbyReady ? (
+                      <span className="inline-flex items-center gap-1 text-xs font-medium text-[#7dd3a2]">
+                        <Check size={15} strokeWidth={2.5} aria-hidden="true" /> Ready
+                      </span>
+                    ) : (
+                      <span className="text-xs text-stone">Waiting</span>
                     )}
                   </div>
-                  {isHost && p.id !== me.id && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (isConfirm) {
-                          setKickConfirm(null);
-                          void handleKick(p.id);
-                        } else {
-                          setKickConfirm(p.id);
-                        }
-                      }}
-                      className={`tactile-press min-h-[48px] shrink-0 cursor-pointer rounded-[6px] px-3 text-[12px] font-medium ${
-                        isConfirm
-                          ? 'bg-[#d43b2c] text-[#f2ede4]'
-                          : 'text-[#a19b91] hover:bg-[#1a1917] hover:text-[#f2ede4]'
-                      }`}
-                    >
-                      {isConfirm ? 'Confirm' : 'Remove'}
-                    </button>
+                  {isHost && (
+                    <div className="w-[68px] shrink-0">
+                      {p.id !== me.id && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (isConfirm) {
+                              setKickConfirm(null);
+                              void handleKick(p.id);
+                            } else {
+                              setKickConfirm(p.id);
+                            }
+                          }}
+                          className={`tactile-press min-h-[48px] w-full cursor-pointer rounded-[6px] text-[12px] font-medium ${
+                            isConfirm
+                              ? 'bg-[#d43b2c] text-[#f2ede4]'
+                              : 'text-[#a19b91] hover:bg-[#1a1917] hover:text-[#f2ede4]'
+                          }`}
+                        >
+                          {isConfirm ? 'Confirm' : 'Remove'}
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
               );
@@ -325,10 +365,8 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
                 </p>
                 <p className="mt-1 text-[12px] text-[#6e6a62]">
                   {config.gameMode === 'CLASSIC'
-                    ? 'Classic mode (roles hidden)'
-                    : config.gameMode === 'ROLE_REVEAL'
-                      ? 'Full role reveal on death'
-                      : 'Killer / Not Killer reveal'}{' '}
+                    ? 'Classic (only voted-out Killers revealed)'
+                    : 'Masked (roles hidden until game over)'}{' '}
                   · {config.tieBreakRule === 'RUNOFF' ? 'Tie runoff' : 'Full revote'} · Night{' '}
                   {config.nightActionSec}s / Day {config.discussionSec}s / Vote {config.votingSec}s
                 </p>
@@ -406,17 +444,17 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
                   <div className="mt-4 space-y-4 border-t border-[#282622] pt-4">
                     <div>
                       <p className="mb-1.5 text-[12px] text-[#a19b91]">Reveal on elimination</p>
-                      <div className="grid grid-cols-3 gap-1.5">
+                      <div className="grid grid-cols-2 gap-1.5">
                         {(
                           [
                             ['CLASSIC', 'Classic'],
-                            ['ROLE_REVEAL', 'Full role'],
-                            ['KILLER_REVEAL', 'Killer?'],
+                            ['MASKED', 'Masked'],
                           ] as ReadonlyArray<readonly [GameMode, string]>
                         ).map(([id, lbl]) => (
                           <button
                             key={id}
                             type="button"
+                            aria-pressed={config.gameMode === id}
                             onClick={() => {
                               void patchConfig({ gameMode: id });
                             }}
@@ -430,6 +468,11 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
                           </button>
                         ))}
                       </div>
+                      <p aria-live="polite" className="mt-2 text-[12px] leading-4 text-[#a19b91]">
+                        {config.gameMode === 'MASKED'
+                          ? 'All roles stay hidden until game over.'
+                          : 'Only voted-out Killers are revealed.'}
+                      </p>
                     </div>
 
                     <div>
@@ -461,61 +504,41 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-2 pt-1">
-                      {(
-                        [
-                          {
-                            key: 'wakeBufferSec',
-                            label: 'Wake buffer (s)',
-                            val: config.wakeBufferSec,
-                            bounds: CONFIG_BOUNDS.wakeBufferSec,
-                          },
-                          {
-                            key: 'nightActionSec',
-                            label: 'Night turn (s)',
-                            val: config.nightActionSec,
-                            bounds: CONFIG_BOUNDS.nightActionSec,
-                          },
-                          {
-                            key: 'discussionSec',
-                            label: 'Discussion (s)',
-                            val: config.discussionSec,
-                            bounds: CONFIG_BOUNDS.discussionSec,
-                          },
-                          {
-                            key: 'votingSec',
-                            label: 'Voting (s)',
-                            val: config.votingSec,
-                            bounds: CONFIG_BOUNDS.votingSec,
-                          },
-                        ] as const
-                      ).map((t) => (
-                        <label
-                          key={t.key}
-                          className="rounded-[8px] border border-[#2f2c27] bg-[#1a1917] p-2.5 text-center"
-                        >
-                          <span className="block text-[11px] text-[#a19b91]">{t.label}</span>
-                          <input
-                            type="number"
-                            inputMode="numeric"
-                            min={t.bounds.min}
-                            max={t.bounds.max}
-                            value={timerDrafts[t.key]}
-                            onFocus={() => setFocusedTimer(t.key)}
-                            onChange={(e) => {
-                              const raw = e.target.value;
-                              setTimerDrafts((prev) => ({ ...prev, [t.key]: raw }));
-                            }}
-                            onBlur={() => commitTimer(t.key)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') {
-                                e.currentTarget.blur();
-                              }
-                            }}
-                            className="font-mono tabular-nums mt-0.5 min-h-[36px] w-full bg-transparent text-center text-[16px] font-medium text-[#f2ede4] outline-none"
-                          />
-                        </label>
-                      ))}
+                    <div
+                      className="grid grid-cols-2 gap-2 pt-1"
+                      onBlur={(event) => {
+                        if (!event.currentTarget.contains(event.relatedTarget)) void saveTimers();
+                      }}
+                    >
+                      {timers.map(({ key, label }) => {
+                        const { min, max } = CONFIG_BOUNDS[key];
+                        return (
+                          <label
+                            key={key}
+                            className="rounded-[8px] border border-[#2f2c27] bg-[#1a1917] p-2.5 text-center"
+                          >
+                            <span className="block text-[11px] text-[#a19b91]">
+                              {label} ({min}–{max}s)
+                            </span>
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              aria-label={label + ' (s)'}
+                              aria-invalid={invalidTimer?.key === key}
+                              disabled={starting}
+                              value={timerDrafts[key] ?? String(config[key])}
+                              onChange={(event) => {
+                                const raw = event.target.value;
+                                setTimerDrafts((prev) => ({ ...prev, [key]: raw }));
+                              }}
+                              onKeyDown={(event) => {
+                                if (event.key === 'Enter') event.currentTarget.blur();
+                              }}
+                              className="font-mono tabular-nums mt-0.5 min-h-[48px] w-full bg-transparent text-center text-[16px] font-medium text-[#f2ede4] aria-invalid:text-[#ef8d82]"
+                            />
+                          </label>
+                        );
+                      })}
                     </div>
                   </div>
                 </div>
@@ -524,31 +547,11 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
           )}
         </section>
 
-        {/* Mandatory Speaker Test (Host Only) */}
-        {isHost && (
-          <button
-            type="button"
-            onClick={() => {
-              void handleTestAudio();
-            }}
-            className="tactile-press flex min-h-[54px] w-full cursor-pointer items-center justify-between border-b border-[#282622] px-5 text-left hover:bg-[#1a1917]"
-          >
-            <span className="flex items-center gap-2.5 text-[14px] font-medium text-[#f2ede4]">
-              <Volume2
-                className={`h-4 w-4 ${audioUnlocked ? 'text-[#3b8c5e]' : 'text-[#c89b3c]'}`}
-                strokeWidth={1.75}
-                aria-hidden="true"
-              />
-              {audioUnlocked ? 'Speaker audio ready' : 'Test speaker audio'}
-            </span>
-            <span
-              className={`text-[12px] font-semibold ${
-                audioUnlocked ? 'text-[#3b8c5e]' : 'text-[#c89b3c]'
-              }`}
-            >
-              {audioUnlocked ? 'Ready' : 'Required'}
-            </span>
-          </button>
+        {invalidTimer && (
+          <p role="alert" className="px-5 py-3 text-[13px] text-[#ef8d82]">
+            {invalidTimer.label} must be a whole number between {CONFIG_BOUNDS[invalidTimer.key].min}
+            {' '}and {CONFIG_BOUNDS[invalidTimer.key].max} seconds.
+          </p>
         )}
 
         {!validation.valid && (
@@ -572,31 +575,58 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
         )}
       </div>
 
-      <div className="safe-bottom border-t border-[#282622] bg-[#111110] px-5 pt-3">
-        {isHost ? (
-          <>
-            {!audioUnlocked && validation.valid && (
-              <p className="mb-2 text-center text-[12px] text-[#c89b3c]">
-                Tap Test speaker audio above to unlock Start game.
-              </p>
-            )}
-            <Button
-              variant="vermilion"
-              disabled={!validation.valid || !audioUnlocked}
-              loading={starting}
-              onClick={() => {
-                void handleStart();
-              }}
+      <footer className="safe-bottom shrink-0 border-t border-hairline bg-canvas px-5">
+        <div className="flex min-h-12 items-center justify-between gap-2 text-[13px]">
+          <span aria-live="polite" className="shrink-0 font-medium tabular-nums text-stone">
+            <span className={everyoneReady ? 'text-[#7dd3a2]' : 'text-bone'}>{readyCount}</span>
+            {' '}of {guests.length} ready
+          </span>
+          {isHost ? (
+            <button
+              type="button"
+              onClick={() => void handleTestAudio()}
+              className={`tactile-press inline-flex min-h-12 cursor-pointer items-center justify-end gap-1.5 text-right font-medium ${audioUnlocked ? 'text-[#7dd3a2]' : 'text-[#e6c373]'}`}
             >
-              Start game
+              <Volume2 size={16} className="shrink-0" aria-hidden="true" />
+              {audioUnlocked ? 'Speaker ready' : 'Test speaker audio'}
+            </button>
+          ) : myReady && (
+            <span className="text-right text-stone">
+              {everyoneReady ? 'Waiting for host' : 'Waiting for players'}
+            </span>
+          )}
+        </div>
+        <div className="grid gap-2.5">
+          {isHost ? (
+            <>
+              {startBlocker && (
+                <p role="status" className="text-center text-xs text-stone">{startBlocker}</p>
+              )}
+              <Button
+                variant="vermilion"
+                className="disabled:border-hairline disabled:bg-surface disabled:text-stone disabled:opacity-100"
+                disabled={startBlocker !== null}
+                loading={starting}
+                onClick={() => void handleStart()}
+              >
+                Start game
+              </Button>
+            </>
+          ) : (
+            <Button
+              variant={myReady ? 'outline' : 'bone'}
+              className={myReady ? 'border-[#34604a] bg-[#14251c] text-[#91dfb3] hover:bg-[#1b3125]' : ''}
+              aria-pressed={myReady}
+              disabled={starting}
+              loading={changingReady}
+              onClick={() => void toggleReady()}
+            >
+              {!changingReady && <Check size={18} strokeWidth={2.5} aria-hidden="true" />}
+              {myReady ? 'Ready · Undo' : 'I am ready'}
             </Button>
-          </>
-        ) : (
-          <div className="flex min-h-[52px] items-center justify-center text-[14px] text-[#a19b91]">
-            Waiting for host to start.
-          </div>
-        )}
-      </div>
+          )}
+        </div>
+      </footer>
     </div>
   );
 }

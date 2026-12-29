@@ -1,6 +1,6 @@
 export type Role = 'KILLER' | 'DOCTOR' | 'POLICE' | 'VILLAGER';
 export type Team = 'MAFIA' | 'CITY';
-export type GameMode = 'CLASSIC' | 'ROLE_REVEAL' | 'KILLER_REVEAL';
+export type GameMode = 'CLASSIC' | 'MASKED';
 export type TieBreakRule = 'RUNOFF' | 'FULL_REVOTE';
 export type KillerSignal = 'POLICE_Q' | 'DOCTOR_Q' | 'DANGEROUS' | 'TRUST_ME';
 export type VoteNoEliminationReason = 'NO_VOTES' | 'SKIP' | 'DOUBLE_TIE';
@@ -30,6 +30,7 @@ export type ErrorCode =
   | 'ROOM_FULL'
   | 'NAME_TAKEN'
   | 'GAME_ALREADY_STARTED'
+  | 'PLAYERS_NOT_READY'
   | 'INVALID_CONFIG'
   | 'WRONG_PHASE'
   | 'PLAYER_DEAD'
@@ -86,6 +87,8 @@ export interface PlayerState {
   activeSocketId: string | null;
   role: Role | null;
   team: Team | null;
+  lobbyReady: boolean;
+  isBot?: boolean;
   roleAcked: boolean;
   eliminatedAtNight: number | null;
   eliminatedAtPhase: 'NIGHT' | 'DAY' | null;
@@ -126,7 +129,6 @@ export interface PublicHistoryEntry {
   eliminatedPlayerId: string | null;
   eliminatedPlayerName: string | null;
   revealedRole?: Role;
-  revealedIsKiller?: boolean;
   voteRound?: 1 | 2;
   voteTally?: Record<string, number>;
   noEliminationReason?: VoteNoEliminationReason;
@@ -186,9 +188,9 @@ export interface PublicPlayerDTO {
   isHost: boolean;
   isAlive: boolean;
   isConnected: boolean;
+  lobbyReady?: boolean;
   roleAcked?: boolean;
   revealedRole?: Role;
-  revealedIsKiller?: boolean;
 }
 
 export interface KillerGridDTO {

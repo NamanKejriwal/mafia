@@ -1,6 +1,7 @@
 import type {
   EmptyPayload,
   KillerSelectPayload,
+  RoomReadyPayload,
   RoomConfigUpdatePayload,
   RoomCreateDemoPayload,
   RoomCreatePayload,
@@ -25,6 +26,7 @@ export const CLIENT_EVENTS = {
   ROOM_JOIN: 'room:join',
   ROOM_LEAVE: 'room:leave',
   ROOM_RECONNECT: 'room:reconnect',
+  ROOM_READY: 'room:ready',
   ROOM_CONFIG_UPDATE: 'room:config_update',
   ROOM_KICK: 'room:kick',
   ROOM_START: 'room:start',
@@ -66,6 +68,7 @@ export interface ClientToServerEvents {
   [CLIENT_EVENTS.ROOM_JOIN]: (payload: RoomJoinPayload, ack: AckCallback<RoomSessionData>) => void;
   [CLIENT_EVENTS.ROOM_LEAVE]: (payload: EmptyPayload, ack: AckCallback) => void;
   [CLIENT_EVENTS.ROOM_RECONNECT]: (payload: RoomReconnectPayload, ack: AckCallback) => void;
+  [CLIENT_EVENTS.ROOM_READY]: (payload: RoomReadyPayload, ack: AckCallback) => void;
   [CLIENT_EVENTS.ROOM_CONFIG_UPDATE]: (payload: RoomConfigUpdatePayload, ack: AckCallback) => void;
   [CLIENT_EVENTS.ROOM_KICK]: (payload: RoomKickPayload, ack: AckCallback) => void;
   [CLIENT_EVENTS.ROOM_START]: (payload: EmptyPayload, ack: AckCallback) => void;

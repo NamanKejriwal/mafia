@@ -1,3 +1,4 @@
+import { DemoBotRunner } from '../../packages/server/src/services/demoBotRunner.js';
 import { describe, expect, it } from 'vitest';
 import {
   DAY_ANNOUNCEMENT_MS,
@@ -30,6 +31,7 @@ import {
   policeConfirm,
   restartToLobby,
   resumeGame,
+  setLobbyReady,
   startGame,
   updateConfig,
   voteConfirm,
@@ -62,20 +64,109 @@ describe('GameEngine', () => {
     expect(getAudioCueFallbackText('PLAYER_ELIMINATED_NIGHT', 'Priya')).toContain('Priya');
   });
 
+  it('uses edited demo timers as deadlines and still completes confirmed phases early', () => {
+    let now = DEFAULT_FIXTURE_NOW;
+    const room = makeLobbyRoom(4);
+    const host = makePlayerId(1);
+    new DemoBotRunner().createBotsForRoom(room, 4, 'RANDOM', now);
+    expect(room.config).toMatchObject({
+      wakeBufferSec: 5, nightActionSec: 20, discussionSec: 45, votingSec: 25,
+    });
+    const timers = { wakeBufferSec: 8, nightActionSec: 37, discussionSec: 77, votingSec: 41 };
+    expect(updateConfig(room, host, timers, now).ok).toBe(true);
+    expect(updateConfig(room, host, { gameMode: 'CLASSIC' }, now).ok).toBe(true);
+    for (const id of room.playerOrder.slice(1)) setLobbyReady(room, id, true, now);
+    expect(startGame(room, host, now).ok).toBe(true);
+    for (const id of room.playerOrder) ackRole(room, id, now);
+
+    const advance = (phase: string) => {
+      now = room.phaseEndsAt!;
+      expect(advancePhaseOnTimeout(room, room.phaseVersion, now).ok).toBe(true);
+      expect(room.phase).toBe(phase);
+    };
+    advance('KILLER_PHASE');
+    expect(room.wakeBufferEndsAt).toBe(now + 8_000);
+    expect(room.phaseEndsAt).toBe(now + 45_000);
+    const doctor = idsByRole(room, 'DOCTOR')[0]!;
+    for (const id of idsByRole(room, 'KILLER')) {
+      expect(killerSelect(room, id, { targetId: doctor, submit: true }, now + 9000).ok).toBe(true);
+    }
+    for (const id of idsByRole(room, 'KILLER')) {
+      expect(killerConfirm(room, id, now + 10000).ok).toBe(true);
+    }
+    expect(room.phaseEndsAt).toBe(now + 15_000);
+    advance('NIGHT_SLEEP');
+    advance('DOCTOR_PHASE');
+    expect(room.phaseEndsAt).toBe(now + 45_000);
+    expect(doctorConfirm(room, doctor, doctor, now + 9000).ok).toBe(true);
+    expect(room.phaseEndsAt).toBe(now + 14_000);
+    advance('NIGHT_SLEEP');
+    advance('POLICE_PHASE');
+    expect(room.phaseEndsAt).toBe(now + 45_000);
+    advance('NIGHT_SLEEP');
+    advance('DAY_ANNOUNCEMENT');
+    advance('DISCUSSION');
+    expect(room.phaseEndsAt).toBe(now + 77_000);
+    advance('VOTING');
+    expect(room.phaseEndsAt).toBe(now + 41_000);
+    for (const id of room.playerOrder) {
+      expect(voteConfirm(room, id, 'SKIP', now + 1000).ok).toBe(true);
+    }
+    expect(room.phase).toBe('VOTE_RESOLUTION');
+    advance('NIGHT_START');
+    advance('KILLER_PHASE');
+    expect(room.wakeBufferEndsAt).toBe(now + 8_000);
+    expect(room.phaseEndsAt).toBe(now + 45_000);
+    expect(room.config).toMatchObject(timers);
+  });
+
+  it.each(['KILLER_PHASE', 'DOCTOR_PHASE'] as const)('resumes the five-second %s wind-down', (phase) => {
+    const room = makeNightRoom(['KILLER', 'DOCTOR', 'POLICE', 'VILLAGER'], phase);
+    const host = makePlayerId(1);
+    const doctor = makePlayerId(2);
+    const now = DEFAULT_FIXTURE_NOW + 8_000;
+    if (phase === 'KILLER_PHASE') {
+      expect(killerSelect(room, host, { targetId: doctor, submit: true }, now).ok).toBe(true);
+      expect(killerConfirm(room, host, now).ok).toBe(true);
+    } else {
+      expect(doctorConfirm(room, doctor, doctor, now).ok).toBe(true);
+    }
+    expect(room.phaseEndsAt).toBe(now + 5_000);
+    expect(pauseGame(room, host, now + 2_000).ok).toBe(true);
+    expect(resumeGame(room, host, now + 20_000).ok).toBe(true);
+    expect(room.phaseEndsAt).toBe(now + 23_000);
+    expect(room.wakeBufferEndsAt).toBeNull();
+  });
+
+  it('requires a connected host but only guests need explicit readiness', () => {
+    const room = makeLobbyRoom(4);
+    const host = makePlayerId(1);
+    const now = DEFAULT_FIXTURE_NOW;
+    expect(setLobbyReady(room, host, true, now).ok).toBe(true);
+    expect(room.players[host]!.lobbyReady).toBe(false);
+    expect(startGame(room, host, now)).toMatchObject({ code: 'PLAYERS_NOT_READY' });
+    for (const id of room.playerOrder.slice(1)) setLobbyReady(room, id, true, now);
+    room.players[host]!.isConnected = false;
+    expect(startGame(room, host, now)).toMatchObject({ code: 'PLAYERS_NOT_READY' });
+    room.players[host]!.isConnected = true;
+    expect(startGame(room, host, now).ok).toBe(true);
+  });
+
   it('walks a complete 8-player match from LOBBY through GAME_OVER and Play Again', () => {
     let now = DEFAULT_FIXTURE_NOW;
     const room = makeLobbyRoom(8, { wakeBufferSec: 5, nightActionSec: 30, discussionSec: 120, votingSec: 45 }, now);
     const hostId = makePlayerId(1);
 
     // Non-host cannot update config
-    const badCfg = updateConfig(room, makePlayerId(2), { gameMode: 'ROLE_REVEAL' }, now);
+    const badCfg = updateConfig(room, makePlayerId(2), { gameMode: 'MASKED' }, now);
     expect(badCfg).toMatchObject({ ok: false, code: 'FORBIDDEN_HOST_ONLY' });
 
-    const okCfg = updateConfig(room, hostId, { gameMode: 'ROLE_REVEAL', tieBreakRule: 'RUNOFF' }, now);
+    const okCfg = updateConfig(room, hostId, { gameMode: 'MASKED', tieBreakRule: 'RUNOFF' }, now);
     expect(okCfg.ok).toBe(true);
-    expect(room.config.gameMode).toBe('ROLE_REVEAL');
+    expect(room.config.gameMode).toBe('MASKED');
 
     // Start game
+    for (const id of room.playerOrder.slice(1)) setLobbyReady(room, id, true, now);
     const started = startGame(room, hostId, now);
     expect(started.ok).toBe(true);
     if (!started.ok) return;
@@ -381,7 +472,7 @@ describe('GameEngine', () => {
     expect(replayed.ok).toBe(true);
     expect(room.phase).toBe('LOBBY');
     expect(room.playerOrder).toHaveLength(8);
-    expect(room.config.gameMode).toBe('ROLE_REVEAL');
+    expect(room.config.gameMode).toBe('MASKED');
     expect(room.winner).toBeNull();
     expect(room.night).toBeNull();
     expect(room.vote).toBeNull();
@@ -769,7 +860,7 @@ describe('GameEngine', () => {
           killerCount: 2,
           doctorCount: 1,
           policeCount: 1,
-          gameMode: 'KILLER_REVEAL',
+          gameMode: 'CLASSIC',
           tieBreakRule: 'FULL_REVOTE',
           wakeBufferSec: 4,
           nightActionSec: 25,
@@ -794,6 +885,7 @@ describe('GameEngine', () => {
     expect(ackRole(lobby, hostId, now)).toMatchObject({ ok: false, code: 'WRONG_PHASE' });
 
     // Start game -> test startGame WRONG_PHASE and dead ackRole, forceAdvance from ROLE_REVEAL
+    for (const id of lobby.playerOrder.slice(1)) setLobbyReady(lobby, id, true, now);
     expect(startGame(lobby, hostId, now).ok).toBe(true);
     expect(startGame(lobby, hostId, now)).toMatchObject({ ok: false, code: 'WRONG_PHASE' });
     expect(updateConfig(lobby, hostId, { killerCount: 1 }, now)).toMatchObject({ ok: false, code: 'WRONG_PHASE' });
@@ -833,10 +925,10 @@ describe('GameEngine', () => {
     docRoom.players[pol1]!.isAlive = false;
     expect(policeConfirm(docRoom, pol1, d1, now)).toMatchObject({ ok: false, code: 'PLAYER_DEAD' });
 
-    // KILLER_REVEAL day elimination & timeout resolution + FULL_REVOTE + SKIP
+    // CLASSIC day elimination & timeout resolution + FULL_REVOTE + SKIP
     const krVote = makeVotingRoom(1, 'INITIAL', {
       playerCount: 6,
-      configOverrides: { gameMode: 'KILLER_REVEAL', tieBreakRule: 'FULL_REVOTE' },
+      configOverrides: { gameMode: 'CLASSIC', tieBreakRule: 'FULL_REVOTE' },
     });
     const [a, b, c, d, e, f] = krVote.playerOrder as [string, string, string, string, string, string];
     expect(voteConfirm(krVote, makePlayerId(99), 'SKIP', now)).toMatchObject({ ok: false, code: 'UNAUTHORIZED' });
@@ -855,14 +947,14 @@ describe('GameEngine', () => {
     expect(krVote.phase).toBe('VOTE_TIE_ROUND');
     expect(krVote.vote!.mode).toBe('FULL_REVOTE');
 
-    // Eliminate non-killer c in KILLER_REVEAL
+    // Eliminate non-killer c in CLASSIC
     for (const v of [a, b, d, e, f]) {
       expect(voteConfirm(krVote, v, c, now).ok).toBe(true);
     }
     expect(voteConfirm(krVote, c, 'SKIP', now).ok).toBe(true);
     const lastDayEntry = krVote.publicHistory[krVote.publicHistory.length - 1]!;
     expect(lastDayEntry.eliminatedPlayerId).toBe(c);
-    expect(lastDayEntry.revealedIsKiller).toBe(false);
+    expect(lastDayEntry).not.toHaveProperty('revealedRole');
     expect(krVote.phase).toBe('VOTE_RESOLUTION');
     expect(advancePhaseOnTimeout(krVote, krVote.phaseVersion, krVote.phaseEndsAt!).ok).toBe(true);
     expect(krVote.phase).toBe('NIGHT_START');

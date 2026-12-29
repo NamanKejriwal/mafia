@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { AlertCircle, Settings2 } from 'lucide-react';
-import { CLIENT_EVENTS, type ClientGameSnapshot, type PublicPlayerDTO } from '@mafia/shared';
+import { CLIENT_EVENTS, type ClientGameSnapshot } from '@mafia/shared';
 import { Button } from '../components/Button.js';
 import { CountdownTimer, TimeBar } from '../components/CountdownTimer.js';
 import { useCountdown } from '../net/clockSync.js';
@@ -9,19 +9,6 @@ import { emitAck, formatErrorCode } from '../net/socketClient.js';
 export interface DiscussionScreenProps {
   snapshot: ClientGameSnapshot;
   onOpenHostMenu: () => void;
-}
-
-function formatEliminatedReveal(
-  player: PublicPlayerDTO,
-  gameMode: ClientGameSnapshot['config']['gameMode'],
-): string {
-  if (gameMode === 'ROLE_REVEAL' && player.revealedRole) {
-    return `${player.revealedRole.charAt(0)}${player.revealedRole.slice(1).toLowerCase()}`;
-  }
-  if (gameMode === 'KILLER_REVEAL' && player.revealedIsKiller !== undefined) {
-    return player.revealedIsKiller ? 'Killer' : 'Not killer';
-  }
-  return 'Hidden';
 }
 
 export function DiscussionScreen({ snapshot, onOpenHostMenu }: DiscussionScreenProps) {
@@ -35,17 +22,6 @@ export function DiscussionScreen({ snapshot, onOpenHostMenu }: DiscussionScreenP
     [...publicHistory]
       .reverse()
       .find((entry) => entry.kind === 'NIGHT_OUTCOME' && entry.number === roundNumber) ?? null;
-
-  const nightRevealLabel = (() => {
-    if (!nightOutcome?.eliminatedPlayerName) return null;
-    if (nightOutcome.revealedRole) {
-      return `${nightOutcome.revealedRole.charAt(0)}${nightOutcome.revealedRole.slice(1).toLowerCase()}`;
-    }
-    if (nightOutcome.revealedIsKiller !== undefined) {
-      return nightOutcome.revealedIsKiller ? 'Killer' : 'Not killer';
-    }
-    return null;
-  })();
 
   const alive = players.filter((p) => p.isAlive);
   const dead = players.filter((p) => !p.isAlive);
@@ -99,11 +75,6 @@ export function DiscussionScreen({ snapshot, onOpenHostMenu }: DiscussionScreenP
               <span className="font-medium text-[#f2ede4]">
                 {nightOutcome.eliminatedPlayerName} was eliminated
               </span>
-              {nightRevealLabel && (
-                <span className="ml-1.5 text-[12px] font-medium text-[#c89b3c]">
-                  ({nightRevealLabel})
-                </span>
-              )}
             </p>
           ) : (
             <p className="text-[#7dd3a2]">
@@ -168,7 +139,7 @@ export function DiscussionScreen({ snapshot, onOpenHostMenu }: DiscussionScreenP
                 >
                   <span className="truncate line-through">{p.displayName}</span>
                   <span className="shrink-0 text-[12px]">
-                    {formatEliminatedReveal(p, config.gameMode)}
+                    {config.gameMode === 'CLASSIC' && p.revealedRole === 'KILLER' ? 'Killer' : 'Hidden'}
                   </span>
                 </div>
               ))}

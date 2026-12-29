@@ -25,18 +25,24 @@ function projectConfig(config: Readonly<GameConfig>): GameConfig {
   };
 }
 
-function projectPublicHistoryEntry(entry: Readonly<PublicHistoryEntry>): PublicHistoryEntry {
+function isRevealedKiller(room: Readonly<RoomState>, player: Readonly<PlayerState> | undefined): boolean {
+  return room.config.gameMode === 'CLASSIC' && player?.role === 'KILLER'
+    && !player.isAlive && player.eliminatedAtPhase === 'DAY';
+}
+
+function projectPublicHistoryEntry(room: Readonly<RoomState>, entry: Readonly<PublicHistoryEntry>): PublicHistoryEntry {
   const projected: PublicHistoryEntry = {
     kind: entry.kind,
     number: entry.number,
     eliminatedPlayerId: entry.eliminatedPlayerId,
     eliminatedPlayerName: entry.eliminatedPlayerName,
   };
-  if (entry.revealedRole !== undefined) {
-    projected.revealedRole = entry.revealedRole;
-  }
-  if (entry.revealedIsKiller !== undefined) {
-    projected.revealedIsKiller = entry.revealedIsKiller;
+  const id = entry.eliminatedPlayerId;
+  if (entry.kind === 'DAY_VOTE' && id && room.config.gameMode === 'CLASSIC') {
+    const revealed = Object.prototype.hasOwnProperty.call(room.players, id)
+      ? isRevealedKiller(room, room.players[id])
+      : room.phase === 'GAME_OVER' && entry.revealedRole === 'KILLER';
+    if (revealed) projected.revealedRole = 'KILLER';
   }
   if (entry.voteRound !== undefined) {
     projected.voteRound = entry.voteRound;
@@ -129,20 +135,15 @@ export function projectRoomForPlayer(
       isConnected: p.isConnected,
     };
 
+    if (room.phase === 'LOBBY' && !p.isHost) {
+      dto.lobbyReady = p.isConnected && p.lobbyReady;
+    }
     if (showRoleAcked) {
       dto.roleAcked = p.roleAcked;
     }
 
-    if (p.role !== null) {
-      if (isGameOver) {
-        dto.revealedRole = p.role;
-      } else if (!p.isAlive) {
-        if (room.config.gameMode === 'ROLE_REVEAL') {
-          dto.revealedRole = p.role;
-        } else if (room.config.gameMode === 'KILLER_REVEAL') {
-          dto.revealedIsKiller = p.role === 'KILLER';
-        }
-      }
+    if (p.role !== null && (isGameOver || isRevealedKiller(room, p))) {
+      dto.revealedRole = p.role;
     }
 
     players.push(dto);
@@ -219,7 +220,7 @@ export function projectRoomForPlayer(
     players,
     me,
     voteContext,
-    publicHistory: room.publicHistory.map(projectPublicHistoryEntry),
+    publicHistory: room.publicHistory.map((entry) => projectPublicHistoryEntry(room, entry)),
     gameOver: isGameOver ? projectGameOverSummary(room) : null,
   };
 }
@@ -355,7 +356,7 @@ export function projectGameOverSummary(room: Readonly<RoomState>): GameOverSumma
 
   const voteHistory = room.publicHistory
     .filter((entry) => entry.kind === 'DAY_VOTE')
-    .map(projectPublicHistoryEntry);
+    .map((entry) => projectPublicHistoryEntry(room, entry));
 
   return {
     winner: room.winner ?? 'HOST_ENDED',

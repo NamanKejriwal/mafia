@@ -77,6 +77,7 @@ export class SessionManager {
       activeSocketId: socketId,
       role: null,
       team: null,
+      lobbyReady: false,
       roleAcked: false,
       eliminatedAtNight: null,
       eliminatedAtPhase: null,
@@ -157,6 +158,7 @@ export class SessionManager {
       activeSocketId: socketId,
       role: null,
       team: null,
+      lobbyReady: false,
       roleAcked: false,
       eliminatedAtNight: null,
       eliminatedAtPhase: null,
@@ -207,6 +209,7 @@ export class SessionManager {
         priorPlayer.activeSocketId = null;
         if (priorContext.roomCode !== normalizedCode || priorContext.playerId !== playerId) {
           priorPlayer.isConnected = false;
+          priorPlayer.lobbyReady = false;
           priorPlayer.lastSeenAt = this.nowFn();
           if (priorRoom) {
             this.roomStore.save(priorRoom);
@@ -251,6 +254,7 @@ export class SessionManager {
     }
 
     player.isConnected = false;
+    player.lobbyReady = false;
     player.activeSocketId = null;
     player.lastSeenAt = this.nowFn();
     this.roomStore.save(room);
@@ -281,6 +285,7 @@ export class SessionManager {
     if (player && (player.activeSocketId !== null || player.isConnected)) {
       player.activeSocketId = null;
       player.isConnected = false;
+      player.lobbyReady = false;
       player.lastSeenAt = this.nowFn();
       if (room) {
         this.roomStore.save(room);
