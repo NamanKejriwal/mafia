@@ -182,10 +182,10 @@ type ErrorCode =
 |---|---|---|---|---|
 | `room:create` | Public | None | `{ displayName: string }` | Creates room with unique code, sets caller as Playing Host, returns `{ roomCode, playerId, sessionToken }`. |
 | `room:join` | Public | `LOBBY` | `{ roomCode: string, displayName: string }` | Validates uniqueness & room cap; joins room as non-host player; returns `{ roomCode, playerId, sessionToken }`. |
-| `room:reconnect` | Session token | Any | `{ roomCode, playerId, sessionToken }` | Validates token via `crypto.timingSafeEqual`; supersedes any stale socket; re-joins private socket rooms; pushes fresh `state:snapshot` (+ `killer:grid_update` / `police:result` if applicable). |
+| `room:reconnect` | Session token | Any | `{ roomCode, playerId, sessionToken }` | Validates token via `crypto.timingSafeEqual`; if already bound & connected on the same socket, unicasts fresh `state:snapshot` (+ permitted private replay) only to that socket; otherwise supersedes any stale socket, re-joins private rooms, and broadcasts presence to peers. |
 | `room:config_update` | Host | `LOBBY` | `Partial<GameConfig>` | Updates role counts, game mode, tie-break rule, timers; broadcasts updated lobby snapshot. |
 | `room:kick` | Host | `LOBBY` or paused | `{ targetPlayerId: string }` | Removes player (cannot kick self). If in active game, marks player eliminated/removed and checks win condition `[RECOMMENDED]`. |
-| `room:ready` | Player | `LOBBY` | `{ ready: boolean }` | Set the authenticated guest's flag and broadcast lobby snapshots. Ignore host requests. |
+| `room:ready` | Player | `LOBBY` | `{ ready: boolean }` | Sets the authenticated guest's flag and coalesces public lobby progress (`state:progress`); ignores host and no-op requests. |
 | `room:start` | Host | `LOBBY` | `{}` | Validates config (`players >= 4`, `killers >= 1`, `killers < nonKillers`, sum ≤ total). Requires all players connected and all guests ready. Start confirms host readiness. Assigns roles, transitions to `ROLE_REVEAL`. |
 | `room:play_again` | Host | `GAME_OVER` | `{}` | Resets roles, night state, votes, and history while keeping connected players and `GameConfig`; returns to `LOBBY`. |
 | `role:ack` | Living player | `ROLE_REVEAL` | `{}` | Marks player ready (idempotent). When all players ready, starts `NIGHT_START`. |
@@ -200,13 +200,14 @@ type ErrorCode =
 | `host:restart_lobby` | Host | Active game | `{}` | Aborts current match and returns room cleanly to `LOBBY`. |
 | `host:end_game` | Host | Active game | `{}` | Terminates match early and emits `GAME_OVER` with winner `'HOST_ENDED'`. |
 
-*Note on `5s` Wake Buffer:* Tapping **"Ready to Act"** during the `5s` wake buffer is strictly a **local client UI unlock** (no server round-trip required). All active players share the exact same `wakeBufferEndsAt` and `phaseEndsAt` timestamps; the client auto-unlocks the action grid when `Date.now() + clockOffsetMs >= wakeBufferEndsAt`. The server accepts valid night actions throughout `phaseStartedAt <= now <= phaseEndsAt`, while always advancing the phase strictly at `phaseEndsAt` (preserving zero timing leaks and preventing spurious errors on fast Ready taps).
+*Note on `5s` Wake Buffer & Night Secrecy (`PERF-001`):* Tapping **"Ready to Act"** during the `5s` wake buffer is strictly a **local client UI unlock**. Sleeping/non-acting players always receive the nominal `wakeBufferEndsAt` and `phaseEndsAt`. Early completion (`5s` Killer/Doctor, `8s` Police post-confirm read window) and dead-role randomized decoy timers (jittered around each role's per-room rolling active average, excluding paused time) live strictly in server-only `internalPhaseEndsAt` and never trigger room-wide broadcasts to sleeping players.
 
 ### 5.3 Server → Client Events
 
 | Event | Audience Scope | Payload | Privacy Rule |
 |---|---|---|---|
-| `state:snapshot` | Single target socket (looped per player on transitions) | `ClientGameSnapshot` | Always built via `StateProjector` allowlist. Never broadcast identically to all sockets once roles are assigned. |
+| `state:snapshot` | Single target socket (unicast for resync/private confirms; looped per player on transitions) | `ClientGameSnapshot` | Always built via `StateProjector` allowlist. Never broadcast identically to all sockets once roles are assigned. |
+| `state:progress` | `room:<code>` (coalesced `120 ms` window) | `StateProgressDTO` | Public-only mid-phase progress (`room:ready`, `role:ack`, `day:vote_confirm`) keyed by `phaseVersion`. Zero private/role fields; encoded once per room. |
 | `killer:grid_update` | `room:<code>:killers` (living Killers only) | `KillerGridDTO` | Contains current `selections`, `isLocked`, `lockedTargetId`. Immediately cleared & channel pruned after `KILLER_PHASE` or on death. |
 | `police:result` | Single Police socket | `{ nightNumber, targetId, targetName, isKiller }` | Never sent to room, Host, or other Police players. |
 | `audio:cue` | Current Host socket only | `{ seq, cueId, fallbackText, playerName?, phaseVersion }` | Strictly public phrases only. Zero secret identifiers. |
@@ -745,8 +746,8 @@ Every mutating event must pass **all** checks in its row before `GameEngine` run
 |---|---|---|
 | **RAM per room** | `~10–20 KB` | Player records, config, public history, ephemeral night/vote maps. |
 | **Steady-state CPU** | Negligible (`< 0.1%`) | Event-driven; zero polling loops. One `setTimeout` per room + one 5-min janitor sweep. |
-| **Peak bandwidth per room** | `< 2 KB/s` total | Worst case: 3 Killers tapping rapidly during a 30s window (~10 updates × ~300 B). |
-| **State snapshot size** | `~1–2 KB` JSON | Compresses well over WSS; instantaneous over 3G/4G. |
+| **Peak bandwidth per room** | `< 5 KB/s` peak (bursts coalesced) | Hybrid fan-out: `state:progress` coalesces rapid `room:ready` / `role:ack` / `day:vote_confirm` taps into 1–2 tiny room-wide packets (~0.1–0.6 KB each) instead of `N × C` full snapshots; Killers send ~300 B `killer:grid_update` only to `:killers`. |
+| **State snapshot size** | `~1.5–2.3 KB` JSON | Sent only on transitions, joins, disconnects, pause/resume, game end, and reconnects; hashed JS/CSS bundles served pre-compressed (`.br` / `.gz`, `Vary: Accept-Encoding`), `/sw.js` served `Cache-Control: no-cache`. |
 
 ### 11.2 Single-Node Capacity
 - One modest container (`512 MB RAM`, `1 shared vCPU`, e.g., Fly.io `shared-cpu-1x` or Railway hobby tier) comfortably hosts **`500+` concurrent active rooms (`5,000+` connected players)** simultaneously with `< 50ms` processing overhead.

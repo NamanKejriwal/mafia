@@ -81,6 +81,8 @@ export const NIGHT_START_MS = 8_000;
 export const NIGHT_SLEEP_MS = 8_000;
 export const KILLER_POST_CONFIRM_MS = 5_000;
 export const DOCTOR_POST_CONFIRM_MS = 5_000;
+export const POLICE_POST_CONFIRM_MS = 8_000;
+export const PROGRESS_COALESCE_MS = 120;
 export const SOCKET_PING_INTERVAL_MS = 10_000;
 export const SOCKET_PING_TIMEOUT_MS = 20_000;
 

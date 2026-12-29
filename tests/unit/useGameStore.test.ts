@@ -5,7 +5,7 @@ import {
   type KillerGridDTO,
   type PoliceResultDTO,
 } from '@mafia/shared';
-import { useGameStore } from '../../packages/client/src/store/useGameStore.js';
+import { applyStateProgress, useGameStore } from '../../packages/client/src/store/useGameStore.js';
 
 function makeSnapshot(
   overrides: Omit<Partial<ClientGameSnapshot>, 'me'> & {
@@ -154,5 +154,140 @@ describe('useGameStore ephemeral state hygiene', () => {
     expect(next.actionError).toBeNull();
     expect(next.audioBlocked).toBe(false);
     expect(next.audioPrefs).toEqual({ volume: 0.4, chimeEnabled: false });
+  });
+
+  it('PERF-002: applies matching state:progress patches, ignores stale ones, and applies own progress acks', () => {
+    const store = useGameStore.getState();
+
+    // LOBBY progress + stale phaseVersion ignored
+    store.setSnapshot(
+      makeSnapshot({
+        phase: 'LOBBY',
+        phaseVersion: 2,
+        me: { id: 'p2', isHost: false, role: null, team: null },
+        players: [
+          { id: 'p1', displayName: 'Host', isHost: true, isAlive: true, isConnected: true },
+          { id: 'p2', displayName: 'Guest', isHost: false, isAlive: true, isConnected: true, lobbyReady: false },
+          { id: 'p3', displayName: 'Peer', isHost: false, isAlive: true, isConnected: true, lobbyReady: false },
+        ],
+      }),
+    );
+
+    store.applyProgress({
+      roomCode: 'MK7P4',
+      serverTimeMs: 2_000,
+      phase: 'LOBBY',
+      phaseVersion: 1, // stale
+      lobbyReadyById: { p2: true, p3: true },
+    });
+    expect(useGameStore.getState().snapshot?.players[1]?.lobbyReady).toBe(false);
+
+    // Immediate own ack updates local state
+    store.applyOwnProgressAck({ kind: 'ROOM_READY', ready: true, phaseVersion: 2 });
+    expect(useGameStore.getState().snapshot?.players[1]?.lobbyReady).toBe(true);
+
+    // Mismatched ack phaseVersion ignored
+    store.applyOwnProgressAck({ kind: 'ROOM_READY', ready: false, phaseVersion: 1 });
+    expect(useGameStore.getState().snapshot?.players[1]?.lobbyReady).toBe(true);
+
+    // Matching progress updates peer
+    store.applyProgress({
+      roomCode: 'MK7P4',
+      serverTimeMs: 2_100,
+      phase: 'LOBBY',
+      phaseVersion: 2,
+      lobbyReadyById: { p2: true, p3: true },
+    });
+    expect(useGameStore.getState().snapshot?.players[2]?.lobbyReady).toBe(true);
+    expect(useGameStore.getState().snapshot?.serverTimeMs).toBe(2_100);
+
+    // ROLE_REVEAL progress & own ack
+    store.setSnapshot(
+      makeSnapshot({
+        phase: 'ROLE_REVEAL',
+        phaseVersion: 3,
+        me: { id: 'p1', isHost: true, hasSubmittedCurrentAction: false },
+        players: [
+          { id: 'p1', displayName: 'Host', isHost: true, isAlive: true, isConnected: true, roleAcked: false },
+          { id: 'p2', displayName: 'Guest', isHost: false, isAlive: true, isConnected: true, roleAcked: false },
+        ],
+      }),
+    );
+    store.applyOwnProgressAck({ kind: 'ROLE_ACK', phaseVersion: 3 });
+    expect(useGameStore.getState().snapshot?.me.hasSubmittedCurrentAction).toBe(true);
+    expect(useGameStore.getState().snapshot?.players[0]?.roleAcked).toBe(true);
+    store.applyProgress({
+      roomCode: 'MK7P4',
+      serverTimeMs: 3_000,
+      phase: 'ROLE_REVEAL',
+      phaseVersion: 3,
+      roleAckedById: { p1: true, p2: true },
+    });
+    expect(useGameStore.getState().snapshot?.players[1]?.roleAcked).toBe(true);
+
+    // VOTING progress & own ack
+    const voteSnap = makeSnapshot({
+      phase: 'VOTING',
+      phaseVersion: 5,
+      voteContext: {
+        round: 1,
+        mode: 'INITIAL',
+        eligibleCandidateIds: ['p1', 'p2', 'p3'],
+        allowSkip: true,
+        submittedCount: 0,
+        totalLivingCount: 3,
+        revealedTally: null,
+      },
+      me: { id: 'p1', hasSubmittedCurrentAction: false },
+    });
+    store.setSnapshot(voteSnap);
+    store.applyOwnProgressAck({ kind: 'DAY_VOTE_CONFIRM', phaseVersion: 5 });
+    expect(useGameStore.getState().snapshot?.me.hasSubmittedCurrentAction).toBe(true);
+    expect(useGameStore.getState().snapshot?.voteContext?.submittedCount).toBe(1);
+
+    // Mismatched roomCode ignored
+    expect(
+      applyStateProgress(voteSnap, {
+        roomCode: 'OTHER',
+        serverTimeMs: 4_000,
+        phase: 'VOTING',
+        phaseVersion: 5,
+        voteSubmittedCount: 2,
+        voteTotalLivingCount: 3,
+      }),
+    ).toBeNull();
+
+    store.applyProgress({
+      roomCode: 'MK7P4',
+      serverTimeMs: 4_000,
+      phase: 'VOTING',
+      phaseVersion: 5,
+      voteSubmittedCount: 2,
+      voteTotalLivingCount: 3,
+    });
+    expect(useGameStore.getState().snapshot?.voteContext?.submittedCount).toBe(2);
+
+    // DAY_VOTE_CONFIRM ack arriving after an in-flight state:progress does NOT double-increment submittedCount
+    store.setSnapshot({
+      ...voteSnap,
+      serverTimeMs: 5_000,
+      me: { ...voteSnap.me, hasSubmittedCurrentAction: false },
+      voteContext: { ...voteSnap.voteContext!, submittedCount: 0 },
+    });
+    store.applyProgress({
+      roomCode: 'MK7P4',
+      serverTimeMs: 5_100,
+      phase: 'VOTING',
+      phaseVersion: 5,
+      voteSubmittedCount: 1,
+      voteTotalLivingCount: 3,
+    });
+    store.applyOwnProgressAck({
+      kind: 'DAY_VOTE_CONFIRM',
+      phaseVersion: 5,
+      serverTimeAtSend: 5_000,
+    });
+    expect(useGameStore.getState().snapshot?.me.hasSubmittedCurrentAction).toBe(true);
+    expect(useGameStore.getState().snapshot?.voteContext?.submittedCount).toBe(1);
   });
 });

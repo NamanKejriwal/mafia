@@ -4,6 +4,7 @@ import { Server, type ServerOptions, type Socket } from 'socket.io';
 import type { z } from 'zod';
 import {
   CLIENT_EVENTS,
+  PROGRESS_COALESCE_MS,
   SERVER_EVENTS,
   SOCKET_PING_INTERVAL_MS,
   SOCKET_PING_TIMEOUT_MS,
@@ -54,6 +55,7 @@ import {
   projectKillerGrid,
   projectPoliceResult,
   projectRoomForPlayer,
+  projectStateProgress,
 } from '../projection/stateProjector.js';
 import type { AudioCueDispatcher } from '../services/audioCueDispatcher.js';
 import { DemoBotRunner, verifyDemoCredentials } from '../services/demoBotRunner.js';
@@ -80,6 +82,7 @@ export interface SocketGatewayDeps {
   readonly rateLimiter: RateLimiter;
   readonly logger?: GatewayLogger;
   readonly nowFn?: () => number;
+  readonly progressCoalesceMs?: number;
 }
 
 export interface SocketGatewayHandle {
@@ -114,6 +117,8 @@ export function attachSocketGateway(
     logger,
   } = deps;
   const nowFn = deps.nowFn ?? Date.now;
+  const progressCoalesceMs = deps.progressCoalesceMs ?? PROGRESS_COALESCE_MS;
+  const progressTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const demoBotRunner = deps.demoBotRunner ?? new DemoBotRunner({ nowFn });
 
   const serverOptions: Partial<ServerOptions> = {
@@ -191,7 +196,51 @@ export function attachSocketGateway(
     return { ok: true, data: parsed.data };
   }
 
+  function cancelProgressBroadcast(roomCode: string): void {
+    const key = roomCode.toUpperCase();
+    const timer = progressTimers.get(key);
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      progressTimers.delete(key);
+    }
+  }
+
+  function scheduleProgressBroadcast(roomCode: string, expectedPhaseVersion: number): void {
+    const key = roomCode.toUpperCase();
+    if (progressTimers.has(key)) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      progressTimers.delete(key);
+      const latest = roomStore.get(key);
+      if (!latest || latest.phaseVersion !== expectedPhaseVersion) {
+        return;
+      }
+      const progress = projectStateProgress(latest, nowFn());
+      if (progress !== null) {
+        io.to(roomChannel(latest.roomCode)).emit(SERVER_EVENTS.STATE_PROGRESS, progress);
+      }
+    }, progressCoalesceMs);
+    progressTimers.set(key, timer);
+  }
+
+  function emitSnapshotToPlayer(
+    room: Readonly<RoomState>,
+    playerId: string,
+    serverTimeMs: number = nowFn(),
+  ): void {
+    const player = Object.prototype.hasOwnProperty.call(room.players, playerId)
+      ? room.players[playerId]
+      : undefined;
+    if (!player || !player.isConnected || player.activeSocketId === null) {
+      return;
+    }
+    const snapshot = projectRoomForPlayer(room, player.id, serverTimeMs);
+    io.to(player.activeSocketId).emit(SERVER_EVENTS.STATE_SNAPSHOT, snapshot);
+  }
+
   function emitSnapshotToAll(room: Readonly<RoomState>): void {
+    cancelProgressBroadcast(room.roomCode);
     const serverTimeMs = nowFn();
     for (const playerId of room.playerOrder) {
       const player = room.players[playerId];
@@ -258,6 +307,19 @@ export function attachSocketGateway(
 
     if (effects.snapshotAll) {
       emitSnapshotToAll(room);
+    } else {
+      if (effects.snapshotTo.length > 0) {
+        const serverTimeMs = nowFn();
+        const seen = new Set<string>();
+        for (const playerId of effects.snapshotTo) {
+          if (seen.has(playerId)) continue;
+          seen.add(playerId);
+          emitSnapshotToPlayer(room, playerId, serverTimeMs);
+        }
+      }
+      if (effects.progressUpdate) {
+        scheduleProgressBroadcast(room.roomCode, room.phaseVersion);
+      }
     }
 
     if (effects.killerGridBroadcast) {
@@ -412,6 +474,7 @@ export function attachSocketGateway(
   }
 
   function handleRoomEvicted(room: RoomState, evictedSocketIds: readonly string[]): void {
+    cancelProgressBroadcast(room.roomCode);
     demoBotRunner.cleanupRoom(room.roomCode);
     timerScheduler.cancelRoom(room.roomCode);
     const rChannel = roomChannel(room.roomCode);
@@ -560,6 +623,7 @@ export function attachSocketGateway(
         socket.leave(killersChannel(room.roomCode));
 
         if (result.roomDeleted) {
+          cancelProgressBroadcast(room.roomCode);
           demoBotRunner.cleanupRoom(room.roomCode);
           timerScheduler.cancelRoom(room.roomCode);
           roomStore.delete(room.roomCode);
@@ -589,7 +653,7 @@ export function attachSocketGateway(
           return;
         }
 
-        const { room, player, supersededSocketId } = reconnected;
+        const { room, player, supersededSocketId, presenceChanged } = reconnected;
         if (priorCtx) {
           finalizeDetachedPriorContext(socket, priorCtx, room.roomCode, player.id);
         }
@@ -614,7 +678,11 @@ export function attachSocketGateway(
         }
 
         replyOk(ack);
-        emitSnapshotToAll(room);
+        if (presenceChanged) {
+          emitSnapshotToAll(room);
+        } else {
+          emitSnapshotToPlayer(room, player.id);
+        }
 
         // Re-push active private role state (never replay stale audio cues)
         if (player.isAlive && player.role === 'KILLER' && room.phase === 'KILLER_PHASE') {
@@ -903,6 +971,10 @@ export function attachSocketGateway(
   });
 
   async function close(): Promise<void> {
+    for (const timer of progressTimers.values()) {
+      clearTimeout(timer);
+    }
+    progressTimers.clear();
     demoBotRunner.clearAll();
     io.disconnectSockets(true);
     if (httpServer.listening) {

@@ -10,7 +10,9 @@ import {
   type ClientGameSnapshot,
   type KillerGridDTO,
   type RoomSessionData,
+  type StateProgressDTO,
 } from '@mafia/shared';
+import { applyStateProgress } from '../../packages/client/src/store/useGameStore.js';
 import { buildServer, type BuiltServer } from '../../packages/server/src/app.js';
 import { loadConfig } from '../../packages/server/src/config.js';
 import { AudioCueDispatcher } from '../../packages/server/src/services/audioCueDispatcher.js';
@@ -101,6 +103,15 @@ async function connectClient(url: string): Promise<{
 
   socket.on(SERVER_EVENTS.STATE_SNAPSHOT, (snap: ClientGameSnapshot) => {
     snapshots.push(snap);
+  });
+  socket.on(SERVER_EVENTS.STATE_PROGRESS, (progress: StateProgressDTO) => {
+    const last = snapshots[snapshots.length - 1];
+    if (last) {
+      const merged = applyStateProgress(last, progress);
+      if (merged) {
+        snapshots.push(merged);
+      }
+    }
   });
   socket.on(SERVER_EVENTS.KILLER_GRID_UPDATE, (grid: KillerGridDTO) => {
     killerGrids.push(grid);

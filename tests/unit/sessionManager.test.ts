@@ -127,6 +127,7 @@ describe('SessionManager', () => {
     expect(reconnected.ok).toBe(true);
     if (!reconnected.ok) return;
     expect(reconnected.supersededSocketId).toBe('sock-2');
+    expect(reconnected.presenceChanged).toBe(true);
     expect(reconnected.player.activeSocketId).toBe('sock-2b');
     expect(reconnected.player.isConnected).toBe(true);
     expect(manager.getContextBySocket('sock-2')).toBeUndefined();
@@ -134,6 +135,23 @@ describe('SessionManager', () => {
       roomCode: code,
       playerId: joined.player.id,
     });
+
+    // Same-socket foreground resync reports presenceChanged: false
+    now += 1_000;
+    const resync = manager.authenticateReconnect(code, joined.player.id, joined.sessionToken, 'sock-2b');
+    expect(resync.ok).toBe(true);
+    if (!resync.ok) return;
+    expect(resync.supersededSocketId).toBeNull();
+    expect(resync.presenceChanged).toBe(false);
+    expect(resync.player.lastSeenAt).toBe(now);
+
+    // Offline player reconnecting on a new socket reports presenceChanged: true
+    manager.handleDisconnect('sock-2b');
+    const offlineReconnect = manager.authenticateReconnect(code, joined.player.id, joined.sessionToken, 'sock-2d');
+    expect(offlineReconnect.ok).toBe(true);
+    if (!offlineReconnect.ok) return;
+    expect(offlineReconnect.supersededSocketId).toBeNull();
+    expect(offlineReconnect.presenceChanged).toBe(true);
 
     // Blanked sessionTokenHash (kicked player) is rejected
     joined.player.sessionTokenHash = '';
@@ -250,5 +268,37 @@ describe('SessionManager', () => {
     now += 100_000;
     vi.advanceTimersByTime(100_000);
     expect(store.get(freshRoom.room.roomCode)).toBeDefined();
+  });
+
+  it('PERF-009: janitor sweeps multiple expired rooms in a single pass while preserving callback order and active rooms', () => {
+    const r1 = manager.createRoom('Host1', 's1-a');
+    manager.joinRoom(r1.room.roomCode, 'Guest1', 's1-b');
+    const r2 = manager.createRoom('Host2', 's2-a');
+    manager.joinRoom(r2.room.roomCode, 'Guest2', 's2-b');
+
+    now += 50_000;
+    vi.setSystemTime(now);
+    const active = manager.createRoom('ActiveHost', 's-active');
+
+    const evicted: Array<{ code: string; sockets: string[] }> = [];
+    manager.startJanitor(10_000, 55_000, (room, sockets) => {
+      evicted.push({ code: room.roomCode, sockets });
+    });
+
+    now += 10_000;
+    vi.advanceTimersByTime(10_000);
+
+    expect(evicted).toEqual([
+      { code: r1.room.roomCode, sockets: ['s1-a', 's1-b'] },
+      { code: r2.room.roomCode, sockets: ['s2-a', 's2-b'] },
+    ]);
+    expect(store.get(r1.room.roomCode)).toBeUndefined();
+    expect(store.get(r2.room.roomCode)).toBeUndefined();
+    expect(store.get(active.room.roomCode)).toBeDefined();
+    expect(manager.socketIndex.size).toBe(1);
+    expect(manager.getContextBySocket('s-active')).toEqual({
+      roomCode: active.room.roomCode,
+      playerId: active.player.id,
+    });
   });
 });

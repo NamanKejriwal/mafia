@@ -8,6 +8,7 @@ import type {
   PublicHistoryEntry,
   PublicPlayerDTO,
   RoomState,
+  StateProgressDTO,
 } from '@mafia/shared';
 
 function projectConfig(config: Readonly<GameConfig>): GameConfig {
@@ -102,6 +103,76 @@ function hasSubmittedForPhase(room: Readonly<RoomState>, viewer: Readonly<Player
     case 'VOTE_RESOLUTION':
     case 'GAME_OVER':
       return false;
+  }
+}
+
+function isAuthorizedEarlyFinishViewer(
+  room: Readonly<RoomState>,
+  viewer: Readonly<PlayerState>,
+): boolean {
+  if (!viewer.isAlive || room.internalPhaseEndsAt == null) {
+    return false;
+  }
+  return (
+    (room.phase === 'KILLER_PHASE' && viewer.role === 'KILLER') ||
+    (room.phase === 'DOCTOR_PHASE' && viewer.role === 'DOCTOR') ||
+    (room.phase === 'POLICE_PHASE' && viewer.role === 'POLICE')
+  );
+}
+
+export function projectStateProgress(
+  room: Readonly<RoomState>,
+  serverTimeMs: number,
+): StateProgressDTO | null {
+  switch (room.phase) {
+    case 'LOBBY': {
+      const lobbyReadyById: Record<string, boolean> = {};
+      for (const id of room.playerOrder) {
+        const p = room.players[id];
+        if (!p || p.isHost) continue;
+        lobbyReadyById[p.id] = p.isConnected && p.lobbyReady;
+      }
+      return {
+        roomCode: room.roomCode,
+        serverTimeMs,
+        phase: 'LOBBY',
+        phaseVersion: room.phaseVersion,
+        lobbyReadyById,
+      };
+    }
+    case 'ROLE_REVEAL': {
+      const roleAckedById: Record<string, boolean> = {};
+      for (const id of room.playerOrder) {
+        const p = room.players[id];
+        if (!p) continue;
+        roleAckedById[p.id] = p.roleAcked;
+      }
+      return {
+        roomCode: room.roomCode,
+        serverTimeMs,
+        phase: 'ROLE_REVEAL',
+        phaseVersion: room.phaseVersion,
+        roleAckedById,
+      };
+    }
+    case 'VOTING':
+    case 'VOTE_TIE_ROUND': {
+      if (room.vote === null) return null;
+      let totalLivingCount = 0;
+      for (const id of room.playerOrder) {
+        if (room.players[id]?.isAlive) totalLivingCount++;
+      }
+      return {
+        roomCode: room.roomCode,
+        serverTimeMs,
+        phase: room.phase,
+        phaseVersion: room.phaseVersion,
+        voteSubmittedCount: Object.keys(room.vote.votes).length,
+        voteTotalLivingCount: totalLivingCount,
+      };
+    }
+    default:
+      return null;
   }
 }
 
@@ -205,6 +276,8 @@ export function projectRoomForPlayer(
     }
   }
 
+  const showEarlyFinish = isAuthorizedEarlyFinishViewer(room, viewer);
+
   return {
     roomCode: room.roomCode,
     serverTimeMs,
@@ -214,8 +287,8 @@ export function projectRoomForPlayer(
     isPaused: room.isPaused,
     pausedByHostDisconnect: room.pausedByHostDisconnect,
     phaseStartedAt: room.phaseStartedAt,
-    wakeBufferEndsAt: room.wakeBufferEndsAt,
-    phaseEndsAt: room.phaseEndsAt,
+    wakeBufferEndsAt: showEarlyFinish ? null : room.wakeBufferEndsAt,
+    phaseEndsAt: showEarlyFinish ? room.internalPhaseEndsAt! : room.phaseEndsAt,
     config: projectConfig(room.config),
     players,
     me,

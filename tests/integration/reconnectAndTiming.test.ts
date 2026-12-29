@@ -1,3 +1,4 @@
+import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { io as ioClient, type Socket as ClientSocket } from 'socket.io-client';
@@ -11,14 +12,17 @@ import {
   type PoliceResultDTO,
   type RoomSessionData,
   type RoomState,
+  type StateProgressDTO,
 } from '@mafia/shared';
 import { buildServer, type BuiltServer } from '../../packages/server/src/app.js';
 import { loadConfig } from '../../packages/server/src/config.js';
+import { applyStateProgress } from '../../packages/client/src/store/useGameStore.js';
 
 interface TestClient {
   socket: ClientSocket;
   session: RoomSessionData;
   snapshots: ClientGameSnapshot[];
+  progressEvents: StateProgressDTO[];
   lastSnapshot: ClientGameSnapshot | null;
   audioCues: AudioCueDTO[];
   killerGrids: KillerGridDTO[];
@@ -138,7 +142,7 @@ function attachTimerController(server: BuiltServer): TimerController {
       }
       pending.delete(key);
       origCancel(key);
-      entry.onExpire(room, entry.phaseVersion, room.phaseEndsAt ?? Date.now());
+      entry.onExpire(room, entry.phaseVersion, room.internalPhaseEndsAt ?? room.phaseEndsAt ?? Date.now());
     },
     clearHistory() {
       history.length = 0;
@@ -208,6 +212,7 @@ describe('Integration: reconnect, dead-role timing, offline killer, host auto-pa
       socket,
       session: { roomCode: '', playerId: '', sessionToken: '' },
       snapshots: [],
+      progressEvents: [],
       lastSnapshot: null,
       audioCues: [],
       killerGrids: [],
@@ -217,6 +222,15 @@ describe('Integration: reconnect, dead-role timing, offline killer, host auto-pa
     socket.on(SERVER_EVENTS.STATE_SNAPSHOT, (snap: ClientGameSnapshot) => {
       client.snapshots.push(snap);
       client.lastSnapshot = snap;
+    });
+    socket.on(SERVER_EVENTS.STATE_PROGRESS, (progress: StateProgressDTO) => {
+      client.progressEvents.push(progress);
+      if (client.lastSnapshot) {
+        const merged = applyStateProgress(client.lastSnapshot, progress);
+        if (merged) {
+          client.lastSnapshot = merged;
+        }
+      }
     });
     socket.on(SERVER_EVENTS.AUDIO_CUE, (cue: AudioCueDTO) => {
       client.audioCues.push(cue);
@@ -289,7 +303,7 @@ describe('Integration: reconnect, dead-role timing, offline killer, host auto-pa
     await waitForSnapshot(host, (s) => s.phase === 'NIGHT_START', 'NIGHT_START');
   }
 
-  it('SRS-CON-007: never skips DOCTOR_PHASE or POLICE_PHASE when all Doctors and Police are dead and runs exact fixed duration', async () => {
+  it('SRS-CON-007: never skips DOCTOR_PHASE or POLICE_PHASE when all Doctors and Police are dead and runs randomized decoy timing with nominal projected deadline and zero sleeping-player leaks', async () => {
     const { server, baseUrl, timers } = await createTestServer();
     const { host, clients, roomCode } = await createRoomWithPlayers(baseUrl, 6);
 
@@ -318,16 +332,40 @@ describe('Integration: reconnect, dead-role timing, offline killer, host auto-pa
     // Night 1: kill the Doctor (Doctor saves a Villager instead)
     timers.triggerPhaseExpiry(roomCode);
     await waitForSnapshot(k1, (s) => s.phase === 'KILLER_PHASE', 'N1 KILLER_PHASE');
-    expect((await emitAck(k1.socket, CLIENT_EVENTS.NIGHT_KILLER_SELECT, { targetId: doc.session.playerId })).ok).toBe(true);
+    for (const sleeper of [doc, pol, ...villagers]) {
+      sleeper.snapshots.length = 0;
+    }
+    expect((await emitAck(k1.socket, CLIENT_EVENTS.NIGHT_KILLER_SELECT, { targetId: doc.session.playerId, submit: true })).ok).toBe(true);
+    expect((await emitAck(k1.socket, CLIENT_EVENTS.NIGHT_KILLER_CONFIRM, {})).ok).toBe(true);
+    await delay(30);
+    // PERF-001: Sleeping players received ZERO state:snapshot broadcasts during Killer actions
+    for (const sleeper of [doc, pol, ...villagers]) {
+      expect(sleeper.snapshots).toHaveLength(0);
+    }
 
     timers.triggerPhaseExpiry(roomCode); // KILLER NIGHT_SLEEP
     timers.triggerPhaseExpiry(roomCode); // DOCTOR_PHASE
     await waitForSnapshot(doc, (s) => s.phase === 'DOCTOR_PHASE', 'N1 DOCTOR_PHASE');
+    for (const sleeper of [k1, pol, ...villagers]) {
+      sleeper.snapshots.length = 0;
+    }
     expect((await emitAck(doc.socket, CLIENT_EVENTS.NIGHT_DOCTOR_CONFIRM, { targetId: villagers[0]!.session.playerId })).ok).toBe(true);
+    await delay(30);
+    for (const sleeper of [k1, pol, ...villagers]) {
+      expect(sleeper.snapshots).toHaveLength(0);
+    }
 
     timers.triggerPhaseExpiry(roomCode); // DOCTOR NIGHT_SLEEP
     timers.triggerPhaseExpiry(roomCode); // POLICE_PHASE
     await waitForSnapshot(pol, (s) => s.phase === 'POLICE_PHASE', 'N1 POLICE_PHASE');
+    for (const sleeper of [k1, doc, ...villagers]) {
+      sleeper.snapshots.length = 0;
+    }
+    expect((await emitAck(pol.socket, CLIENT_EVENTS.NIGHT_POLICE_CONFIRM, { targetId: k1.session.playerId })).ok).toBe(true);
+    await delay(30);
+    for (const sleeper of [k1, doc, ...villagers]) {
+      expect(sleeper.snapshots).toHaveLength(0);
+    }
 
     timers.triggerPhaseExpiry(roomCode); // POLICE NIGHT_SLEEP
     timers.triggerPhaseExpiry(roomCode); // DAY_ANNOUNCEMENT
@@ -357,7 +395,8 @@ describe('Integration: reconnect, dead-role timing, offline killer, host auto-pa
       'Night 2 NIGHT_FALL cue',
     );
 
-    // Night 2: 0 living Doctors, 0 living Police -> verify both phases still run full 35s with cues
+    // Night 2: 0 living Doctors, 0 living Police -> verify both phases are NEVER skipped,
+    // project full nominal 35s phaseEndsAt to clients, and schedule bounded randomized decoy timers
     for (const c of clients) c.audioCues.length = 0;
     timers.clearHistory();
 
@@ -369,14 +408,22 @@ describe('Integration: reconnect, dead-role timing, offline killer, host auto-pa
     await waitForSnapshot(host, (s) => s.phase === 'DOCTOR_PHASE' && s.roundNumber === 2, 'N2 DOCTOR_PHASE');
     expect(room.phaseEndsAt! - room.phaseStartedAt!).toBe(35_000);
     expect(room.wakeBufferEndsAt! - room.phaseStartedAt!).toBe(5_000);
-    expect(timers.history.find((h) => h.phaseVersion === room.phaseVersion)?.durationMs).toBe(35_000);
+    expect(host.lastSnapshot!.phaseEndsAt! - host.lastSnapshot!.phaseStartedAt!).toBe(35_000);
+    const docDecoyMs = timers.history.find((h) => h.phaseVersion === room.phaseVersion)?.durationMs ?? 0;
+    expect(docDecoyMs).toBeGreaterThanOrEqual(8_000);
+    expect(docDecoyMs).toBeLessThanOrEqual(35_000);
+    expect(room.internalPhaseEndsAt).toBe(room.phaseStartedAt! + docDecoyMs);
 
     timers.triggerPhaseExpiry(roomCode); // DOCTOR NIGHT_SLEEP
     timers.triggerPhaseExpiry(roomCode); // POLICE_PHASE
     await waitForSnapshot(host, (s) => s.phase === 'POLICE_PHASE' && s.roundNumber === 2, 'N2 POLICE_PHASE');
     expect(room.phaseEndsAt! - room.phaseStartedAt!).toBe(35_000);
     expect(room.wakeBufferEndsAt! - room.phaseStartedAt!).toBe(5_000);
-    expect(timers.history.find((h) => h.phaseVersion === room.phaseVersion)?.durationMs).toBe(35_000);
+    expect(host.lastSnapshot!.phaseEndsAt! - host.lastSnapshot!.phaseStartedAt!).toBe(35_000);
+    const polDecoyMs = timers.history.find((h) => h.phaseVersion === room.phaseVersion)?.durationMs ?? 0;
+    expect(polDecoyMs).toBeGreaterThanOrEqual(11_000);
+    expect(polDecoyMs).toBeLessThanOrEqual(35_000);
+    expect(room.internalPhaseEndsAt).toBe(room.phaseStartedAt! + polDecoyMs);
 
     timers.triggerPhaseExpiry(roomCode); // POLICE NIGHT_SLEEP
     timers.triggerPhaseExpiry(roomCode); // DAY_ANNOUNCEMENT
@@ -517,10 +564,11 @@ describe('Integration: reconnect, dead-role timing, offline killer, host auto-pa
     expect((await emitAck(v1Recon.socket, CLIENT_EVENTS.DAY_VOTE_CONFIRM, { targetId: 'SKIP' })).ok).toBe(true);
     const v1AfterVote = await waitForSnapshot(
       v1Recon,
-      (s) => s.me.hasSubmittedCurrentAction === true,
+      (s) => s.voteContext?.submittedCount === 1,
       'v1 vote recorded',
     );
     expect(v1AfterVote.voteContext?.submittedCount).toBe(1);
+    expect(room.vote?.votes[v1.session.playerId]).toBe('SKIP');
   });
 
   it('SRS-ERR-003: supersedes an existing active tab and delivers snapshots to the new tab', async () => {
@@ -812,5 +860,241 @@ describe('Integration: reconnect, dead-role timing, offline killer, host auto-pa
     });
     expect(fullRes).toMatchObject({ ok: false, code: 'ROOM_FULL' });
     expect(server.roomStore.get(capCode)!.playerOrder).toHaveLength(20);
+  });
+
+  it('PERF-003: falls back automatically to HTTP polling when WebSocket upgrades are destroyed', async () => {
+    const { baseUrl } = await createTestServer();
+    const target = new URL(baseUrl);
+
+    const proxy = http.createServer((req, res) => {
+      const upstream = http.request(
+        {
+          hostname: target.hostname,
+          port: Number(target.port),
+          path: req.url,
+          method: req.method,
+          headers: req.headers,
+        },
+        (upstreamRes) => {
+          res.writeHead(upstreamRes.statusCode ?? 502, upstreamRes.headers);
+          upstreamRes.pipe(res);
+        },
+      );
+      upstream.on('error', () => {
+        res.statusCode = 502;
+        res.end('proxy error');
+      });
+      req.pipe(upstream);
+    });
+    proxy.on('upgrade', (_req, socket) => {
+      socket.destroy();
+    });
+
+    await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', () => resolve()));
+    const proxyUrl = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`;
+
+    try {
+      const sock = ioClient(proxyUrl, {
+        transports: ['websocket', 'polling'],
+        tryAllTransports: true,
+        autoConnect: true,
+        reconnection: true,
+        reconnectionDelay: 100,
+      });
+      sockets.push(sock);
+
+      let snapshots: ClientGameSnapshot[] = [];
+      sock.on(SERVER_EVENTS.STATE_SNAPSHOT, (s: ClientGameSnapshot) => snapshots.push(s));
+
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('Polling fallback connect timeout')), 4_000);
+        sock.once('connect', () => {
+          clearTimeout(timer);
+          resolve();
+        });
+      });
+      expect(sock.io.engine.transport.name).toBe('polling');
+
+      const created = await emitAck<RoomSessionData>(sock, CLIENT_EVENTS.ROOM_CREATE, {
+        displayName: 'FallbackHost',
+      });
+      expect(created.ok).toBe(true);
+      if (!created.ok || !created.data) throw new Error('room:create failed');
+      const sessionData = created.data;
+      await waitForCondition(() => snapshots.length >= 1, 'initial snapshot over polling');
+      expect(snapshots[snapshots.length - 1]!.me.displayName).toBe('FallbackHost');
+
+      // Disconnect & reconnect to confirm state restoration without duplicate commands
+      snapshots = [];
+      const reconnectPromise = new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('Polling fallback reconnect timeout')), 4_000);
+        sock.once('connect', () => {
+          clearTimeout(timer);
+          resolve();
+        });
+      });
+      sock.disconnect();
+      sock.connect();
+      await reconnectPromise;
+      expect(sock.io.engine.transport.name).toBe('polling');
+
+      const recon = await emitAck(sock, CLIENT_EVENTS.ROOM_RECONNECT, sessionData);
+      expect(recon.ok).toBe(true);
+      await waitForCondition(() => snapshots.length >= 1, 'restored snapshot over polling');
+      expect(snapshots).toHaveLength(1);
+      expect(snapshots[0]!.roomCode).toBe(sessionData.roomCode);
+    } finally {
+      proxy.closeAllConnections();
+      await new Promise<void>((resolve) => proxy.close(() => resolve()));
+    }
+  });
+
+  it('PERF-004: unicasts same-socket foreground resync (1 snapshot, 0 peer snapshots) while broadcasting true reconnect and supersession', async () => {
+    const { server, baseUrl, timers } = await createTestServer();
+    const { host, clients, roomCode } = await createRoomWithPlayers(baseUrl, 5);
+    await emitAck(host.socket, CLIENT_EVENTS.ROOM_CONFIG_UPDATE, {
+      killerCount: 1,
+      doctorCount: 1,
+      policeCount: 1,
+    });
+    await startAndAckAll(clients, host);
+    resetRateLimits(server, clients);
+    timers.triggerPhaseExpiry(roomCode);
+    await waitForSnapshot(host, (s) => s.phase === 'KILLER_PHASE', 'KILLER_PHASE');
+
+    const killer = clients.find((c) => c.lastSnapshot!.me.role === 'KILLER')!;
+    const peers = clients.filter((c) => c !== killer);
+    for (const c of clients) {
+      c.snapshots.length = 0;
+      c.killerGrids.length = 0;
+    }
+
+    // 1. Same-socket foreground resync -> 1 snapshot to self, 0 to peers, private grid replayed
+    const resyncAck = await emitAck(killer.socket, CLIENT_EVENTS.ROOM_RECONNECT, killer.session);
+    expect(resyncAck.ok).toBe(true);
+    await delay(50);
+    expect(killer.snapshots).toHaveLength(1);
+    expect(killer.killerGrids).toHaveLength(1);
+    for (const peer of peers) {
+      expect(peer.snapshots).toHaveLength(0);
+    }
+
+    // 2. True reconnect from disconnected socket -> broadcasts presence to peers
+    for (const c of clients) c.snapshots.length = 0;
+    killer.socket.disconnect();
+    await waitForCondition(() => peers.every((p) => p.snapshots.length >= 1), 'disconnect broadcast');
+    for (const c of clients) c.snapshots.length = 0;
+
+    const reconClient = await connectTestClient(baseUrl);
+    expect((await emitAck(reconClient.socket, CLIENT_EVENTS.ROOM_RECONNECT, killer.session)).ok).toBe(true);
+    await waitForCondition(() => peers.every((p) => p.snapshots.length >= 1), 'reconnect broadcast');
+    expect(reconClient.snapshots).toHaveLength(1);
+
+    // 3. Duplicate-tab supersession emits SESSION_SUPERSEDED and broadcasts to peers
+    for (const c of clients) c.snapshots.length = 0;
+    reconClient.snapshots.length = 0;
+    const supersededPromise = waitForEvent<{ reason: string }>(
+      reconClient.socket,
+      SERVER_EVENTS.SESSION_SUPERSEDED,
+    );
+    const tab2 = await connectTestClient(baseUrl);
+    expect((await emitAck(tab2.socket, CLIENT_EVENTS.ROOM_RECONNECT, killer.session)).ok).toBe(true);
+    expect(await supersededPromise).toEqual({ reason: 'NEW_TAB_CONNECTED' });
+    await waitForCondition(() => peers.every((p) => p.snapshots.length >= 1), 'supersession broadcast');
+  });
+
+  it('PERF-002: coalesces 10-player simultaneous room:ready, role:ack, and day:vote_confirm bursts into tiny public progress packets with exact state parity', async () => {
+    const { server, baseUrl, timers } = await createTestServer();
+    const { host, clients, roomCode } = await createRoomWithPlayers(baseUrl, 10);
+    const room = server.roomStore.get(roomCode)!;
+
+    const resetCounters = () => {
+      for (const c of clients) {
+        c.snapshots.length = 0;
+        c.progressEvents.length = 0;
+      }
+    };
+    const measure = () =>
+      clients.reduce(
+        (acc, c) => ({
+          snapCount: acc.snapCount + c.snapshots.length,
+          snapBytes:
+            acc.snapBytes +
+            c.snapshots.reduce((s, x) => s + Buffer.byteLength(JSON.stringify(x), 'utf8'), 0),
+          progCount: acc.progCount + c.progressEvents.length,
+          progBytes:
+            acc.progBytes +
+            c.progressEvents.reduce((s, x) => s + Buffer.byteLength(JSON.stringify(x), 'utf8'), 0),
+        }),
+        { snapCount: 0, snapBytes: 0, progCount: 0, progBytes: 0 },
+      );
+
+    // 1. 9 simultaneous room:ready
+    resetCounters();
+    await Promise.all(
+      clients.slice(1).map((c) => emitAck(c.socket, CLIENT_EVENTS.ROOM_READY, { ready: true })),
+    );
+    await delay(250);
+    const readyMetrics = measure();
+    expect(readyMetrics.snapCount).toBe(0);
+    expect(readyMetrics.progCount).toBeGreaterThanOrEqual(10);
+    expect(readyMetrics.progCount).toBeLessThanOrEqual(30); // 1–3 coalesced waves × 10 sockets (vs 90 snapshots)
+    expect(readyMetrics.progBytes).toBeLessThan(20_000); // vs ~178 KB baseline
+    expect(host.lastSnapshot!.players.filter((p) => !p.isHost && p.lobbyReady)).toHaveLength(9);
+
+    // Zero private keys in progress packets
+    for (const ev of host.progressEvents) {
+      const json = JSON.stringify(ev);
+      expect(json).not.toContain('role');
+      expect(json).not.toContain('sessionToken');
+    }
+
+    // Start match -> ROLE_REVEAL
+    expect((await emitAck(host.socket, CLIENT_EVENTS.ROOM_START, {})).ok).toBe(true);
+    await Promise.all(clients.map((c) => waitForSnapshot(c, (s) => s.phase === 'ROLE_REVEAL', 'ROLE_REVEAL')));
+
+    // 2. 9 simultaneous role:ack (leaves 1 un-acked so no transition)
+    resetCounters();
+    await Promise.all(
+      clients.slice(0, 9).map((c) => emitAck(c.socket, CLIENT_EVENTS.ROLE_ACK, {})),
+    );
+    await delay(250);
+    const ackMetrics = measure();
+    expect(ackMetrics.snapCount).toBe(0);
+    expect(ackMetrics.progCount).toBeGreaterThanOrEqual(10);
+    expect(ackMetrics.progCount).toBeLessThanOrEqual(30);
+    expect(ackMetrics.progBytes).toBeLessThan(20_000); // vs ~181 KB baseline
+    expect(host.lastSnapshot!.players.filter((p) => p.roleAcked)).toHaveLength(9);
+
+    // Complete role reveal & advance to VOTING
+    expect((await emitAck(clients[9]!.socket, CLIENT_EVENTS.ROLE_ACK, {})).ok).toBe(true);
+    await waitForSnapshot(host, (s) => s.phase === 'NIGHT_START', 'NIGHT_START');
+    resetRateLimits(server, clients);
+    while (room.phase !== 'VOTING') {
+      if (room.phase === 'DISCUSSION') {
+        expect((await emitAck(host.socket, CLIENT_EVENTS.HOST_END_DISCUSSION, {})).ok).toBe(true);
+      } else {
+        timers.triggerPhaseExpiry(roomCode);
+      }
+      await delay(10);
+    }
+    await Promise.all(clients.map((c) => waitForSnapshot(c, (s) => s.phase === 'VOTING', 'VOTING')));
+
+    // 3. 9 simultaneous day:vote_confirm (leaves 1 un-voted so no transition)
+    resetCounters();
+    await Promise.all(
+      clients.slice(0, 9).map((c) =>
+        emitAck(c.socket, CLIENT_EVENTS.DAY_VOTE_CONFIRM, { targetId: 'SKIP' }),
+      ),
+    );
+    await delay(250);
+    const voteMetrics = measure();
+    expect(voteMetrics.snapCount).toBe(0);
+    expect(voteMetrics.progCount).toBeGreaterThanOrEqual(10);
+    expect(voteMetrics.progCount).toBeLessThanOrEqual(30);
+    expect(voteMetrics.progBytes).toBeLessThan(10_000); // vs ~221 KB baseline
+    expect(host.lastSnapshot!.voteContext?.submittedCount).toBe(9);
+    expect(host.lastSnapshot!.voteContext?.totalLivingCount).toBe(10);
+    expect(host.lastSnapshot!.voteContext?.revealedTally).toBeNull();
   });
 });

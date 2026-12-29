@@ -1,7 +1,49 @@
-import { defineConfig } from 'vite';
+import { readdir, readFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { brotliCompressSync, constants as zlibConstants, gzipSync } from 'node:zlib';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
+
+function precompressHashedAssets(): Plugin {
+  let outDir = '';
+  return {
+    name: 'mafia-precompress-hashed-assets',
+    apply: 'build',
+    configResolved(resolved) {
+      outDir = path.resolve(resolved.root, resolved.build.outDir);
+    },
+    async closeBundle() {
+      const assetsDir = path.join(outDir, 'assets');
+      let entries: string[];
+      try {
+        entries = await readdir(assetsDir);
+      } catch {
+        return;
+      }
+
+      for (const name of entries) {
+        if (!name.endsWith('.js') && !name.endsWith('.css')) {
+          continue;
+        }
+        const filePath = path.join(assetsDir, name);
+        const content = await readFile(filePath);
+        const br = brotliCompressSync(content, {
+          params: {
+            [zlibConstants.BROTLI_PARAM_QUALITY]: 11,
+            [zlibConstants.BROTLI_PARAM_SIZE_HINT]: content.length,
+          },
+        });
+        const gz = gzipSync(content, { level: 9 });
+        await Promise.all([
+          writeFile(`${filePath}.br`, br),
+          writeFile(`${filePath}.gz`, gz),
+        ]);
+      }
+    },
+  };
+}
 
 export default defineConfig({
   plugins: [
@@ -51,6 +93,7 @@ export default defineConfig({
         navigateFallbackDenylist: [/^\/socket\.io/, /^\/health/],
       },
     }),
+    precompressHashedAssets(),
   ],
   server: {
     port: 5173,
