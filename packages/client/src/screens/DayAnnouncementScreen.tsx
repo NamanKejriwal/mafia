@@ -1,6 +1,6 @@
 import { EliminationResult } from './EliminationResult.js';
 import { useState } from 'react';
-import { AlertCircle, Settings2 } from 'lucide-react';
+import { AlertCircle, Settings2, Sunrise } from 'lucide-react';
 import { CLIENT_EVENTS, DAY_ANNOUNCEMENT_MS, type ClientGameSnapshot } from '@mafia/shared';
 import { Button } from '../components/Button.js';
 import { TimeBar } from '../components/CountdownTimer.js';
@@ -45,22 +45,22 @@ export function DayAnnouncementScreen({
 
   const victimName = outcome?.eliminatedPlayerName ?? null;
   return (
-    <div className="flex h-full flex-col justify-between bg-[#111110]">
+    <div className="flex h-full flex-col justify-between bg-canvas">
       <TimeBar
         secondsLeft={secondsLeft}
         totalSeconds={DAY_ANNOUNCEMENT_MS / 1000}
         accent="bone"
       />
 
-      <div className="flex items-center justify-between border-b border-[#282622] px-5 py-1.5">
-        <span className="text-[13px] font-medium text-[#a19b91]">
-          Morning · After night {roundNumber}
+      <div className="flex items-center justify-between border-b border-hairline px-5 py-1.5">
+        <span className="text-[13px] font-medium text-stone">
+          Morning · Night {roundNumber} results
         </span>
         {me.isHost ? (
           <button
             type="button"
             onClick={onOpenHostMenu}
-            className="tactile-press inline-flex min-h-[48px] cursor-pointer items-center gap-1.5 rounded-[8px] border border-[#33302b] px-3 text-[12px] font-semibold text-[#f2ede4]"
+            className="tactile-press inline-flex min-h-[48px] cursor-pointer items-center gap-1.5 rounded-panel border border-edge px-3 text-[12px] font-semibold text-bone"
           >
             <Settings2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
             Host
@@ -71,23 +71,21 @@ export function DayAnnouncementScreen({
       </div>
 
       <div className="ledger-scroll animate-fade-up min-h-0 overflow-y-auto px-6">
-        <div className="border-y border-[#33302b] py-6 text-left">
+        <div className="border-y border-edge py-6 text-center">
           {victimName && outcome ? (
             <EliminationResult outcome={outcome} mode={snapshot.config.gameMode} />
           ) : (
             <>
-              <h1 className="font-display text-[52px] leading-[0.96] tracking-[-0.02em] text-[#f2ede4]">
-                Nobody died last night.
+              <Sunrise className="mx-auto mb-5 size-12 text-ochre" strokeWidth={1.25} aria-hidden="true" />
+              <h1 className="font-display text-[52px] leading-[0.96] tracking-[-0.02em] text-bone">
+                No one was killed
               </h1>
-              <p className="mt-4 text-[15px] font-medium text-[#3b8c5e]">
-                Every player woke up safely.
-              </p>
             </>
           )}
         </div>
       </div>
 
-      <div className="safe-bottom border-t border-[#282622] px-5 pt-4">
+      <div className="safe-bottom border-t border-hairline px-5 pt-4">
         {error && (
           <p
             role="alert"
@@ -108,12 +106,12 @@ export function DayAnnouncementScreen({
             >
               Start discussion
             </Button>
-            <p className="font-mono tabular-nums text-center text-[12px] text-[#a19b91]">
+            <p className="font-mono tabular-nums text-center text-[12px] text-stone">
               Discussion in {secondsLeft}s
             </p>
           </div>
         ) : (
-          <span className="font-mono tabular-nums text-[12px] text-[#a19b91]">
+          <span className="font-mono tabular-nums text-[12px] text-stone">
             Discussion in {secondsLeft}s
           </span>
         )}

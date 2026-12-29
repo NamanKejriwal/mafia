@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { AlertCircle, Eye, EyeOff, FlaskConical, X } from 'lucide-react';
 import { CLIENT_EVENTS, type DemoRolePreference, type ErrorCode } from '@mafia/shared';
 import { Button } from '../components/Button.js';
@@ -44,6 +44,16 @@ export function LandingScreen() {
   const [demoRole, setDemoRole] = useState<DemoRolePreference>('RANDOM');
   const [demoError, setDemoError] = useState<string | null>(null);
   const [demoLoading, setDemoLoading] = useState(false);
+
+  const demoDialogRef = useRef<HTMLDialogElement>(null);
+
+  useLayoutEffect(() => {
+    if (!demoOpen) return;
+    const dialog = demoDialogRef.current;
+    if (!dialog) return;
+    if (!dialog.open) dialog.showModal();
+    return () => { if (dialog.open) dialog.close(); };
+  }, [demoOpen]);
 
   const displayedError = localError ?? actionError;
   const trimmedName = name.trim();
@@ -166,16 +176,13 @@ export function LandingScreen() {
       onSubmit={(e) => {
         void handleSubmit(e);
       }}
-      className="flex h-full flex-col justify-between bg-[#111110] px-6 pt-12"
+      className="ledger-scroll flex h-full flex-col gap-6 overflow-y-auto overscroll-contain bg-canvas px-6 pt-6 [scroll-padding-block:12px] min-[670px]:pt-12"
     >
       <div>
-        <div className="animate-fade-up border-b border-[#282622] pb-6">
-          <h1 className="font-display text-[68px] leading-[0.88] tracking-[-0.02em] text-[#f2ede4]">
-            Mafia
+        <div className="animate-fade-up border-b border-hairline pb-6">
+          <h1 className="font-display text-[68px] leading-[0.88] tracking-[-0.02em] text-bone">
+            MAFIA
           </h1>
-          <p className="mt-3 max-w-[240px] text-[15px] leading-snug text-[#a19b91]">
-            Automated Godfather for face-to-face party play.
-          </p>
         </div>
 
         <div className="mt-6 mb-6">
@@ -197,7 +204,7 @@ export function LandingScreen() {
         <div className="space-y-5">
           {tab === 'join' && (
             <div>
-              <label className="mb-2 block text-[13px] font-medium text-[#a19b91]">
+              <label className="mb-2 block text-[13px] font-medium text-stone">
                 Room code
               </label>
               <RoomCodeInput
@@ -217,12 +224,14 @@ export function LandingScreen() {
           <div>
             <label
               htmlFor="mafia-player-name"
-              className="mb-2 block text-[13px] font-medium text-[#a19b91]"
+              className="mb-2 block text-[13px] font-medium text-stone"
             >
               Your name
             </label>
             <input
               id="mafia-player-name"
+              data-keep-input-visible
+              enterKeyHint="go"
               type="text"
               maxLength={20}
               disabled={loading}
@@ -235,16 +244,15 @@ export function LandingScreen() {
                 setErrorTarget(null);
                 setActionError(null);
               }}
-              className={`min-h-[52px] w-full rounded-[10px] border bg-[#1a1917] px-4 text-[16px] font-medium text-[#f2ede4] placeholder-[#6e6a62] transition-colors duration-150 outline-none focus:border-[#f2ede4] disabled:opacity-45 ${
-                errorTarget === 'name' ? 'border-[#d43b2c]' : 'border-[#2f2c27]'
+              className={`min-h-[52px] w-full rounded-panel border bg-surface px-4 text-[16px] font-medium text-bone placeholder-dim transition-colors duration-150 outline-none focus:border-bone disabled:opacity-45 ${
+                errorTarget === 'name' ? 'border-vermilion' : 'border-edge'
               }`}
             />
           </div>
 
           {tab === 'create' && (
-            <p className="text-[13px] leading-relaxed text-[#a19b91]">
-              You play with a secret role too. Connect this phone to your speaker for public
-              voice cues.
+            <p className="text-[13px] leading-relaxed text-stone">
+              Use the host’s phone for spoken cues. Test the speaker in the lobby.
             </p>
           )}
 
@@ -260,13 +268,10 @@ export function LandingScreen() {
         </div>
       </div>
 
-      <div className="safe-bottom pt-6">
+      <div className="safe-bottom mt-auto shrink-0">
         <Button type="submit" variant="bone" disabled={!canSubmit} loading={loading}>
           {tab === 'join' ? 'Join room' : 'Create room'}
         </Button>
-        <p className="mt-3 text-center text-[12px] text-[#6e6a62]">
-          No account required. Works on mobile data and Wi-Fi.
-        </p>
         <div className="mt-2 flex justify-center">
           <button
             type="button"
@@ -275,40 +280,42 @@ export function LandingScreen() {
               setDemoError(null);
               setDemoOpen(true);
             }}
-            className="inline-flex min-h-[48px] items-center gap-1.5 rounded-full px-3 text-[12px] font-medium text-[#a19b91] transition-colors duration-150 hover:text-[#f2ede4]"
+            className="inline-flex min-h-[48px] items-center gap-1.5 rounded-full px-3 text-[12px] font-medium text-stone transition-colors duration-150 hover:text-bone"
           >
             <FlaskConical className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-            <span>Demo mode (solo test with bots)</span>
+            <span>Solo demo</span>
           </button>
         </div>
       </div>
     </form>
 
     {demoOpen && (
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Demo mode"
-        className="absolute inset-0 z-30 flex items-center justify-center bg-[#090909]/85 px-5 backdrop-blur-sm"
+      <dialog
+        ref={demoDialogRef}
+        aria-labelledby="demo-title"
+        onCancel={(event) => {
+          event.preventDefault();
+          if (!demoLoading) setDemoOpen(false);
+        }}
+        className="ledger-scroll safe-bottom m-auto max-h-[calc(var(--visible-height,100dvh)-24px)] w-[calc(100%-24px)] max-w-[380px] overflow-y-auto overscroll-contain rounded-panel border border-edge bg-[#171614] text-bone [scroll-padding-block:12px] backdrop:bg-black/85"
       >
         <form
           onSubmit={(e) => {
             void handleDemoSubmit(e);
           }}
-          className="animate-fade-up w-full max-w-[380px] rounded-[16px] border border-[#2f2c27] bg-[#171614] p-5"
+          className="w-full px-5 pt-5"
         >
-          <div className="flex items-start justify-between border-b border-[#282622] pb-3">
+          <div className="flex items-start justify-between border-b border-hairline pb-3">
             <div>
-              <h2 className="font-display text-[28px] leading-none text-[#f2ede4]">Demo mode</h2>
-              <p className="mt-1.5 text-[12px] text-[#a19b91]">
-                Spawns bot players so you can test roles, audio, and voting solo.
-              </p>
+              <h2 id="demo-title" className="font-display text-[28px] leading-none text-bone">Solo demo</h2>
             </div>
             <button
               type="button"
               aria-label="Close demo mode"
+              autoFocus
+              disabled={demoLoading}
               onClick={() => setDemoOpen(false)}
-              className="flex min-h-[48px] min-w-[48px] items-center justify-center rounded-full text-[#a19b91] transition-colors hover:bg-[#22201d] hover:text-[#f2ede4]"
+              className="flex min-h-[48px] min-w-[48px] items-center justify-center rounded-full text-stone transition-colors hover:bg-hover hover:text-bone"
             >
               <X className="h-4 w-4" strokeWidth={1.75} />
             </button>
@@ -316,11 +323,15 @@ export function LandingScreen() {
 
           <div className="mt-4 space-y-3.5">
             <div>
-              <label htmlFor="demo-id" className="mb-1.5 block text-[12px] font-medium text-[#a19b91]">
+              <label htmlFor="demo-id" className="mb-1.5 block text-[12px] font-medium text-stone">
                 Demo ID
               </label>
               <input
                 id="demo-id"
+                data-keep-input-visible
+                enterKeyHint="next"
+                autoCorrect="off"
+                spellCheck={false}
                 type="text"
                 autoComplete="off"
                 autoCapitalize="none"
@@ -331,17 +342,21 @@ export function LandingScreen() {
                   setDemoId(e.target.value);
                   setDemoError(null);
                 }}
-                className="min-h-[48px] w-full rounded-[10px] border border-[#2f2c27] bg-[#111110] px-3.5 text-[15px] text-[#f2ede4] placeholder-[#6e6a62] outline-none focus:border-[#f2ede4] disabled:opacity-45"
+                className="min-h-[48px] w-full rounded-panel border border-edge bg-canvas px-3.5 text-[16px] text-bone placeholder-dim outline-none focus:border-bone disabled:opacity-45"
               />
             </div>
 
             <div>
-              <label htmlFor="demo-passcode" className="mb-1.5 block text-[12px] font-medium text-[#a19b91]">
+              <label htmlFor="demo-passcode" className="mb-1.5 block text-[12px] font-medium text-stone">
                 Passcode
               </label>
               <div className="relative">
                 <input
                   id="demo-passcode"
+                  data-keep-input-visible
+                  enterKeyHint="next"
+                  autoCapitalize="none"
+                  spellCheck={false}
                   type={showPasscode ? 'text' : 'password'}
                   autoComplete="off"
                   disabled={demoLoading}
@@ -351,13 +366,13 @@ export function LandingScreen() {
                     setDemoPasscode(e.target.value);
                     setDemoError(null);
                   }}
-                  className="min-h-[48px] w-full rounded-[10px] border border-[#2f2c27] bg-[#111110] py-2 pl-3.5 pr-14 text-[15px] text-[#f2ede4] placeholder-[#6e6a62] outline-none focus:border-[#f2ede4] disabled:opacity-45"
+                  className="min-h-[48px] w-full rounded-panel border border-edge bg-canvas py-2 pl-3.5 pr-14 text-[16px] text-bone placeholder-dim outline-none focus:border-bone disabled:opacity-45"
                 />
                 <button
                   type="button"
                   aria-label={showPasscode ? 'Hide passcode' : 'Show passcode'}
                   onClick={() => setShowPasscode((prev) => !prev)}
-                  className="absolute right-1 top-1/2 flex h-[48px] w-[48px] -translate-y-1/2 items-center justify-center rounded-lg text-[#a19b91] hover:text-[#f2ede4]"
+                  className="absolute right-1 top-1/2 flex h-[48px] w-[48px] -translate-y-1/2 items-center justify-center rounded-lg text-stone hover:text-bone"
                 >
                   {showPasscode ? (
                     <EyeOff className="h-4 w-4" strokeWidth={1.75} />
@@ -369,11 +384,14 @@ export function LandingScreen() {
             </div>
 
             <div>
-              <label htmlFor="demo-name" className="mb-1.5 block text-[12px] font-medium text-[#a19b91]">
+              <label htmlFor="demo-name" className="mb-1.5 block text-[12px] font-medium text-stone">
                 Your name
               </label>
               <input
                 id="demo-name"
+                data-keep-input-visible
+                enterKeyHint="go"
+                autoComplete="nickname"
                 type="text"
                 maxLength={20}
                 disabled={demoLoading}
@@ -382,12 +400,12 @@ export function LandingScreen() {
                   setDemoName(e.target.value);
                   setDemoError(null);
                 }}
-                className="min-h-[48px] w-full rounded-[10px] border border-[#2f2c27] bg-[#111110] px-3.5 text-[15px] text-[#f2ede4] placeholder-[#6e6a62] outline-none focus:border-[#f2ede4] disabled:opacity-45"
+                className="min-h-[48px] w-full rounded-panel border border-edge bg-canvas px-3.5 text-[16px] text-bone placeholder-dim outline-none focus:border-bone disabled:opacity-45"
               />
             </div>
 
             <div>
-              <span className="mb-1.5 block text-[12px] font-medium text-[#a19b91]">
+              <span className="mb-1.5 block text-[12px] font-medium text-stone">
                 Room size
               </span>
               <div className="grid grid-cols-2 gap-2">
@@ -397,10 +415,10 @@ export function LandingScreen() {
                     type="button"
                     disabled={demoLoading}
                     onClick={() => setDemoPlayers(count)}
-                    className={`min-h-[48px] rounded-[10px] border text-[13px] font-medium transition-colors ${
+                    className={`min-h-[48px] rounded-panel border text-[13px] font-medium transition-colors ${
                       demoPlayers === count
-                        ? 'border-[#f2ede4] bg-[#f2ede4] text-[#111110]'
-                        : 'border-[#2f2c27] bg-[#111110] text-[#a19b91]'
+                        ? 'border-bone bg-bone text-canvas'
+                        : 'border-edge bg-canvas text-stone'
                     }`}
                   >
                     {count} players ({count - 1} bots)
@@ -410,7 +428,7 @@ export function LandingScreen() {
             </div>
 
             <div>
-              <span className="mb-1.5 block text-[12px] font-medium text-[#a19b91]">
+              <span className="mb-1.5 block text-[12px] font-medium text-stone">
                 Your role
               </span>
               <div className="flex flex-wrap gap-1.5">
@@ -430,8 +448,8 @@ export function LandingScreen() {
                     onClick={() => setDemoRole(option.id)}
                     className={`min-h-[48px] rounded-full border px-3 text-[12px] font-medium transition-colors ${
                       demoRole === option.id
-                        ? 'border-[#d43b2c] bg-[#d43b2c] text-[#f2ede4]'
-                        : 'border-[#2f2c27] bg-[#111110] text-[#a19b91]'
+                        ? 'border-vermilion bg-vermilion text-bone'
+                        : 'border-edge bg-canvas text-stone'
                     }`}
                   >
                     {option.label}
@@ -453,19 +471,11 @@ export function LandingScreen() {
 
           <div className="mt-5 flex flex-col gap-2">
             <Button type="submit" variant="bone" loading={demoLoading}>
-              Start Demo Room
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              disabled={demoLoading}
-              onClick={() => setDemoOpen(false)}
-            >
-              Cancel
+              Start demo room
             </Button>
           </div>
         </form>
-      </div>
+      </dialog>
     )}
     </div>
   );

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { AlertCircle, ArrowLeft, Settings2 } from 'lucide-react';
 import { CLIENT_EVENTS, type ClientGameSnapshot } from '@mafia/shared';
+import { Drama, House, Square } from 'lucide-react';
 import { Button } from '../components/Button.js';
 import { emitAck, formatErrorCode } from '../net/socketClient.js';
 
@@ -34,17 +35,18 @@ export function GameOverScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: GameOv
 
   const heading =
     gameOver.winner === 'CITY'
-      ? 'City wins.'
+      ? 'City wins'
       : gameOver.winner === 'MAFIA'
-        ? 'Mafia wins.'
-        : 'Game ended.';
+        ? 'Mafia wins'
+        : 'The host ended the game';
 
+  const ResultIcon = gameOver.winner === 'CITY' ? House : gameOver.winner === 'MAFIA' ? Drama : Square;
   const accentText =
     gameOver.winner === 'CITY'
-      ? 'text-[#3b8c5e]'
+      ? 'text-success-ink'
       : gameOver.winner === 'MAFIA'
-        ? 'text-[#d43b2c]'
-        : 'text-[#c89b3c]';
+        ? 'text-danger-ink'
+        : 'text-ochre';
 
   const playerNameById = new Map<string, string>(
     gameOver.players.map((p) => [p.id, p.displayName]),
@@ -65,8 +67,8 @@ export function GameOverScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: GameOv
   };
 
   return (
-    <div className="flex h-full flex-col bg-[#111110]">
-      <div className="flex items-center justify-between gap-2 border-b border-[#282622] px-4 py-1.5">
+    <div className="flex h-full flex-col bg-canvas">
+      <div className="flex items-center justify-between gap-2 border-b border-hairline px-4 py-1.5">
         <div className="flex min-w-0 items-center gap-2">
           <button
             type="button"
@@ -77,18 +79,18 @@ export function GameOverScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: GameOv
               setLeaving(true);
               void onLeaveRoom().finally(() => setLeaving(false));
             }}
-            className="tactile-press inline-flex min-h-[48px] shrink-0 cursor-pointer items-center gap-1 rounded-[8px] border border-[#33302b] px-2.5 text-[12px] font-semibold text-[#f2ede4] hover:bg-[#1a1917] disabled:opacity-45"
+            className="tactile-press inline-flex min-h-[48px] shrink-0 cursor-pointer items-center gap-1 rounded-panel border border-edge px-2.5 text-[12px] font-semibold text-bone hover:bg-surface disabled:opacity-45"
           >
             <ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
             Leave
           </button>
-          <span className="truncate text-[13px] font-medium text-[#a19b91]">Game over</span>
+          <span className="truncate text-[13px] font-medium text-stone">Game over</span>
         </div>
         {me.isHost ? (
           <button
             type="button"
             onClick={onOpenHostMenu}
-            className="tactile-press inline-flex min-h-[48px] cursor-pointer items-center gap-1.5 rounded-[8px] border border-[#33302b] px-3 text-[12px] font-semibold text-[#f2ede4]"
+            className="tactile-press inline-flex min-h-[48px] cursor-pointer items-center gap-1.5 rounded-panel border border-edge px-3 text-[12px] font-semibold text-bone"
           >
             <Settings2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
             Host
@@ -98,46 +100,50 @@ export function GameOverScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: GameOv
         )}
       </div>
 
-      <div className="ledger-scroll flex-1 overflow-y-auto">
-        <div className="border-b border-[#282622] px-5 py-7">
+      <div className="ledger-scroll min-h-0 flex-1 overflow-y-auto">
+        <div className="border-b border-hairline px-5 py-7 text-center">
+          <ResultIcon className={`mx-auto mb-4 size-12 ${accentText}`} strokeWidth={1.25} aria-hidden="true" />
           <h1
-            className={`font-display text-[58px] leading-[0.92] tracking-[-0.02em] ${accentText}`}
+            className={`font-display text-[clamp(38px,11vw,54px)] leading-none tracking-[-0.02em] ${accentText}`}
           >
             {heading}
           </h1>
+          {gameOver.winner !== 'CITY' && gameOver.winner !== 'MAFIA' && (
+            <p className="mt-3 text-sm text-stone">No winner was declared.</p>
+          )}
           {finalVictim && (
             <p className="mt-3 break-words text-[16px] text-[#d8d2c8]">
               {finalVictim} was killed last night.
             </p>
           )}
-          <p className="mt-2.5 text-[14px] text-[#a19b91]">
+          <p className="mt-2.5 text-[14px] text-stone">
             {formatDuration(gameOver.durationSec)} · {gameOver.totalNights} night
             {gameOver.totalNights !== 1 ? 's' : ''} played
           </p>
         </div>
 
         {/* Hairline Role Reveal Ledger */}
-        <section className="border-b border-[#282622]">
-          <p className="border-b border-[#282622] px-5 py-2.5 text-[12px] font-medium text-[#a19b91]">
+        <section className="border-b border-hairline">
+          <p className="border-b border-hairline px-5 py-2.5 text-[12px] font-medium text-stone">
             All roles
           </p>
-          <div className="divide-y divide-[#282622]">
+          <div className="divide-y divide-hairline">
             {gameOver.players.map((p) => (
               <div
                 key={p.id}
                 className="grid min-h-[46px] grid-cols-[1fr_auto_auto] items-center gap-4 px-5 text-[14px]"
               >
-                <span className="truncate font-medium text-[#f2ede4]">{p.displayName}</span>
+                <span className="truncate font-medium text-bone">{p.displayName}</span>
                 <span
                   className={`text-[12px] font-medium capitalize ${
-                    p.role === 'KILLER' ? 'text-[#ef8d82]' : 'text-[#a19b91]'
+                    p.role === 'KILLER' ? 'text-[#ef8d82]' : 'text-stone'
                   }`}
                 >
                   {p.role.toLowerCase()}
                 </span>
                 <span
                   className={`w-[72px] text-right text-[12px] ${
-                    p.isAlive ? 'text-[#3b8c5e]' : 'text-[#6e6a62]'
+                    p.isAlive ? 'text-success-ink' : 'text-dim'
                   }`}
                 >
                   {p.isAlive
@@ -153,9 +159,9 @@ export function GameOverScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: GameOv
 
         {/* Night Timeline (strictly zero Killer taps or signal chips) */}
         {gameOver.nightRecords.length > 0 && (
-          <section className="border-b border-[#282622] px-5 py-5">
-            <p className="mb-3 text-[12px] font-medium text-[#a19b91]">Night outcomes</p>
-            <div className="divide-y divide-[#282622]">
+          <section className="border-b border-hairline px-5 py-5">
+            <p className="mb-3 text-[12px] font-medium text-stone">Night outcomes</p>
+            <div className="divide-y divide-hairline">
               {gameOver.nightRecords.map((rec) => {
                 const targetText = rec.killerTargetName
                   ? `Target: ${rec.killerTargetName}`
@@ -166,15 +172,15 @@ export function GameOverScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: GameOv
                     : 'No Doctor save';
                 return (
                   <div key={rec.nightNumber} className="py-3 first:pt-0 last:pb-0">
-                    <p className="font-mono text-[11px] font-medium text-[#c89b3c]">
+                    <p className="font-mono text-[11px] font-medium text-ochre">
                       NIGHT {rec.nightNumber}
                     </p>
-                    <p className="mt-0.5 text-[14px] font-medium text-[#f2ede4]">
+                    <p className="mt-0.5 text-[14px] font-medium text-bone">
                       {targetText} · {savedText}
                       {rec.wasSaved ? ' (blocked)' : ''}
                     </p>
                     {rec.policeInvestigations.map((inv, idx) => (
-                      <p key={idx} className="mt-0.5 text-[12px] text-[#a19b91]">
+                      <p key={idx} className="mt-0.5 text-[12px] text-stone">
                         {inv.policeName} checked {inv.targetName}:{' '}
                         <span className={inv.isKiller ? 'text-[#ef8d82]' : 'text-[#7dd3a2]'}>
                           {inv.isKiller ? 'Killer' : 'Not a killer'}
@@ -191,8 +197,8 @@ export function GameOverScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: GameOv
         {/* Aggregate Vote History */}
         {gameOver.voteHistory.length > 0 && (
           <section className="px-5 py-5">
-            <p className="mb-3 text-[12px] font-medium text-[#a19b91]">Vote history</p>
-            <div className="divide-y divide-[#282622]">
+            <p className="mb-3 text-[12px] font-medium text-stone">Vote history</p>
+            <div className="divide-y divide-hairline">
               {gameOver.voteHistory.map((entry, idx) => {
                 const tallyParts = entry.voteTally
                   ? Object.entries(entry.voteTally)
@@ -204,16 +210,16 @@ export function GameOverScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: GameOv
                   : [];
                 return (
                   <div key={`${entry.number}-${entry.voteRound ?? idx}`} className="py-3 first:pt-0">
-                    <p className="font-mono text-[11px] font-medium text-[#c89b3c]">
+                    <p className="font-mono text-[11px] font-medium text-ochre">
                       DAY {entry.number} · ROUND {entry.voteRound ?? 1}
                     </p>
-                    <p className="mt-0.5 text-[14px] font-medium text-[#f2ede4]">
+                    <p className="mt-0.5 text-[14px] font-medium text-bone">
                       {entry.eliminatedPlayerName
                         ? `${entry.eliminatedPlayerName} voted out`
                         : 'Nobody eliminated'}
                     </p>
                     {tallyParts.length > 0 && (
-                      <p className="mt-0.5 text-[12px] text-[#a19b91]">
+                      <p className="mt-0.5 text-[12px] text-stone">
                         {tallyParts.join(' · ')}
                       </p>
                     )}
@@ -224,12 +230,12 @@ export function GameOverScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: GameOv
           </section>
         )}
 
-        <p className="px-5 pb-5 text-[12px] text-[#6e6a62]">
+        <p className="px-5 pb-5 text-[12px] text-dim">
           Private Killer taps and signal chips are never saved or shown.
         </p>
       </div>
 
-      <div className="safe-bottom border-t border-[#282622] bg-[#111110] px-5 pt-3">
+      <div className="safe-bottom border-t border-hairline bg-canvas px-5 pt-3">
         {error && (
           <p
             role="alert"
@@ -247,12 +253,12 @@ export function GameOverScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: GameOv
               void handlePlayAgain();
             }}
           >
-            Play again with same group
+            Play again
           </Button>
         ) : (
           <div className="space-y-2.5">
-            <p className="text-center text-[12px] text-[#a19b91]">
-              Waiting for host to start the next round.
+            <p className="text-center text-[12px] text-stone">
+              Waiting for the host to start a new game.
             </p>
             <Button
               variant="outline"

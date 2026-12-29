@@ -6,10 +6,10 @@ import { Emblem } from './EliminationResult.js';
 import { defaultWatchGame, type getElimination, spectatorPhase } from './spectator.js';
 
 const variants = {
-  candle: { title: "You didn't survive the night.", emblem: 'candle', color: '#a1b9da' },
-  ballot: { title: 'The village betrayed you.', emblem: 'ballot', color: '#dbad57' },
-  caught: { title: 'Your cover was blown.', emblem: 'caught', color: '#ef8d82' },
-  masked: { title: 'The village voted you out.', emblem: 'ballot', color: '#dbad57' },
+  candle: { title: "You were killed", emblem: 'candle', color: '#a1b9da' },
+  ballot: { title: 'You were voted out', emblem: 'ballot', color: '#dbad57' },
+  caught: { title: 'The village caught you', emblem: 'caught', color: '#ef8d82' },
+  masked: { title: 'You were voted out', emblem: 'ballot', color: '#dbad57' },
 } as const;
 
 interface Props {
@@ -34,9 +34,9 @@ export function SpectatorScreen({ snapshot, elimination, onOpenHostMenu, childre
   if (watching) {
     return (
       <div className="flex h-full flex-col">
-        <div className={`flex items-center justify-between border-b px-5 text-sm ${night ? 'border-[#171717] bg-sleep text-[#66645f]' : 'border-hairline text-stone'}`}>
+        <div className={`flex items-center justify-between border-b px-5 text-sm ${night ? 'border-[#171717] bg-sleep text-[#93908a]' : 'border-hairline text-stone'}`}>
           <button type="button" onClick={() => setWatching(false)} className="flex min-h-12 items-center gap-2">
-            <ArrowLeft size={16} aria-hidden="true" /> Back to spectator screen
+            <ArrowLeft size={16} aria-hidden="true" /> Spectator
           </button>
           {phase === 'Night' && host}
         </div>
@@ -47,7 +47,7 @@ export function SpectatorScreen({ snapshot, elimination, onOpenHostMenu, childre
 
   return (
     <div className="ledger-scroll flex h-full flex-col overflow-y-auto bg-canvas">
-      <header className={`flex min-h-14 shrink-0 items-center justify-between border-b px-5 text-sm ${night ? 'border-[#171717] bg-sleep text-[#66645f]' : 'border-hairline text-stone'}`}>
+      <header className={`flex min-h-14 shrink-0 items-center justify-between border-b px-5 text-sm ${night ? 'border-[#171717] bg-sleep text-[#93908a]' : 'border-hairline text-stone'}`}>
         <span className="flex items-center gap-2"><Eye size={16} aria-hidden="true" /> Spectator</span>
         {host}
       </header>
@@ -62,15 +62,18 @@ export function SpectatorScreen({ snapshot, elimination, onOpenHostMenu, childre
           {title}
         </h1>
         <p className="mx-auto mt-5 max-w-[260px] text-sm leading-relaxed text-stone">
-          Please stay silent and keep your role secret until the game ends.
+          {elimination.kind === 'caught'
+            ? 'Stay silent and keep your teammates’ roles secret.'
+            : 'Stay silent and keep your role secret.'}
         </p>
+        <p className="mx-auto mt-3 max-w-[260px] text-sm text-stone">The final results will open for everyone.</p>
       </section>
       <footer className="safe-bottom shrink-0 px-5">
         <div aria-live="polite" className="mb-5 flex justify-between border-y border-hairline py-4 text-sm">
           <span>Round {snapshot.roundNumber} · {phase}</span>
           <span className="text-stone">{alive} of {snapshot.players.length} alive</span>
         </div>
-        <Button onClick={() => setWatching(true)}><Eye size={18} aria-hidden="true" /> Watch Game</Button>
+        <Button onClick={() => setWatching(true)}><Eye size={18} aria-hidden="true" /> Watch game</Button>
       </footer>
     </div>
   );

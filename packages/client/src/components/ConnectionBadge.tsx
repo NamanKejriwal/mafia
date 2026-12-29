@@ -12,16 +12,16 @@ export function ConnectionBadge({ state }: ConnectionBadgeProps) {
 
   const label =
     state === 'connecting'
-      ? 'Connecting...'
+      ? 'Connecting'
       : state === 'reconnecting'
-        ? 'Reconnecting...'
+        ? 'Reconnecting'
         : 'Offline';
 
   return (
     <div
       role="status"
       aria-live="polite"
-      className="pointer-events-none absolute top-1 left-1/2 z-50 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-[#3a362f] bg-[#1a1917] px-3 py-1.5 text-[12px] font-medium text-[#c89b3c]"
+      className="pointer-events-none absolute top-1 left-1/2 z-50 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-[#3a362f] bg-surface px-3 py-1.5 text-[12px] font-medium text-ochre"
     >
       {state === 'offline' ? (
         <WifiOff className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />

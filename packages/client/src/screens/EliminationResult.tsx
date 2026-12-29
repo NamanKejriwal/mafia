@@ -2,8 +2,8 @@ import type { GameMode, PublicHistoryEntry } from '@mafia/shared';
 
 const outcomes = {
   caught: { title: 'Killer caught', detail: 'was voted out.', color: '#ef8d82' },
-  vote: { title: 'Village vote', detail: 'was voted out.', color: '#dbad57' },
-  night: { title: 'Nightfall', detail: 'was killed last night.', color: '#a1b9da' },
+  vote: { title: 'Vote result', detail: 'was voted out.', color: '#dbad57' },
+  night: { title: 'Killed at night', detail: 'was killed last night.', color: '#a1b9da' },
 };
 
 export function Emblem({ kind }: { kind: keyof typeof outcomes | 'ballot' | 'candle' }) {
@@ -58,12 +58,16 @@ export function EliminationResult({ outcome, mode }: { outcome: PublicHistoryEnt
   return (
     <section role="status" className="text-center" style={{ color }}>
       <Emblem kind={kind} />
-      <p className="mt-3 text-[12px] font-semibold uppercase tracking-[0.18em]">{title}</p>
-      <h1 className="mt-2 font-display text-[clamp(40px,13vw,60px)] leading-none text-[#f2ede4] [overflow-wrap:anywhere]">
+      <p className="mt-3 text-[12px] font-semibold tracking-[0.04em]">{title}</p>
+      <h1 className="mt-2 font-display text-[clamp(40px,13vw,60px)] leading-none text-bone [overflow-wrap:anywhere]">
         {outcome.eliminatedPlayerName}
         <span className="mt-1 block text-[28px] leading-tight text-[#d8d2c8]">{detail}</span>
       </h1>
-      {kind !== 'caught' && <p className="mt-3 text-[13px] text-[#a19b91]">Role hidden</p>}
+      {kind !== 'caught' && (
+        <p className="mt-3 text-[13px] text-stone">
+          {kind === 'vote' && mode === 'MASKED' ? 'Roles stay hidden until game over.' : 'Role hidden'}
+        </p>
+      )}
     </section>
   );
 }

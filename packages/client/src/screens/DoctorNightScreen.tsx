@@ -61,7 +61,7 @@ export function DoctorNightScreen({ snapshot }: DoctorNightScreenProps) {
   if (showGate && !me.hasSubmittedCurrentAction) {
     return (
       <WakeBufferGate
-        roleLabel="Doctor,"
+        roleLabel="Doctor"
         wakeBufferEndsAt={wakeBufferEndsAt}
         wakeBufferSec={config.wakeBufferSec}
         isPaused={isPaused}
@@ -75,16 +75,16 @@ export function DoctorNightScreen({ snapshot }: DoctorNightScreenProps) {
   }
 
   return (
-    <div className="flex h-full flex-col bg-[#111110]">
+    <div className="flex h-full flex-col bg-sleep">
       <TimeBar secondsLeft={secondsLeft} totalSeconds={totalActionSec} accent="sage" />
 
-      <div className="flex items-end justify-between border-b border-[#282622] px-5 pt-4 pb-3">
+      <div className="flex items-end justify-between border-b border-hairline px-5 pt-4 pb-3">
         <div>
-          <h2 className="font-display text-[34px] leading-none tracking-[-0.02em] text-[#f2ede4]">
+          <h2 className="font-display text-[34px] leading-none tracking-[-0.02em] text-bone">
             Who will you save?
           </h2>
-          <p className="mt-1 text-[12px] text-[#a19b91]">
-            You can save yourself or repeat a player.
+          <p className="mt-1 text-[12px] text-stone">
+            You can save yourself or choose the same player again.
           </p>
         </div>
         <CountdownTimer
@@ -95,7 +95,7 @@ export function DoctorNightScreen({ snapshot }: DoctorNightScreenProps) {
         />
       </div>
 
-      <div className="ledger-scroll flex-1 overflow-y-auto">
+      <div className="ledger-scroll min-h-0 flex-1 overflow-y-auto">
         {living.map((p, idx) => (
           <PlayerCard
             key={p.id}
@@ -112,7 +112,7 @@ export function DoctorNightScreen({ snapshot }: DoctorNightScreenProps) {
         ))}
       </div>
 
-      <div className="safe-bottom border-t border-[#282622] bg-[#111110] px-5 pt-3">
+      <div className="safe-bottom border-t border-hairline bg-canvas px-5 pt-3">
         {error && (
           <p
             role="alert"
@@ -130,7 +130,7 @@ export function DoctorNightScreen({ snapshot }: DoctorNightScreenProps) {
             void handleConfirmSave();
           }}
         >
-          {chosenPlayer ? `Protect ${chosenPlayer.displayName}` : 'Select a player'}
+          {chosenPlayer ? chosenPlayer.id === me.id ? 'Save yourself' : `Save ${chosenPlayer.displayName}` : 'Select a player'}
         </Button>
       </div>
     </div>

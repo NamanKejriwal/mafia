@@ -30,7 +30,7 @@ export function SleepingScreen() {
           City is <em className="block">sleeping.</em>
         </h1>
         <p className="mx-auto mt-6 max-w-[24ch] text-[15px] leading-relaxed text-[#7c7a76]">
-          Keep your eyes closed and wait for the voice.
+          Keep your eyes closed. Wait for the next cue.
         </p>
       </div>
     </div>
