@@ -47,7 +47,7 @@ export function SpectatorScreen({ snapshot, elimination, onOpenHostMenu, childre
 
   return (
     <div className="ledger-scroll flex h-full flex-col overflow-y-auto bg-canvas">
-      <header className={`flex min-h-14 shrink-0 items-center justify-between border-b px-5 text-sm ${night ? 'border-[#171717] bg-sleep text-[#93908a]' : 'border-hairline text-stone'}`}>
+      <header className="flex min-h-14 shrink-0 items-center justify-between border-b border-hairline px-5 text-sm text-stone">
         <span className="flex items-center gap-2"><Eye size={16} aria-hidden="true" /> Spectator</span>
         {host}
       </header>

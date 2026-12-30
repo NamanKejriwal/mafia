@@ -11,10 +11,16 @@ export function useVisibleViewport() {
 
     let frame = 0;
     const synchronize = () => {
-      if (viewport && viewport.scale === 1) {
+      if (viewport && Math.abs(viewport.scale - 1) < 0.01) {
+        const offsetTop = Math.max(0, viewport.offsetTop);
+        const visibleBottom = Math.max(0, window.innerHeight - offsetTop - viewport.height);
         root.style.setProperty('--visible-height', viewport.height + 'px');
+        root.style.setProperty('--visible-offset-top', offsetTop + 'px');
+        root.style.setProperty('--visible-bottom', visibleBottom + 'px');
       } else {
         root.style.removeProperty('--visible-height');
+        root.style.removeProperty('--visible-offset-top');
+        root.style.removeProperty('--visible-bottom');
       }
 
       cancelAnimationFrame(frame);
@@ -31,12 +37,16 @@ export function useVisibleViewport() {
     root.addEventListener('focusin', synchronize);
     window.addEventListener('resize', synchronize);
     viewport?.addEventListener('resize', synchronize);
+    viewport?.addEventListener('scroll', synchronize);
     return () => {
       cancelAnimationFrame(frame);
       root.removeEventListener('focusin', synchronize);
       window.removeEventListener('resize', synchronize);
       viewport?.removeEventListener('resize', synchronize);
+      viewport?.removeEventListener('scroll', synchronize);
       root.style.removeProperty('--visible-height');
+      root.style.removeProperty('--visible-offset-top');
+      root.style.removeProperty('--visible-bottom');
     };
   }, []);
 

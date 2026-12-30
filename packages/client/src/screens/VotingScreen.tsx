@@ -111,7 +111,7 @@ export function VotingScreen({ snapshot, onOpenHostMenu }: VotingScreenProps) {
             </div>
             <div className="mt-2 h-[2px] w-full overflow-hidden bg-hairline">
               <div
-                className="h-full w-full origin-left bg-ochre"
+                className="game-progress h-full w-full origin-left bg-ochre"
                 style={{
                   transform: `scaleX(${progress})`,
                   transition: 'transform 220ms cubic-bezier(0.23, 1, 0.32, 1)',

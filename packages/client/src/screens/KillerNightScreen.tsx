@@ -164,7 +164,7 @@ export function KillerNightScreen({ snapshot }: KillerNightScreenProps) {
           totalSeconds={totalActionSec}
           accent={secondsLeft <= 8 ? 'ochre' : 'vermilion'}
         />
-        <div className="safe-bottom flex flex-1 flex-col justify-between px-6 pt-12">
+        <div className="ledger-scroll safe-bottom flex min-h-0 flex-1 flex-col justify-between overflow-y-auto px-6 pt-12">
           <div>
             <CountdownTimer
               secondsLeft={secondsLeft}
@@ -242,7 +242,7 @@ export function KillerNightScreen({ snapshot }: KillerNightScreenProps) {
           <p className="mt-1 text-[12px] text-stone">
             {fellowKillers.length > 0
               ? 'All Killers must submit the same target before confirming.'
-              : 'Tap a player, then click Submit to lock your target.'}
+              : 'Tap a player, then tap Submit to lock your target.'}
           </p>
         </div>
         <CountdownTimer

@@ -1,7 +1,6 @@
 import { useState } from 'react';
-import { AlertCircle, ArrowLeft, Settings2 } from 'lucide-react';
+import { AlertCircle, ArrowLeft, Drama, House, Settings2, Square } from 'lucide-react';
 import { CLIENT_EVENTS, type ClientGameSnapshot } from '@mafia/shared';
-import { Drama, House, Square } from 'lucide-react';
 import { Button } from '../components/Button.js';
 import { emitAck, formatErrorCode } from '../net/socketClient.js';
 

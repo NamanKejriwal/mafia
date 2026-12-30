@@ -18,14 +18,14 @@ export function DoctorNightScreen({ snapshot }: DoctorNightScreenProps) {
 
   const [unlockedEarly, setUnlockedEarly] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [confirmedName, setConfirmedName] = useState<string | null>(null);
+  const [confirmedLocally, setConfirmedLocally] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     setUnlockedEarly(false);
     setSelectedId(null);
-    setConfirmedName(null);
+    setConfirmedLocally(false);
     setError(null);
   }, [roundNumber, phase]);
 
@@ -46,13 +46,12 @@ export function DoctorNightScreen({ snapshot }: DoctorNightScreenProps) {
     setError(null);
     setSubmitting(true);
     try {
-      const targetName = chosenPlayer?.displayName ?? 'player';
       const res = await emitAck(CLIENT_EVENTS.NIGHT_DOCTOR_CONFIRM, { targetId: selectedId });
       if (!res.ok) {
         setError(formatErrorCode(res.code, res.message));
         return;
       }
-      setConfirmedName(targetName);
+      setConfirmedLocally(true);
     } finally {
       setSubmitting(false);
     }
@@ -70,7 +69,7 @@ export function DoctorNightScreen({ snapshot }: DoctorNightScreenProps) {
     );
   }
 
-  if (me.hasSubmittedCurrentAction || confirmedName !== null) {
+  if (me.hasSubmittedCurrentAction || confirmedLocally) {
     return <SleepingScreen />;
   }
 

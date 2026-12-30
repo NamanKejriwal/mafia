@@ -205,9 +205,6 @@ input[type="number"]::-webkit-outer-spin-button {
   .tactile-press:active:not(:disabled) {
     transform: none;
   }
-  .reveal-curtain-open {
-    transition-duration: 120ms;
-  }
   .animate-fade-up,
   .animate-shake-x,
   .animate-stamp-settle,
@@ -215,9 +212,11 @@ input[type="number"]::-webkit-outer-spin-button {
   .animate-rail-in {
     animation: none;
   }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .animate-spin { animation: none !important; }
-  .game-progress, .reveal-curtain-open { transition: none !important; }
+  .animate-spin {
+    animation: none !important;
+  }
+  .game-progress,
+  .reveal-curtain-open {
+    transition: none !important;
+  }
 }

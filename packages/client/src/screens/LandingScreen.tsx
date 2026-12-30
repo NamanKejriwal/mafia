@@ -176,7 +176,7 @@ export function LandingScreen() {
       onSubmit={(e) => {
         void handleSubmit(e);
       }}
-      className="ledger-scroll flex h-full flex-col gap-6 overflow-y-auto overscroll-contain bg-canvas px-6 pt-6 [scroll-padding-block:12px] min-[670px]:pt-12"
+      className="ledger-scroll flex h-full flex-col gap-6 overflow-y-auto overscroll-contain bg-canvas px-6 pt-6 [scroll-padding-block:12px] [@media(min-height:670px)]:pt-12"
     >
       <div>
         <div className="animate-fade-up border-b border-hairline pb-6">
@@ -297,13 +297,16 @@ export function LandingScreen() {
           event.preventDefault();
           if (!demoLoading) setDemoOpen(false);
         }}
-        className="ledger-scroll safe-bottom m-auto max-h-[calc(var(--visible-height,100dvh)-24px)] w-[calc(100%-24px)] max-w-[380px] overflow-y-auto overscroll-contain rounded-panel border border-edge bg-[#171614] text-bone [scroll-padding-block:12px] backdrop:bg-black/85"
+        onClick={(event) => {
+          if (event.target === event.currentTarget && !demoLoading) setDemoOpen(false);
+        }}
+        className="ledger-scroll fixed inset-x-0 top-[var(--visible-offset-top,0px)] bottom-[var(--visible-bottom,0px)] m-auto max-h-[calc(var(--visible-height,100dvh)-24px)] w-[calc(100%-24px)] max-w-[380px] overflow-y-auto overscroll-contain rounded-panel border border-edge bg-[#171614] p-0 text-bone [scroll-padding-block:12px] backdrop:bg-black/85"
       >
         <form
           onSubmit={(e) => {
             void handleDemoSubmit(e);
           }}
-          className="w-full px-5 pt-5"
+          className="safe-bottom w-full px-5 pt-5"
         >
           <div className="flex items-start justify-between border-b border-hairline pb-3">
             <div>
@@ -371,8 +374,9 @@ export function LandingScreen() {
                 <button
                   type="button"
                   aria-label={showPasscode ? 'Hide passcode' : 'Show passcode'}
+                  disabled={demoLoading}
                   onClick={() => setShowPasscode((prev) => !prev)}
-                  className="absolute right-1 top-1/2 flex h-[48px] w-[48px] -translate-y-1/2 items-center justify-center rounded-lg text-stone hover:text-bone"
+                  className="absolute right-1 top-1/2 flex h-[48px] w-[48px] -translate-y-1/2 items-center justify-center rounded-lg text-stone hover:text-bone disabled:opacity-45"
                 >
                   {showPasscode ? (
                     <EyeOff className="h-4 w-4" strokeWidth={1.75} />

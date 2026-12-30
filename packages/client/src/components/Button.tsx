@@ -8,7 +8,7 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 }
 
 const VARIANT_CLASSES: Record<NonNullable<ButtonProps['variant']>, string> = {
-  bone: 'bg-ochre text-canvas border border-ochre hover:bg-bone',
+  bone: 'bg-ochre text-canvas border border-ochre hover:bg-bone hover:border-bone',
   vermilion: 'bg-[#47251f] text-danger-ink border border-[#aa7465] hover:bg-[#5b2e28]',
   sage: 'bg-[#233c30] text-success-ink border border-[#648b73] hover:bg-[#2c4b3b]',
   ochre: 'bg-ochre text-canvas border border-ochre hover:bg-bone',

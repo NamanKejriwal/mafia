@@ -254,7 +254,13 @@ export function RoleRevealScreen({ snapshot, onOpenHostMenu }: RoleRevealScreenP
                 {meta.title}
               </h2>
               <p className="mx-auto mt-3 max-w-[190px] text-[13px] leading-snug text-stone">
-                {meta.summary}
+                {role === 'KILLER'
+                  ? fellowKillerNames.length === 0
+                    ? 'Wake at night to choose a target.'
+                    : fellowKillerNames.length === 1
+                      ? 'Choose the same target as your teammate.'
+                      : 'Choose the same target as your teammates.'
+                  : meta.summary}
               </p>
             </div>
 

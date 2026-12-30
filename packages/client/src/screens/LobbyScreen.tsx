@@ -74,7 +74,7 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
     const value = Number(raw);
     const { min, max } = CONFIG_BOUNDS[key];
     if (!/^\d+$/.test(raw) || value < min || value > max) return true;
-    if (value !== config[key]) timerPatch[key] = value;
+    if (pendingSave.current || value !== config[key]) timerPatch[key] = value;
     return false;
   });
 
@@ -114,8 +114,8 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
     if (invalidTimer) return Promise.resolve(false);
     if (pendingSave.current?.drafts === timerDrafts) return pendingSave.current.result;
     if (Object.keys(timerPatch).length === 0) {
-      if (!pendingSave.current && Object.keys(timerDrafts).length) setTimerDrafts({});
-      return pendingSave.current?.result ?? Promise.resolve(true);
+      if (Object.keys(timerDrafts).length) setTimerDrafts({});
+      return Promise.resolve(true);
     }
 
     // Blur and Start can fire on the same tap. Share the request and keep newer edits.
@@ -285,7 +285,7 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
             <div className="flex items-start justify-between gap-3">
               <div>
                 <p className="text-[14px] font-medium text-bone">
-                  {villagers < 0 ? 'Roles will depend on the final player count.' : <>
+                  {players.length < 4 && villagers < 0 ? 'Roles will depend on the final player count.' : <>
                   {config.killerCount} Killer{config.killerCount !== 1 ? 's' : ''},{' '}
                   {config.doctorCount} Doctor{config.doctorCount !== 1 ? 's' : ''},{' '}
                   {config.policeCount} Police,{' '}
@@ -633,7 +633,7 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
               loading={changingReady}
               onClick={() => void toggleReady()}
             >
-              {myReady && !changingReady && <Check size={18} strokeWidth={2.5} aria-hidden="true" />}
+              {!myReady && !changingReady && <Check size={18} strokeWidth={2.5} aria-hidden="true" />}
               {myReady ? 'Mark as not ready' : 'I’m ready'}
             </Button>
           )}
