@@ -2,20 +2,25 @@
 
 @theme {
   --color-sleep: #090909;
-  --color-canvas: #111110;
-  --color-surface: #1a1917;
-  --color-hover: #22201d;
-  --color-hairline: #282622;
-  --color-bone: #f2ede4;
-  --color-stone: #a19b91;
-  --color-dim: #6e6a62;
-  --color-vermilion: #d43b2c;
-  --color-sage: #3b8c5e;
-  --color-ochre: #c89b3c;
+  --color-canvas: #141412;
+  --color-surface: #201f1b;
+  --color-hover: #29261f;
+  --color-hairline: #37342e;
+  --color-edge: #4b463b;
+  --color-control: #82786a;
+  --color-bone: #f4efe4;
+  --color-stone: #c1b9aa;
+  --color-dim: #a49c8e;
+  --color-vermilion: #8b3f38;
+  --color-danger-ink: #f2a99c;
+  --color-sage: #3b7257;
+  --color-success-ink: #a5d0b6;
+  --color-ochre: #ead2a7;
+  --radius-panel: 8px;
 
-  --font-display: "Instrument Serif", Georgia, "Times New Roman", serif;
-  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-display: Georgia, "Times New Roman", serif;
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
 
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
@@ -38,6 +43,11 @@
     color: var(--color-bone);
   }
 
+  button {
+    min-width: 48px;
+    min-height: 48px;
+  }
+
   button,
   a,
   input,
@@ -48,7 +58,8 @@
   button:focus-visible,
   a:focus-visible,
   input:focus-visible,
-  select:focus-visible {
+  select:focus-visible,
+  [role="button"]:focus-visible {
     outline: 2px solid var(--color-bone);
   }
 }
@@ -194,14 +205,18 @@ input[type="number"]::-webkit-outer-spin-button {
   .tactile-press:active:not(:disabled) {
     transform: none;
   }
-  .reveal-curtain-open {
-    transition-duration: 120ms;
-  }
   .animate-fade-up,
   .animate-shake-x,
   .animate-stamp-settle,
   .animate-sheet-up,
   .animate-rail-in {
     animation: none;
+  }
+  .animate-spin {
+    animation: none !important;
+  }
+  .game-progress,
+  .reveal-curtain-open {
+    transition: none !important;
   }
 }

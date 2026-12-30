@@ -83,6 +83,8 @@ export function RoomCodeInput({
           }}
           type="text"
           inputMode="text"
+          data-keep-input-visible
+          enterKeyHint="next"
           autoCapitalize="characters"
           autoComplete="off"
           autoCorrect="off"
@@ -94,12 +96,12 @@ export function RoomCodeInput({
           onChange={(e) => handleInput(idx, e)}
           onKeyDown={(e) => handleKeyDown(idx, e)}
           onPaste={handlePaste}
-          className={`font-mono h-[56px] w-full rounded-[10px] border bg-[#1a1917] text-center text-[22px] font-semibold uppercase transition-colors duration-150 outline-none disabled:opacity-45 ${
+          className={`font-mono h-[56px] w-full rounded-panel border bg-surface text-center text-[22px] font-semibold uppercase transition-colors duration-150 outline-none disabled:opacity-45 ${
             hasError
-              ? 'border-[#d43b2c] text-[#f2ede4]'
+              ? 'border-vermilion text-bone'
               : char
-                ? 'border-[#f2ede4]/60 text-[#f2ede4]'
-                : 'border-[#2f2c27] text-[#f2ede4] focus:border-[#f2ede4]'
+                ? 'border-bone/60 text-bone'
+                : 'border-control text-bone focus:border-bone'
           }`}
         />
       ))}

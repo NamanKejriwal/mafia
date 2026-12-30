@@ -1,10 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
-import { CLIENT_EVENTS, type ClientGameSnapshot } from '@mafia/shared';
+import { CLIENT_EVENTS } from '@mafia/shared';
+import {
+  deriveAppShellState,
+  isActiveMatchPhase,
+  isNightPhase,
+} from './appShellState.js';
 import { audioController } from './audio/audioController.js';
 import { wakeLockManager } from './audio/wakeLock.js';
 import { Button } from './components/Button.js';
 import { ConnectionBadge } from './components/ConnectionBadge.js';
 import { HostControlsDrawer } from './components/HostControlsDrawer.js';
+import { useVisibleViewport } from './components/useVisibleViewport.js';
 import { clockSync } from './net/clockSync.js';
 import {
   attachVisibilityReconnect,
@@ -31,23 +37,9 @@ import { VoteTieDefenseScreen } from './screens/VoteTieDefenseScreen.js';
 import { VotingScreen } from './screens/VotingScreen.js';
 import { useGameStore } from './store/useGameStore.js';
 
-function isNightPhase(phase: ClientGameSnapshot['phase']): boolean {
-  return (
-    phase === 'NIGHT_START' ||
-    phase === 'NIGHT_SLEEP' ||
-    phase === 'KILLER_PHASE' ||
-    phase === 'DOCTOR_PHASE' ||
-    phase === 'POLICE_PHASE' ||
-    phase === 'NIGHT_RESOLUTION'
-  );
-}
-
-function isActiveMatchPhase(phase: ClientGameSnapshot['phase']): boolean {
-  return phase !== 'LOBBY' && phase !== 'GAME_OVER';
-}
-
 export function App() {
   const snapshot = useGameStore((s) => s.snapshot);
+  const killerGrid = useGameStore((s) => s.killerGrid);
   const connectionState = useGameStore((s) => s.connectionState);
   const superseded = useGameStore((s) => s.superseded);
   const sessionExpired = useGameStore((s) => s.sessionExpired);
@@ -62,6 +54,7 @@ export function App() {
 
   const [hostMenuOpen, setHostMenuOpen] = useState(false);
   const [resuming, setResuming] = useState(false);
+  const viewportRef = useVisibleViewport();
   const lastRoomCodeRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -262,112 +255,108 @@ export function App() {
     }
   };
 
-  const elimination = snapshot && getElimination(snapshot);
-  const isOnSleepingScreen =
-    snapshot !== null && !elimination &&
-    (snapshot.phase === 'NIGHT_START' ||
-      snapshot.phase === 'NIGHT_SLEEP' ||
-      snapshot.phase === 'NIGHT_RESOLUTION' ||
-      (snapshot.phase === 'KILLER_PHASE' &&
-        !(snapshot.me.isAlive && snapshot.me.role === 'KILLER')) ||
-      (snapshot.phase === 'DOCTOR_PHASE' &&
-        !(snapshot.me.isAlive && snapshot.me.role === 'DOCTOR')) ||
-      (snapshot.phase === 'POLICE_PHASE' &&
-        !(snapshot.me.isAlive && snapshot.me.role === 'POLICE')));
-
+  const elimination = snapshot ? getElimination(snapshot) : null;
   const hostName = snapshot?.players.find((p) => p.isHost)?.displayName ?? 'the host';
-  const showPausedOverlay =
-    snapshot !== null &&
-    snapshot.isPaused &&
-    isActiveMatchPhase(snapshot.phase) &&
-    !superseded &&
-    !sessionExpired;
+  const {
+    isOnSleepingScreen,
+    showPausedOverlay,
+    privatePhase,
+    hidePrivatePhase,
+    showAudioRecoveryBanner,
+    showActionErrorBanner,
+    showPausedActionError,
+    showConnectionBadge,
+  } = deriveAppShellState({
+    snapshot,
+    killerGrid,
+    elimination,
+    superseded,
+    sessionExpired,
+    hostMenuOpen,
+    audioBlocked,
+    actionError,
+  });
 
   return (
     <div className="flex min-h-dvh w-full justify-center bg-[#0c0c0b]">
       <main
-        className={`relative h-dvh w-full max-w-[430px] overflow-hidden ${
+        ref={viewportRef}
+        className={`relative flex h-[var(--visible-height,100dvh)] w-full max-w-[430px] flex-col overflow-hidden ${
           isOnSleepingScreen && !showPausedOverlay && !superseded && !sessionExpired
-            ? 'bg-[#090909]'
-            : 'bg-[#111110]'
+            ? 'bg-sleep'
+            : 'bg-canvas'
         }`}
       >
-        {!isOnSleepingScreen && !superseded && !sessionExpired && (
-          <ConnectionBadge state={connectionState} />
-        )}
-
-        {snapshot && elimination ? (
-          <SpectatorScreen
-            key={snapshot.me.id}
-            snapshot={snapshot}
-            elimination={elimination}
-            onOpenHostMenu={() => setHostMenuOpen(true)}
-          >
-            {renderPhase()}
-          </SpectatorScreen>
-        ) : renderPhase()}
-
-        {/* Minimal low-glare emergency Host touch target on SleepingScreen */}
-        {isHost && isOnSleepingScreen && !showPausedOverlay && (
-          <button
-            type="button"
-            aria-label="Host controls"
-            onClick={() => setHostMenuOpen(true)}
-            className="absolute top-2 right-2 z-30 min-h-[48px] min-w-[48px] cursor-pointer px-3 text-[11px] font-medium text-[#3b3833] opacity-55"
-          >
-            Host
-          </button>
-        )}
-
         {/* Host audio-blocked recovery banner */}
-        {isHost && audioBlocked && !superseded && !sessionExpired && (
+        {showAudioRecoveryBanner && (
           <div
             role="alert"
-            className="absolute inset-x-4 top-3 z-40 rounded-[12px] border border-[#c89b3c] bg-[#1a1917] p-4"
+            className="mx-3 mb-1 mt-2 flex shrink-0 flex-wrap items-center justify-between gap-x-3 rounded-panel border border-ochre bg-surface px-3 py-1"
           >
-            <p className="text-[14px] font-semibold text-[#f2ede4]">
-              Speaker audio paused by your phone.
-            </p>
-            <p className="mt-1 text-[12px] text-[#a19b91]">
-              Tap below so voice cues play again.
+            <p className="text-[14px] font-semibold text-bone">
+              Speaker audio paused
             </p>
             <button
               type="button"
               onClick={() => {
                 void handleResumeAudio();
               }}
-              className="tactile-press mt-3 min-h-[48px] w-full cursor-pointer rounded-[10px] bg-[#c89b3c] text-[13px] font-semibold text-[#111110]"
+              className="tactile-press min-h-[48px] cursor-pointer rounded-panel bg-ochre px-3 text-[13px] font-semibold text-canvas"
             >
-              Tap to resume audio
+              Resume audio
             </button>
           </div>
         )}
 
         {/* Dismissible in-game action error banner */}
-        {actionError !== null &&
-          snapshot !== null &&
-          snapshot.phase !== 'LOBBY' &&
-          !isOnSleepingScreen &&
-          !superseded &&
-          !sessionExpired &&
-          !hostMenuOpen && (
-            <div
-              role="alert"
-              className={`absolute inset-x-4 z-40 flex items-center justify-between gap-3 rounded-[10px] border border-[#61241e] bg-[#1a1917] px-3.5 py-2.5 text-[13px] text-[#ef8d82] ${
-                isHost && audioBlocked ? 'top-40' : 'top-3'
-              }`}
+        {showActionErrorBanner && (
+          <div
+            role="alert"
+            className="mx-3 my-1 flex shrink-0 items-center justify-between gap-3 rounded-panel border border-[#61241e] bg-surface px-3 py-1 text-[13px] text-[#ef8d82]"
+          >
+            <span className="min-w-0 flex-1">{actionError}</span>
+            <button
+              type="button"
+              aria-label="Dismiss error"
+              onClick={() => setActionError(null)}
+              className="tactile-press min-h-[48px] shrink-0 cursor-pointer rounded-[6px] border border-edge px-2.5 text-[12px] font-semibold text-bone"
             >
-              <span className="min-w-0 flex-1">{actionError}</span>
-              <button
-                type="button"
-                aria-label="Dismiss error"
-                onClick={() => setActionError(null)}
-                className="tactile-press min-h-[36px] shrink-0 cursor-pointer rounded-[6px] border border-[#38342e] px-2.5 text-[12px] font-semibold text-[#f2ede4]"
-              >
-                OK
-              </button>
-            </div>
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        <div className="relative min-h-0 flex-1" inert={showPausedOverlay || superseded || sessionExpired || hostMenuOpen}>
+          {showConnectionBadge && (
+            <ConnectionBadge state={connectionState} />
           )}
+
+          <div className={hidePrivatePhase ? 'hidden' : 'h-full'}>
+            {snapshot && elimination ? (
+              <SpectatorScreen
+                key={snapshot.me.id}
+                snapshot={snapshot}
+                elimination={elimination}
+                onOpenHostMenu={() => setHostMenuOpen(true)}
+              >
+                {renderPhase()}
+              </SpectatorScreen>
+            ) : renderPhase()}
+          </div>
+
+          {/* Minimal low-glare emergency Host touch target on SleepingScreen */}
+          {isHost && isOnSleepingScreen && !showPausedOverlay && !superseded && !sessionExpired && (
+            <button
+              type="button"
+              aria-label="Host controls"
+              onClick={() => setHostMenuOpen(true)}
+              className="absolute top-2 right-2 z-30 min-h-[48px] min-w-[48px] cursor-pointer px-3 text-[11px] font-medium text-[#93908a]"
+            >
+              Host
+            </button>
+          )}
+
+        </div>
 
         {/* Paused Overlay (manual vs Host disconnect > 10s per U-03) */}
         {showPausedOverlay && snapshot && (
@@ -375,41 +364,62 @@ export function App() {
             role="dialog"
             aria-modal="true"
             aria-label="Game paused"
-            className="safe-bottom absolute inset-0 z-40 flex flex-col justify-between bg-[#111110]/96 px-6 pt-20"
+            className={`safe-bottom absolute inset-0 z-40 flex flex-col justify-between gap-6 overflow-y-auto px-6 pt-12 ${privatePhase ? 'bg-sleep' : 'bg-canvas'}`}
           >
             <div>
-              <div className="mb-6 h-[1px] w-12 bg-[#c89b3c]" aria-hidden="true" />
-              <h2 className="font-display text-[48px] leading-[0.98] tracking-[-0.02em] text-[#f2ede4]">
-                Game paused.
+              <div className="mb-6 h-[1px] w-12 bg-ochre" aria-hidden="true" />
+              <h2 className="font-display text-[48px] leading-[0.98] tracking-[-0.02em] text-bone">
+                {snapshot.pausedByHostDisconnect ? 'Host disconnected' : 'Game paused'}
               </h2>
-              <p className="mt-4 max-w-[270px] text-[15px] leading-relaxed text-[#a19b91]">
+              <p className="mt-4 max-w-[270px] text-[15px] leading-relaxed text-stone">
                 {snapshot.pausedByHostDisconnect ? (
                   <>
-                    Paused — waiting for{' '}
-                    <span className="font-medium text-[#f2ede4]">{hostName}</span> to reconnect.
+                    Waiting for{' '}
+                    <span className="font-medium text-bone">{hostName}</span> to reconnect.
                     The clock is stopped so no cues are missed.
                   </>
                 ) : isNightPhase(snapshot.phase) ? (
-                  'Keep your eyes closed. The host paused the round.'
+                  isHost ? 'Resume when everyone is ready.' : 'Keep your eyes closed and wait for the next cue.'
                 ) : (
+                  isHost ? 'The clock is stopped. Resume when everyone is ready.' :
                   'The clock is stopped. Waiting for the host to resume.'
                 )}
               </p>
             </div>
-            {isHost && (
+            {(showPausedActionError || isHost) && (
               <div className="space-y-2.5">
-                <Button
-                  variant="sage"
-                  loading={resuming}
-                  onClick={() => {
-                    void handleResumeFromPause();
-                  }}
-                >
-                  Resume game
-                </Button>
-                <Button variant="outline" onClick={() => setHostMenuOpen(true)}>
-                  Host controls
-                </Button>
+                {showPausedActionError && (
+                  <div
+                    role="alert"
+                    className="flex items-center justify-between gap-3 rounded-panel border border-[#61241e] bg-surface px-3 py-1 text-[13px] text-[#ef8d82]"
+                  >
+                    <span className="min-w-0 flex-1">{actionError}</span>
+                    <button
+                      type="button"
+                      aria-label="Dismiss error"
+                      onClick={() => setActionError(null)}
+                      className="tactile-press min-h-[48px] shrink-0 cursor-pointer rounded-[6px] border border-edge px-2.5 text-[12px] font-semibold text-bone"
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                )}
+                {isHost && (
+                  <>
+                    <Button
+                      variant="sage"
+                      loading={resuming}
+                      onClick={() => {
+                        void handleResumeFromPause();
+                      }}
+                    >
+                      Resume game
+                    </Button>
+                    <Button variant="outline" onClick={() => setHostMenuOpen(true)}>
+                      Host controls
+                    </Button>
+                  </>
+                )}
               </div>
             )}
           </div>
@@ -421,16 +431,15 @@ export function App() {
             role="dialog"
             aria-modal="true"
             aria-label="Opened in another tab"
-            className="safe-bottom absolute inset-0 z-50 flex flex-col justify-between bg-[#111110] px-6 pt-20"
+            className="safe-bottom absolute inset-0 z-50 flex flex-col justify-between bg-canvas px-6 pt-20"
           >
             <div>
-              <div className="mb-6 h-[1px] w-12 bg-[#f2ede4]/40" aria-hidden="true" />
-              <h2 className="font-display text-[44px] leading-[0.98] tracking-[-0.02em] text-[#f2ede4]">
-                Opened in another tab.
+              <div className="mb-6 h-[1px] w-12 bg-bone/40" aria-hidden="true" />
+              <h2 className="font-display text-[44px] leading-[0.98] tracking-[-0.02em] text-bone">
+                Continue in your other tab
               </h2>
-              <p className="mt-4 max-w-[270px] text-[15px] leading-relaxed text-[#a19b91]">
-                Keep playing in your newest browser tab. This older tab is disconnected to prevent
-                duplicate votes.
+              <p className="mt-4 max-w-[270px] text-[15px] leading-relaxed text-stone">
+                This tab stopped receiving updates when you opened the room in another tab.
               </p>
             </div>
             <Button
@@ -448,16 +457,15 @@ export function App() {
             role="dialog"
             aria-modal="true"
             aria-label="Session expired"
-            className="safe-bottom absolute inset-0 z-50 flex flex-col justify-between bg-[#111110] px-6 pt-20"
+            className="safe-bottom absolute inset-0 z-50 flex flex-col justify-between bg-canvas px-6 pt-20"
           >
             <div>
-              <div className="mb-6 h-[1px] w-12 bg-[#d43b2c]" aria-hidden="true" />
-              <h2 className="font-display text-[44px] leading-[0.98] tracking-[-0.02em] text-[#f2ede4]">
-                Session expired.
+              <div className="mb-6 h-[1px] w-12 bg-vermilion" aria-hidden="true" />
+              <h2 className="font-display text-[44px] leading-[0.98] tracking-[-0.02em] text-bone">
+                This room has closed
               </h2>
-              <p className="mt-4 max-w-[270px] text-[15px] leading-relaxed text-[#a19b91]">
-                This room closed, was idle for over 2 hours, or the server restarted. Ask the host
-                for a new room code.
+              <p className="mt-4 max-w-[270px] text-[15px] leading-relaxed text-stone">
+                Ask the host for a new room code, then join that room.
               </p>
             </div>
             <Button
@@ -470,7 +478,7 @@ export function App() {
         )}
 
         {/* Host-Only Drawer (zero secret props) */}
-        {snapshot && isHost && (
+        {snapshot && isHost && !superseded && !sessionExpired && (
           <HostControlsDrawer
             open={hostMenuOpen}
             onClose={() => setHostMenuOpen(false)}

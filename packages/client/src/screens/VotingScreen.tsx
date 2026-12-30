@@ -72,10 +72,10 @@ export function VotingScreen({ snapshot, onOpenHostMenu }: VotingScreenProps) {
     const progress = totalLivingCount > 0 ? Math.min(1, submittedCount / totalLivingCount) : 0;
 
     return (
-      <div className="flex h-full flex-col bg-[#111110]">
+      <div className="flex h-full flex-col bg-canvas">
         <TimeBar secondsLeft={secondsLeft} totalSeconds={config.votingSec} accent="bone" />
-        <div className="flex items-center justify-between border-b border-[#282622] px-5 py-1.5">
-          <span className="text-[13px] font-medium text-[#a19b91]">{headerTitle}</span>
+        <div className="flex items-center justify-between border-b border-hairline px-5 py-1.5">
+          <span className="text-[13px] font-medium text-stone">{headerTitle}</span>
           <div className="flex items-center gap-2">
             <CountdownTimer secondsLeft={secondsLeft} size="sm" isPaused={isPaused} />
             {me.isHost && (
@@ -83,7 +83,7 @@ export function VotingScreen({ snapshot, onOpenHostMenu }: VotingScreenProps) {
                 type="button"
                 aria-label="Host controls"
                 onClick={onOpenHostMenu}
-                className="tactile-press flex h-12 w-12 cursor-pointer items-center justify-center rounded-[8px] border border-[#33302b] text-[#f2ede4]"
+                className="tactile-press flex h-12 w-12 cursor-pointer items-center justify-center rounded-panel border border-edge text-bone"
               >
                 <Settings2 className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
               </button>
@@ -92,10 +92,10 @@ export function VotingScreen({ snapshot, onOpenHostMenu }: VotingScreenProps) {
         </div>
 
         <div className="flex flex-1 flex-col justify-center px-6">
-          <h2 className="font-display text-[46px] leading-[0.96] tracking-[-0.02em] text-[#f2ede4]">
-            {!me.isAlive ? 'Watching vote.' : 'Vote locked.'}
+          <h2 className="font-display text-[46px] leading-[0.96] tracking-[-0.02em] text-bone">
+            {!me.isAlive ? 'Voting in progress' : 'Vote locked'}
           </h2>
-          <p className="mt-3 max-w-[270px] text-[15px] leading-relaxed text-[#a19b91]">
+          <p className="mt-3 max-w-[270px] text-[15px] leading-relaxed text-stone">
             {!me.isAlive
               ? 'You are eliminated. Spectators cannot vote.'
               : lockedLabel
@@ -104,14 +104,14 @@ export function VotingScreen({ snapshot, onOpenHostMenu }: VotingScreenProps) {
           </p>
           <div className="mt-6 max-w-[270px]">
             <div className="flex items-baseline justify-between">
-              <span className="text-[12px] text-[#a19b91]">Ballots received</span>
-              <span className="font-mono tabular-nums text-[15px] font-medium text-[#c89b3c]">
+              <span className="text-[12px] text-stone">Votes received</span>
+              <span className="font-mono tabular-nums text-[15px] font-medium text-ochre">
                 {submittedCount} of {totalLivingCount}
               </span>
             </div>
-            <div className="mt-2 h-[2px] w-full overflow-hidden bg-[#282622]">
+            <div className="mt-2 h-[2px] w-full overflow-hidden bg-hairline">
               <div
-                className="h-full w-full origin-left bg-[#c89b3c]"
+                className="game-progress h-full w-full origin-left bg-ochre"
                 style={{
                   transform: `scaleX(${progress})`,
                   transition: 'transform 220ms cubic-bezier(0.23, 1, 0.32, 1)',
@@ -125,19 +125,19 @@ export function VotingScreen({ snapshot, onOpenHostMenu }: VotingScreenProps) {
   }
 
   return (
-    <div className="flex h-full flex-col bg-[#111110]">
+    <div className="flex h-full flex-col bg-canvas">
       <TimeBar
         secondsLeft={secondsLeft}
         totalSeconds={config.votingSec}
         accent={mode === 'INITIAL' ? 'bone' : 'ochre'}
       />
 
-      <div className="flex items-center justify-between border-b border-[#282622] px-5 py-2.5">
+      <div className="flex items-center justify-between border-b border-hairline px-5 py-2.5">
         <div>
-          <h2 className="font-display text-[32px] leading-none tracking-[-0.02em] text-[#f2ede4]">
-            Who gets voted out?
+          <h2 className="font-display text-[32px] leading-none tracking-[-0.02em] text-bone">
+            {phase === 'VOTE_TIE_ROUND' ? 'Revote' : 'Vote'}
           </h2>
-          <p className="mt-1 text-[12px] text-[#a19b91]">
+          <p className="mt-1 text-[12px] text-stone">
             {headerTitle} · Secret until close
           </p>
         </div>
@@ -153,7 +153,7 @@ export function VotingScreen({ snapshot, onOpenHostMenu }: VotingScreenProps) {
               type="button"
               aria-label="Host controls"
               onClick={onOpenHostMenu}
-              className="tactile-press flex h-12 w-12 cursor-pointer items-center justify-center rounded-[8px] border border-[#33302b] text-[#f2ede4]"
+              className="tactile-press flex h-12 w-12 cursor-pointer items-center justify-center rounded-panel border border-edge text-bone"
             >
               <Settings2 className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
             </button>
@@ -161,7 +161,7 @@ export function VotingScreen({ snapshot, onOpenHostMenu }: VotingScreenProps) {
         </div>
       </div>
 
-      <div className="ledger-scroll flex-1 overflow-y-auto">
+      <div className="ledger-scroll min-h-0 flex-1 overflow-y-auto">
         {mode !== 'INITIAL' && (() => {
           const playerNameById = new Map(players.map((p) => [p.id, p.displayName]));
           const tallyParts = voteContext?.revealedTally
@@ -173,14 +173,14 @@ export function VotingScreen({ snapshot, onOpenHostMenu }: VotingScreenProps) {
                 })
             : [];
           return (
-            <div className="border-b border-[#282622] bg-[#1a1711] px-5 py-3 text-[13px] text-[#e6c373]">
+            <div className="border-b border-hairline bg-[#1a1711] px-5 py-3 text-[13px] text-[#e6c373]">
               <p>
                 {mode === 'RUNOFF'
                   ? 'Tie vote. Choose from tied players or skip.'
                   : 'Tie vote. Full revote among all living players.'}
               </p>
               {tallyParts.length > 0 && (
-                <p className="font-mono tabular-nums mt-1 text-[12px] text-[#c89b3c]">
+                <p className="font-mono tabular-nums mt-1 text-[12px] text-ochre">
                   Round 1: {tallyParts.join(' · ')}
                 </p>
               )}
@@ -211,29 +211,29 @@ export function VotingScreen({ snapshot, onOpenHostMenu }: VotingScreenProps) {
               setSelected('SKIP');
               setError(null);
             }}
-            className={`tactile-press flex min-h-[54px] w-full cursor-pointer items-center justify-between gap-3 rounded-[10px] border border-dashed px-4 text-left ${
+            className={`tactile-press flex min-h-[54px] w-full cursor-pointer items-center justify-between gap-3 rounded-panel border border-dashed px-4 text-left ${
               selected === 'SKIP'
-                ? 'border-[#c89b3c] bg-[#1f1c14] text-[#f2ede4]'
-                : 'border-[#3a362f] text-[#d8d2c8] hover:bg-[#1a1917]'
+                ? 'border-ochre bg-[#1f1c14] text-bone'
+                : 'border-[#3a362f] text-[#d8d2c8] hover:bg-surface'
             }`}
           >
             <div className="flex items-center gap-3">
-              <Ban className="h-4 w-4 shrink-0 text-[#c89b3c]" strokeWidth={1.75} aria-hidden="true" />
+              <Ban className="h-4 w-4 shrink-0 text-ochre" strokeWidth={1.75} aria-hidden="true" />
               <div>
-                <p className="text-[14px] font-semibold">Skip — vote nobody</p>
-                <p className="text-[12px] text-[#a19b91]">
-                  Nobody leaves if Skip ties or wins
+                <p className="text-[14px] font-semibold">Skip vote</p>
+                <p className="text-[12px] text-stone">
+                  Nobody is voted out if Skip ties or wins.
                 </p>
               </div>
             </div>
             {selected === 'SKIP' && (
-              <span className="shrink-0 text-[12px] font-semibold text-[#c89b3c]">Selected</span>
+              <span className="shrink-0 text-[12px] font-semibold text-ochre">Selected</span>
             )}
           </button>
         </div>
       </div>
 
-      <div className="safe-bottom border-t border-[#282622] bg-[#111110] px-5 pt-3">
+      <div className="safe-bottom border-t border-hairline bg-canvas px-5 pt-3">
         {error && (
           <p
             role="alert"

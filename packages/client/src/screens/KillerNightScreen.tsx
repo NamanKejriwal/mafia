@@ -2,13 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertCircle, WifiOff } from 'lucide-react';
 import {
   CLIENT_EVENTS,
-  KILLER_POST_CONFIRM_MS,
   KILLER_SIGNALS,
   KILLER_SIGNAL_LABELS,
   type ClientGameSnapshot,
   type KillerSelectPayload,
   type KillerSignal,
 } from '@mafia/shared';
+import { SleepingScreen } from './SleepingScreen.js';
 import { Button } from '../components/Button.js';
 import { CountdownTimer, TimeBar } from '../components/CountdownTimer.js';
 import { PlayerCard } from '../components/PlayerCard.js';
@@ -120,7 +120,7 @@ export function KillerNightScreen({ snapshot }: KillerNightScreenProps) {
   if (showGate && !isLocked) {
     return (
       <WakeBufferGate
-        roleLabel="Killers,"
+        roleLabel="Killers"
         wakeBufferEndsAt={wakeBufferEndsAt}
         wakeBufferSec={config.wakeBufferSec}
         isPaused={isPaused}
@@ -138,7 +138,6 @@ export function KillerNightScreen({ snapshot }: KillerNightScreenProps) {
     const iHaveConfirmed = confirmedLocally || confirmedIds.includes(me.id);
     const allConfirmed = Boolean(killerGrid?.allConfirmed);
     const livingFellowKillers = fellowKillers.filter((k) => k.isAlive);
-    const totalLivingKillers = 1 + livingFellowKillers.length;
 
     const handleFinalConfirm = async () => {
       if (confirming || iHaveConfirmed) return;
@@ -156,123 +155,94 @@ export function KillerNightScreen({ snapshot }: KillerNightScreenProps) {
       }
     };
 
-    if (!allConfirmed) {
-      return (
-        <div className="flex h-full flex-col bg-[#111110]">
-          <TimeBar
-            secondsLeft={secondsLeft}
-            totalSeconds={totalActionSec}
-            accent={secondsLeft <= 8 ? 'ochre' : 'vermilion'}
-          />
-          <div className="safe-bottom flex flex-1 flex-col justify-between px-6 pt-12">
-            <div>
-              <CountdownTimer
-                secondsLeft={secondsLeft}
-                size="sm"
-                urgentThresholdSec={8}
-                isPaused={isPaused}
-              />
-              <h2 className="font-display mt-3 text-[44px] leading-[0.98] tracking-[-0.02em] text-[#f2ede4]">
-                Confirm {lockedName}?
-              </h2>
-              <p className="mt-3 max-w-[280px] text-[14px] leading-relaxed text-[#a19b91]">
-                All Killers must tap Yes to finalize the target.
-              </p>
-
-              <div className="mt-6 flex flex-wrap gap-2">
-                <span
-                  className={`rounded-[8px] border px-3 py-1.5 text-[12px] font-semibold ${
-                    iHaveConfirmed
-                      ? 'border-[#3b8c5e] bg-[#1e3126] text-[#f2ede4]'
-                      : 'border-[#3a362f] bg-[#1a1917] text-[#a19b91]'
-                  }`}
-                >
-                  You · {iHaveConfirmed ? 'Confirmed' : 'Waiting…'}
-                </span>
-                {livingFellowKillers.map((k) => {
-                  const done = confirmedIds.includes(k.id);
-                  return (
-                    <span
-                      key={k.id}
-                      className={`rounded-[8px] border px-3 py-1.5 text-[12px] font-semibold ${
-                        done
-                          ? 'border-[#3b8c5e] bg-[#1e3126] text-[#f2ede4]'
-                          : 'border-[#3a362f] bg-[#1a1917] text-[#a19b91]'
-                      }`}
-                    >
-                      {k.displayName} · {done ? 'Confirmed' : 'Waiting…'}
-                    </span>
-                  );
-                })}
-              </div>
-
-              {inlineHint && (
-                <p
-                  role="status"
-                  className="mt-4 flex items-center gap-1.5 text-[12px] font-medium text-[#c89b3c]"
-                >
-                  <AlertCircle className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                  <span>{inlineHint}</span>
-                </p>
-              )}
-            </div>
-
-            <div className="pt-6">
-              {iHaveConfirmed ? (
-                <Button type="button" variant="sage" disabled>
-                  Confirmed — waiting for teammate ({confirmedIds.length}/{totalLivingKillers})
-                </Button>
-              ) : (
-                <Button
-                  type="button"
-                  variant="vermilion"
-                  loading={confirming}
-                  onClick={() => {
-                    void handleFinalConfirm();
-                  }}
-                >
-                  Yes, confirm kill
-                </Button>
-              )}
-            </div>
-          </div>
-        </div>
-      );
-    }
+    if (iHaveConfirmed || allConfirmed) return <SleepingScreen />;
 
     return (
-      <div className="flex h-full flex-col bg-[#090909]">
-        <TimeBar secondsLeft={secondsLeft} totalSeconds={wakeBufferEndsAt === null ? KILLER_POST_CONFIRM_MS / 1000 : totalActionSec} accent="vermilion" />
-        <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
-          <CountdownTimer secondsLeft={secondsLeft} size="sm" isPaused={isPaused} />
-          <h2 className="font-display mt-3 text-[44px] leading-none tracking-[-0.02em] text-[#f2ede4]">
-            Locked on {lockedName}.
-          </h2>
-          <p className="mt-3 max-w-[260px] text-[14px] leading-relaxed text-[#a19b91]">
-            Kill confirmed — put your phone down and close your eyes.
-          </p>
+      <div className="flex h-full flex-col bg-sleep">
+        <TimeBar
+          secondsLeft={secondsLeft}
+          totalSeconds={totalActionSec}
+          accent={secondsLeft <= 8 ? 'ochre' : 'vermilion'}
+        />
+        <div className="ledger-scroll safe-bottom flex min-h-0 flex-1 flex-col justify-between overflow-y-auto px-6 pt-12">
+          <div>
+            <CountdownTimer
+              secondsLeft={secondsLeft}
+              size="sm"
+              urgentThresholdSec={8}
+              isPaused={isPaused}
+            />
+            <h2 className="font-display mt-3 text-[44px] leading-[0.98] tracking-[-0.02em] text-bone">
+              Confirm {lockedName}?
+            </h2>
+            <p className="mt-3 max-w-[280px] text-[14px] leading-relaxed text-stone">
+              All Killers must confirm this target.
+            </p>
+
+            <div className="mt-6 flex flex-wrap gap-2">
+              <span className="rounded-panel border border-[#3a362f] bg-surface px-3 py-1.5 text-[12px] font-semibold text-stone">
+                You · Waiting…
+              </span>
+              {livingFellowKillers.map((k) => {
+                const done = confirmedIds.includes(k.id);
+                return (
+                  <span
+                    key={k.id}
+                    className={`rounded-panel border px-3 py-1.5 text-[12px] font-semibold ${
+                      done
+                        ? 'border-sage bg-[#1e3126] text-bone'
+                        : 'border-[#3a362f] bg-surface text-stone'
+                    }`}
+                  >
+                    {k.displayName} · {done ? 'Confirmed' : 'Waiting…'}
+                  </span>
+                );
+              })}
+            </div>
+
+            {inlineHint && (
+              <p
+                role="status"
+                className="mt-4 flex items-center gap-1.5 text-[12px] font-medium text-ochre"
+              >
+                <AlertCircle className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                <span>{inlineHint}</span>
+              </p>
+            )}
+          </div>
+
+          <div className="pt-6">
+            <Button
+              type="button"
+              variant="vermilion"
+              loading={confirming}
+              onClick={() => void handleFinalConfirm()}
+            >
+              Confirm target
+            </Button>
+          </div>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="flex h-full flex-col bg-[#111110]">
+    <div className="flex h-full flex-col bg-sleep">
       <TimeBar
         secondsLeft={secondsLeft}
         totalSeconds={totalActionSec}
         accent={secondsLeft <= 8 ? 'ochre' : 'vermilion'}
       />
 
-      <div className="flex items-end justify-between border-b border-[#282622] px-5 pt-4 pb-3">
+      <div className="flex items-end justify-between border-b border-hairline px-5 pt-4 pb-3">
         <div>
-          <h2 className="font-display text-[34px] leading-none tracking-[-0.02em] text-[#f2ede4]">
-            Pick a target
+          <h2 className="font-display text-[34px] leading-none tracking-[-0.02em] text-bone">
+            Choose a target
           </h2>
-          <p className="mt-1 text-[12px] text-[#a19b91]">
+          <p className="mt-1 text-[12px] text-stone">
             {fellowKillers.length > 0
-              ? 'Tap a player to vote, then click Submit. Locks once all Killers submit the same target.'
-              : 'Tap a player, then click Submit to lock your target.'}
+              ? 'All Killers must submit the same target before confirming.'
+              : 'Tap a player, then tap Submit to lock your target.'}
           </p>
         </div>
         <CountdownTimer
@@ -283,7 +253,7 @@ export function KillerNightScreen({ snapshot }: KillerNightScreenProps) {
         />
       </div>
 
-      <div className="ledger-scroll flex-1 overflow-y-auto">
+      <div className="ledger-scroll min-h-0 flex-1 overflow-y-auto">
         {eligible.map((p, idx) => {
           const isMine = mySelection?.targetId === p.id;
           const activeChipLabel =
@@ -324,8 +294,8 @@ export function KillerNightScreen({ snapshot }: KillerNightScreenProps) {
                 <div className="flex flex-wrap gap-1.5 pl-16">
                   {isMine && (
                     <span
-                      className={`rounded-[6px] px-2 py-0.5 text-[11px] font-semibold text-[#f2ede4] ${
-                        mySelection?.submitted ? 'bg-[#3b8c5e]' : 'bg-[#d43b2c]'
+                      className={`rounded-[6px] px-2 py-0.5 text-[11px] font-semibold text-bone ${
+                        mySelection?.submitted ? 'bg-sage' : 'bg-vermilion'
                       }`}
                     >
                       You{activeChipLabel ? ` · ${activeChipLabel}` : ''}
@@ -335,10 +305,10 @@ export function KillerNightScreen({ snapshot }: KillerNightScreenProps) {
                   {teammatePicks.map((tp) => (
                     <span
                       key={tp.id}
-                      className={`rounded-[6px] border px-2 py-0.5 text-[11px] font-semibold text-[#f2ede4] ${
+                      className={`rounded-[6px] border px-2 py-0.5 text-[11px] font-semibold text-bone ${
                         tp.submitted
-                          ? 'border-[#3b8c5e] bg-[#1e3126]'
-                          : 'border-[#3a362f] bg-[#22201d]'
+                          ? 'border-sage bg-[#1e3126]'
+                          : 'border-[#3a362f] bg-hover'
                       }`}
                     >
                       {tp.name}
@@ -354,8 +324,8 @@ export function KillerNightScreen({ snapshot }: KillerNightScreenProps) {
       </div>
 
       {/* Silent 1-Tap Signal Chips */}
-      <div className="safe-bottom border-t border-[#282622] bg-[#161513] px-5 pt-3.5">
-        <p className="mb-2 text-[12px] text-[#a19b91]">Quick signal (silent)</p>
+      <div className="safe-bottom border-t border-hairline bg-[#161513] px-5 pt-3.5">
+        <p className="mb-2 text-[12px] text-stone">Silent signals</p>
         <div className="grid grid-cols-2 gap-2">
           {KILLER_SIGNALS.map((sig) => {
             const active = mySelection?.signal === sig && Boolean(mySelection);
@@ -373,10 +343,10 @@ export function KillerNightScreen({ snapshot }: KillerNightScreenProps) {
                     mySelection.submitted === true,
                   );
                 }}
-                className={`tactile-press min-h-[48px] cursor-pointer rounded-[10px] border text-[13px] font-medium ${
+                className={`tactile-press min-h-[48px] cursor-pointer rounded-panel border text-[13px] font-medium ${
                   active
-                    ? 'border-[#f2ede4] bg-[#f2ede4] text-[#111110]'
-                    : 'border-[#33302b] bg-transparent text-[#d8d2c8] hover:bg-[#22201d]'
+                    ? 'border-bone bg-bone text-canvas'
+                    : 'border-edge bg-transparent text-[#d8d2c8] hover:bg-hover'
                 } ${!mySelection ? 'cursor-not-allowed opacity-40' : ''}`}
               >
                 {KILLER_SIGNAL_LABELS[sig]}
@@ -388,7 +358,7 @@ export function KillerNightScreen({ snapshot }: KillerNightScreenProps) {
         {inlineHint && (
           <p
             role="status"
-            className="mt-2.5 flex items-center gap-1.5 text-[12px] font-medium text-[#c89b3c]"
+            className="mt-2.5 flex items-center gap-1.5 text-[12px] font-medium text-ochre"
           >
             <AlertCircle className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
             <span>{inlineHint}</span>
@@ -415,18 +385,18 @@ export function KillerNightScreen({ snapshot }: KillerNightScreenProps) {
           )}
         </div>
 
-        <div className="mt-2.5 text-[12px] text-[#6e6a62]">
+        <div className="mt-2.5 text-[12px] text-dim">
           {offlineKillers.length > 0 ? (
-            <span className="inline-flex items-center gap-1.5 text-[#c89b3c]">
+            <span className="inline-flex items-center gap-1.5 text-ochre">
               <WifiOff className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
               {offlineKillers.map((k) => k.displayName).join(', ')} offline — max taps decide at
               0:00
             </span>
           ) : mySelection?.submitted ? (
-            <span>Tap another player to change your vote.</span>
+            <span>You can change your target until the group agrees.</span>
           ) : fellowKillers.length > 0 ? (
             <span>
-              With: {fellowKillers.map((k) => k.displayName).join(', ')}. Both must submit to lock.
+              Teammates: {fellowKillers.map((k) => k.displayName).join(', ')}.
             </span>
           ) : (
             <span>Zero taps at 0:00 means nobody is eliminated.</span>

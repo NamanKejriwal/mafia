@@ -58,7 +58,7 @@ export function PoliceNightScreen({ snapshot }: PoliceNightScreenProps) {
   if (showGate && !me.hasSubmittedCurrentAction && !policeResult) {
     return (
       <WakeBufferGate
-        roleLabel="Police,"
+        roleLabel="Police"
         wakeBufferEndsAt={wakeBufferEndsAt}
         wakeBufferSec={config.wakeBufferSec}
         isPaused={isPaused}
@@ -69,27 +69,27 @@ export function PoliceNightScreen({ snapshot }: PoliceNightScreenProps) {
 
   if (policeResult) {
     return (
-      <div className="flex h-full flex-col bg-[#111110]">
+      <div className="flex h-full flex-col bg-sleep">
         <TimeBar secondsLeft={secondsLeft} totalSeconds={totalActionSec} accent="ochre" />
 
-        <div className="flex items-center justify-between border-b border-[#282622] px-5 py-3.5">
-          <span className="text-[13px] font-medium text-[#a19b91]">
-            Stays visible until turn ends
+        <div className="flex items-center justify-between border-b border-hairline px-5 py-3.5">
+          <span className="text-[13px] font-medium text-stone">
+            Private result
           </span>
           <CountdownTimer secondsLeft={secondsLeft} size="sm" isPaused={isPaused} />
         </div>
 
         <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
-          <div className="w-full max-w-[300px] border-y border-[#33302b] py-10">
-            <h2 className="font-display text-[52px] leading-none tracking-[-0.02em] text-[#f2ede4]">
+          <div className="w-full max-w-[300px] border-y border-edge py-10">
+            <h2 className="font-display text-[52px] leading-none tracking-[-0.02em] text-bone">
               {policeResult.targetName}
             </h2>
 
             <div
-              className={`animate-stamp-settle mx-auto mt-6 inline-flex items-center gap-2 rounded-[8px] border-2 px-5 py-2 text-[15px] font-bold tracking-[0.12em] uppercase ${
+              className={`animate-stamp-settle mx-auto mt-6 inline-flex items-center gap-2 rounded-panel border-2 px-5 py-2 text-[15px] font-semibold ${
                 policeResult.isKiller
-                  ? 'border-[#d43b2c] bg-[#d43b2c]/12 text-[#ef8d82]'
-                  : 'border-[#3b8c5e] bg-[#3b8c5e]/12 text-[#7dd3a2]'
+                  ? 'border-vermilion bg-vermilion/12 text-[#ef8d82]'
+                  : 'border-sage bg-sage/12 text-[#7dd3a2]'
               }`}
             >
               {policeResult.isKiller ? (
@@ -97,18 +97,18 @@ export function PoliceNightScreen({ snapshot }: PoliceNightScreenProps) {
               ) : (
                 <Check className="h-4 w-4 shrink-0" strokeWidth={2.5} aria-hidden="true" />
               )}
-              <span>{policeResult.isKiller ? 'Killer' : 'Not a killer'}</span>
+              <span>{policeResult.isKiller ? 'Killer' : 'Not a Killer'}</span>
             </div>
 
-            <p className="mt-5 text-[14px] text-[#a19b91]">
+            <p className="mt-5 text-[14px] text-stone">
               {policeResult.isKiller
                 ? `${policeResult.targetName} belongs to the Mafia team.`
                 : `${policeResult.targetName} is not a Killer.`}
             </p>
           </div>
 
-          <p className="mt-6 text-[13px] text-[#6e6a62]">
-            Close your eyes when ready. Result stays visible here.
+          <p className="mt-6 text-[13px] text-dim">
+            This result stays visible until your turn ends.
           </p>
         </div>
       </div>
@@ -117,12 +117,12 @@ export function PoliceNightScreen({ snapshot }: PoliceNightScreenProps) {
 
   if (me.hasSubmittedCurrentAction) {
     return (
-      <div className="flex h-full flex-col bg-[#111110]">
+      <div className="flex h-full flex-col bg-sleep">
         <TimeBar secondsLeft={secondsLeft} totalSeconds={totalActionSec} accent="ochre" />
         <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
           <CountdownTimer secondsLeft={secondsLeft} size="sm" isPaused={isPaused} />
-          <h2 className="font-display mt-3 text-[40px] leading-none text-[#f2ede4]">
-            Checking result...
+          <h2 className="font-display mt-3 text-[40px] leading-none text-bone">
+            Waiting for your result
           </h2>
         </div>
       </div>
@@ -130,15 +130,15 @@ export function PoliceNightScreen({ snapshot }: PoliceNightScreenProps) {
   }
 
   return (
-    <div className="flex h-full flex-col bg-[#111110]">
+    <div className="flex h-full flex-col bg-sleep">
       <TimeBar secondsLeft={secondsLeft} totalSeconds={totalActionSec} accent="ochre" />
 
-      <div className="flex items-end justify-between border-b border-[#282622] px-5 pt-4 pb-3">
+      <div className="flex items-end justify-between border-b border-hairline px-5 pt-4 pb-3">
         <div>
-          <h2 className="font-display text-[34px] leading-none tracking-[-0.02em] text-[#f2ede4]">
-            Who do you suspect?
+          <h2 className="font-display text-[34px] leading-none tracking-[-0.02em] text-bone">
+            Check a player
           </h2>
-          <p className="mt-1 text-[12px] text-[#a19b91]">Private result appears right away.</p>
+          <p className="mt-1 text-[12px] text-stone">Only you see the result.</p>
         </div>
         <CountdownTimer
           secondsLeft={secondsLeft}
@@ -148,7 +148,7 @@ export function PoliceNightScreen({ snapshot }: PoliceNightScreenProps) {
         />
       </div>
 
-      <div className="ledger-scroll flex-1 overflow-y-auto">
+      <div className="ledger-scroll min-h-0 flex-1 overflow-y-auto">
         {eligible.map((p, idx) => (
           <PlayerCard
             key={p.id}
@@ -162,10 +162,10 @@ export function PoliceNightScreen({ snapshot }: PoliceNightScreenProps) {
             }}
           />
         ))}
-        <p className="px-5 py-4 text-[12px] text-[#6e6a62]">You cannot investigate yourself.</p>
+        <p className="px-5 py-4 text-[12px] text-dim">You cannot investigate yourself.</p>
       </div>
 
-      <div className="safe-bottom border-t border-[#282622] bg-[#111110] px-5 pt-3">
+      <div className="safe-bottom border-t border-hairline bg-canvas px-5 pt-3">
         {error && (
           <p
             role="alert"
@@ -176,7 +176,7 @@ export function PoliceNightScreen({ snapshot }: PoliceNightScreenProps) {
           </p>
         )}
         <Button
-          variant="ochre"
+          variant="outline"
           disabled={!selectedId}
           loading={submitting}
           onClick={() => {

@@ -8,11 +8,11 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 }
 
 const VARIANT_CLASSES: Record<NonNullable<ButtonProps['variant']>, string> = {
-  bone: 'bg-[#f2ede4] text-[#111110] border border-[#f2ede4] hover:bg-[#e7e0d3]',
-  vermilion: 'bg-[#d43b2c] text-[#f2ede4] border border-[#d43b2c] hover:bg-[#c03325]',
-  sage: 'bg-[#3b8c5e] text-[#f2ede4] border border-[#3b8c5e] hover:bg-[#337a51]',
-  ochre: 'bg-[#c89b3c] text-[#111110] border border-[#c89b3c] hover:bg-[#b58b33]',
-  outline: 'bg-transparent text-[#f2ede4] border border-[#38342e] hover:bg-[#1a1917]',
+  bone: 'bg-ochre text-canvas border border-ochre hover:bg-bone hover:border-bone',
+  vermilion: 'bg-[#47251f] text-danger-ink border border-[#aa7465] hover:bg-[#5b2e28]',
+  sage: 'bg-[#233c30] text-success-ink border border-[#648b73] hover:bg-[#2c4b3b]',
+  ochre: 'bg-ochre text-canvas border border-ochre hover:bg-bone',
+  outline: 'bg-transparent text-bone border border-edge hover:bg-surface',
 };
 
 export function Button({
@@ -29,7 +29,8 @@ export function Button({
     <button
       type={props.type ?? 'button'}
       disabled={isDisabled}
-      className={`tactile-press flex min-h-[52px] w-full items-center justify-center gap-2 rounded-[12px] px-5 text-[15px] font-semibold tracking-[-0.01em] select-none ${
+      aria-busy={loading || undefined}
+      className={`tactile-press flex min-h-[52px] w-full items-center justify-center gap-2 rounded-panel px-5 text-[15px] font-semibold tracking-[-0.01em] select-none ${
         VARIANT_CLASSES[variant]
       } ${isDisabled ? 'cursor-not-allowed opacity-40' : 'cursor-pointer'} ${className}`}
       {...props}

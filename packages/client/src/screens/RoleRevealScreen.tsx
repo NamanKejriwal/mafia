@@ -1,44 +1,44 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
-import { AlertCircle, Check, Settings2 } from 'lucide-react';
+import { AlertCircle, Check, Drama, House, LockKeyhole, Search, Settings2, ShieldPlus, type LucideIcon } from 'lucide-react';
 import { CLIENT_EVENTS, type ClientGameSnapshot, type Role } from '@mafia/shared';
 import { Button } from '../components/Button.js';
 import { emitAck, formatErrorCode } from '../net/socketClient.js';
 
 const ROLE_META: Record<
   Role,
-  { title: string; corner: string; teamLabel: string; summary: string; border: string; teamText: string }
+  { title: string; icon: LucideIcon; teamLabel: string; summary: string; border: string; teamText: string }
 > = {
   KILLER: {
     title: 'Killer',
-    corner: 'K',
-    teamLabel: 'Mafia Team',
-    summary: 'Wake at night to silently pick a target with your team.',
-    border: 'border-[#d43b2c]',
-    teamText: 'text-[#b3261a]',
+    icon: Drama,
+    teamLabel: 'Mafia team',
+    summary: 'Choose the same target as your teammate.',
+    border: 'border-vermilion',
+    teamText: 'text-danger-ink',
   },
   DOCTOR: {
     title: 'Doctor',
-    corner: 'D',
-    teamLabel: 'City Team',
-    summary: 'Wake at night to protect one living player (even yourself).',
-    border: 'border-[#3b8c5e]',
-    teamText: 'text-[#286b45]',
+    icon: ShieldPlus,
+    teamLabel: 'City team',
+    summary: 'Protect one living player. You can choose yourself.',
+    border: 'border-sage',
+    teamText: 'text-success-ink',
   },
   POLICE: {
     title: 'Police',
-    corner: 'P',
-    teamLabel: 'City Team',
-    summary: 'Wake at night to check if one player is a Killer.',
-    border: 'border-[#c89b3c]',
-    teamText: 'text-[#8c681c]',
+    icon: Search,
+    teamLabel: 'City team',
+    summary: 'Check one player tonight. Only you see the result.',
+    border: 'border-ochre',
+    teamText: 'text-ochre',
   },
   VILLAGER: {
     title: 'Villager',
-    corner: 'V',
-    teamLabel: 'City Team',
-    summary: 'Talk, deduce, and vote out all Killers during the day.',
+    icon: House,
+    teamLabel: 'City team',
+    summary: 'Sleep tonight. Listen and vote during the day.',
     border: 'border-[#c8c1b4]',
-    teamText: 'text-[#5c5850]',
+    teamText: 'text-stone',
   },
 };
 
@@ -53,6 +53,7 @@ export function RoleRevealScreen({ snapshot, onOpenHostMenu }: RoleRevealScreenP
   const { me, players } = snapshot;
   const role: Role = me.role ?? 'VILLAGER';
   const meta = ROLE_META[role];
+  const RoleIcon = meta.icon;
 
   const [holding, setHolding] = useState(false);
   const [hasPeeked, setHasPeeked] = useState(false);
@@ -144,13 +145,13 @@ export function RoleRevealScreen({ snapshot, onOpenHostMenu }: RoleRevealScreenP
 
   if (me.hasSubmittedCurrentAction) {
     return (
-      <div className="flex h-full flex-col bg-[#111110]">
+      <div className="flex h-full flex-col bg-canvas">
         {me.isHost && (
-          <div className="flex justify-end border-b border-[#282622] px-5 py-1.5">
+          <div className="flex justify-end border-b border-hairline px-5 py-1.5">
             <button
               type="button"
               onClick={onOpenHostMenu}
-              className="tactile-press inline-flex min-h-[48px] cursor-pointer items-center gap-1.5 rounded-[8px] border border-[#33302b] px-3 text-[12px] font-semibold text-[#f2ede4]"
+              className="tactile-press inline-flex min-h-[48px] cursor-pointer items-center gap-1.5 rounded-panel border border-edge px-3 text-[12px] font-semibold text-bone"
             >
               <Settings2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
               Host
@@ -158,14 +159,14 @@ export function RoleRevealScreen({ snapshot, onOpenHostMenu }: RoleRevealScreenP
           </div>
         )}
         <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
-          <div className="mx-auto mb-5 flex h-11 w-11 items-center justify-center rounded-full bg-[#3b8c5e] text-[#f2ede4]">
+          <div className="mx-auto mb-5 flex h-11 w-11 items-center justify-center rounded-full bg-sage text-bone">
             <Check className="h-5 w-5" strokeWidth={2.5} aria-hidden="true" />
           </div>
-          <h2 className="font-display text-[42px] leading-none tracking-[-0.02em] text-[#f2ede4]">
-            You’re ready.
+          <h2 className="font-display text-[42px] leading-none tracking-[-0.02em] text-bone">
+            {readyCount === totalCount ? 'Everyone is ready' : 'Role confirmed'}
           </h2>
-          <p className="mt-3 text-[14px] text-[#a19b91]">
-            Waiting for other players ({readyCount} of {totalCount} ready).
+          <p className="mt-3 text-[14px] text-stone">
+            {readyCount === totalCount ? 'Wait for the night cue.' : `${readyCount} of ${totalCount} players ready`}
           </p>
         </div>
       </div>
@@ -173,14 +174,14 @@ export function RoleRevealScreen({ snapshot, onOpenHostMenu }: RoleRevealScreenP
   }
 
   return (
-    <div className="flex h-full flex-col justify-between bg-[#111110]">
+    <div className="ledger-scroll flex h-full flex-col justify-between gap-3 overflow-y-auto bg-canvas">
       <div className="flex items-center justify-between px-5 pt-4">
         <div className="w-16" />
         {me.isHost ? (
           <button
             type="button"
             onClick={onOpenHostMenu}
-            className="tactile-press inline-flex min-h-[48px] cursor-pointer items-center gap-1.5 rounded-[8px] border border-[#33302b] px-3 text-[12px] font-semibold text-[#f2ede4]"
+            className="tactile-press inline-flex min-h-[48px] cursor-pointer items-center gap-1.5 rounded-panel border border-edge px-3 text-[12px] font-semibold text-bone"
           >
             <Settings2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
             Host
@@ -191,11 +192,11 @@ export function RoleRevealScreen({ snapshot, onOpenHostMenu }: RoleRevealScreenP
       </div>
 
       <div className="px-6 text-center">
-        <h1 className="font-display text-[42px] leading-none tracking-[-0.02em] text-[#f2ede4]">
+        <h1 className="font-display text-[42px] leading-none tracking-[-0.02em] text-bone">
           Your secret role
         </h1>
-        <p className="mt-2 text-[13px] text-[#a19b91]">
-          Keep your screen shielded from nearby eyes.
+        <p className="mt-2 text-[13px] text-stone">
+          Shield your screen before you reveal your role.
         </p>
       </div>
 
@@ -209,6 +210,7 @@ export function RoleRevealScreen({ snapshot, onOpenHostMenu }: RoleRevealScreenP
           onPointerUp={endHold}
           onPointerCancel={cancelHold}
           onPointerLeave={cancelHold}
+          onBlur={cancelHold}
           onKeyDown={(e) => {
             if (e.key === ' ' || e.key === 'Enter') {
               e.preventDefault();
@@ -222,70 +224,68 @@ export function RoleRevealScreen({ snapshot, onOpenHostMenu }: RoleRevealScreenP
               setHolding(false);
             }
           }}
-          className={`relative h-[340px] w-full max-w-[272px] cursor-pointer touch-none overflow-hidden rounded-[16px] border border-[#3a362f] bg-[#1a1917] p-2.5 select-none ${
+          className={`relative h-[clamp(272px,40svh,340px)] shrink-0 w-full max-w-[290px] cursor-pointer touch-none overflow-hidden rounded-panel border border-[#3a362f] bg-surface p-2.5 select-none ${
             tapHint ? 'animate-shake-x' : ''
           }`}
         >
-          {/* Face-Down Sealed Print */}
-          <div className="flex h-full w-full flex-col items-center justify-center rounded-[10px] border border-[#2f2c27] px-6 text-center">
-            <span className="font-display text-[30px] tracking-[0.08em] text-[#f2ede4]">
-              MAFIA
-            </span>
-            <span className="my-4 h-[1px] w-10 bg-[#3a362f]" aria-hidden="true" />
-            <p className="text-[14px] font-medium text-[#a19b91]">Press and hold to peek</p>
-            <p className="mt-1 text-[12px] text-[#6e6a62]">Hides instantly when you let go</p>
+          {/* Covered card */}
+          <div className="flex h-full w-full flex-col items-center justify-center rounded-panel border border-edge px-6 text-center">
+            <LockKeyhole className="mb-5 size-9 text-ochre" strokeWidth={1.25} aria-hidden="true" />
+            <p className="text-[14px] font-medium text-stone">Hold to reveal your role</p>
+            <p className="mt-1 text-[12px] text-dim">Release to hide</p>
           </div>
 
           {/* Face-Up Secret Role — 320ms open, instant 0ms close */}
           <div
             aria-hidden={!holding}
-            className={`absolute inset-2.5 flex flex-col justify-between rounded-[10px] border bg-[#f2ede4] p-5 text-[#111110] ${
+            className={`absolute inset-2.5 flex flex-col justify-between rounded-panel border bg-surface p-4 text-bone ${
               meta.border
             } ${holding ? 'reveal-curtain-open' : 'reveal-curtain-closed'}`}
           >
-            <div className="flex items-start justify-between">
-              <span className="font-display text-[26px] leading-none font-normal">
-                {meta.corner}
-              </span>
-              <span className={`text-[11px] font-bold tracking-[0.08em] uppercase ${meta.teamText}`}>
+            <div className="text-center">
+              <span className={`text-[11px] font-bold tracking-[0.04em] ${meta.teamText}`}>
                 {meta.teamLabel}
               </span>
             </div>
 
             <div className="text-center">
-              <h2 className="font-display text-[56px] leading-[0.9] tracking-[-0.02em] text-[#111110]">
+              <RoleIcon className={`mx-auto mb-3 size-11 ${meta.teamText}`} strokeWidth={1.25} aria-hidden="true" />
+              <h2 className="font-display text-[clamp(38px,10vw,50px)] leading-none tracking-[-0.02em] text-bone">
                 {meta.title}
               </h2>
-              <p className="mx-auto mt-3 max-w-[190px] text-[13px] leading-snug text-[#3d3a35]">
-                {meta.summary}
+              <p className="mx-auto mt-3 max-w-[190px] text-[13px] leading-snug text-stone">
+                {role === 'KILLER'
+                  ? fellowKillerNames.length === 0
+                    ? 'Wake at night to choose a target.'
+                    : fellowKillerNames.length === 1
+                      ? 'Choose the same target as your teammate.'
+                      : 'Choose the same target as your teammates.'
+                  : meta.summary}
               </p>
             </div>
 
-            <div className="flex items-end justify-between border-t border-[#d8d0c3] pt-2.5">
-              <span className="text-[11px] font-medium text-[#5c5850]">
+            <div className="text-center border-t border-hairline pt-2.5">
+              <span className="text-[11px] font-medium text-stone">
                 {role === 'KILLER'
                   ? fellowKillerNames.length > 0
-                    ? `With: ${fellowKillerNames.join(', ')}`
+                    ? `Teammates: ${fellowKillerNames.join(', ')}`
                     : 'Only you'
                   : 'Release to hide'}
               </span>
-              <span className="font-display rotate-180 text-[26px] leading-none">
-                {meta.corner}
-              </span>
-            </div>
+              </div>
           </div>
         </div>
 
         <p
           className={`min-h-[18px] text-[12px] font-medium ${
-            tapHint ? 'text-[#c89b3c]' : 'text-[#6e6a62]'
+            tapHint ? 'text-ochre' : 'text-dim'
           }`}
         >
           {tapHint
             ? 'Keep your finger pressed down to peek.'
             : hasPeeked
               ? 'Hold again anytime before confirming.'
-              : 'No sound or vibration will play.'}
+              : ''}
         </p>
 
         {error && (
@@ -305,7 +305,7 @@ export function RoleRevealScreen({ snapshot, onOpenHostMenu }: RoleRevealScreenP
             void handleConfirm();
           }}
         >
-          I’ve seen my role — ready
+          I’ve seen my role
         </Button>
       </div>
     </div>

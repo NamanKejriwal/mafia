@@ -74,7 +74,7 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
     const value = Number(raw);
     const { min, max } = CONFIG_BOUNDS[key];
     if (!/^\d+$/.test(raw) || value < min || value > max) return true;
-    timerPatch[key] = value;
+    if (pendingSave.current || value !== config[key]) timerPatch[key] = value;
     return false;
   });
 
@@ -114,7 +114,8 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
     if (invalidTimer) return Promise.resolve(false);
     if (pendingSave.current?.drafts === timerDrafts) return pendingSave.current.result;
     if (Object.keys(timerPatch).length === 0) {
-      return pendingSave.current?.result ?? Promise.resolve(true);
+      if (Object.keys(timerDrafts).length) setTimerDrafts({});
+      return Promise.resolve(true);
     }
 
     // Blur and Start can fire on the same tap. Share the request and keep newer edits.
@@ -191,14 +192,14 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
     onChange: (next: number) => void,
   ) => (
     <div className="flex items-center justify-between py-2">
-      <span className="text-[14px] font-medium text-[#f2ede4]">{label}</span>
+      <span className="text-[14px] font-medium text-bone">{label}</span>
       <div className="flex items-center gap-2">
         <button
           type="button"
           aria-label={`Decrease ${label}`}
           disabled={val <= min}
           onClick={() => onChange(Math.max(min, val - 1))}
-          className="tactile-press flex h-12 w-12 cursor-pointer items-center justify-center rounded-[8px] border border-[#33302b] text-[#f2ede4] hover:bg-[#22201d] disabled:cursor-not-allowed disabled:opacity-35"
+          className="tactile-press flex h-12 w-12 cursor-pointer items-center justify-center rounded-panel border border-edge text-bone hover:bg-hover disabled:cursor-not-allowed disabled:opacity-35"
         >
           <Minus className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
         </button>
@@ -210,7 +211,7 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
           aria-label={`Increase ${label}`}
           disabled={val >= max}
           onClick={() => onChange(Math.min(max, val + 1))}
-          className="tactile-press flex h-12 w-12 cursor-pointer items-center justify-center rounded-[8px] border border-[#33302b] text-[#f2ede4] hover:bg-[#22201d] disabled:cursor-not-allowed disabled:opacity-35"
+          className="tactile-press flex h-12 w-12 cursor-pointer items-center justify-center rounded-panel border border-edge text-bone hover:bg-hover disabled:cursor-not-allowed disabled:opacity-35"
         >
           <Plus className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
         </button>
@@ -221,8 +222,8 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
   const displayedError = localError ?? actionError;
 
   return (
-    <div className="flex h-full flex-col bg-[#111110]">
-      <div className="flex items-center justify-between gap-2 border-b border-[#282622] px-4 py-1.5">
+    <div className="flex h-full flex-col bg-canvas">
+      <div className="flex items-center justify-between gap-2 border-b border-hairline px-4 py-1.5">
         <div className="flex min-w-0 items-center gap-2">
           <button
             type="button"
@@ -233,33 +234,21 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
               setLeaving(true);
               void onLeaveRoom().finally(() => setLeaving(false));
             }}
-            className="tactile-press inline-flex min-h-[48px] shrink-0 cursor-pointer items-center gap-1 rounded-[8px] border border-[#33302b] px-2.5 text-[12px] font-semibold text-[#f2ede4] hover:bg-[#1a1917] disabled:opacity-45"
+            className="tactile-press inline-flex min-h-[48px] shrink-0 cursor-pointer items-center gap-1 rounded-panel border border-edge px-2.5 text-[12px] font-semibold text-bone hover:bg-surface disabled:opacity-45"
           >
             <ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
             Leave
           </button>
-          <span className="truncate text-[13px] font-medium text-[#a19b91]">
+          <span className="truncate text-[13px] font-medium text-stone">
             {players.length}/{config.maxPlayers} joined
           </span>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
-          <button
-            type="button"
-            onClick={handleCopy}
-            className="tactile-press inline-flex min-h-[48px] cursor-pointer items-center gap-1.5 px-2 text-[13px] font-medium text-[#f2ede4] underline underline-offset-4 hover:text-[#c89b3c]"
-          >
-            {copied ? (
-              <Check className="h-3.5 w-3.5 text-[#3b8c5e]" strokeWidth={2} aria-hidden="true" />
-            ) : (
-              <Copy className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-            )}
-            {copied ? 'Copied' : 'Copy link'}
-          </button>
           {isHost && (
             <button
               type="button"
               onClick={onOpenHostMenu}
-              className="tactile-press inline-flex min-h-[48px] cursor-pointer items-center gap-1.5 rounded-[8px] border border-[#33302b] px-3 text-[12px] font-semibold text-[#f2ede4] hover:bg-[#1a1917]"
+              className="tactile-press inline-flex min-h-[48px] cursor-pointer items-center gap-1.5 rounded-panel border border-edge px-3 text-[12px] font-semibold text-bone hover:bg-surface"
             >
               <Settings2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
               Host
@@ -268,102 +257,44 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
         </div>
       </div>
 
-      <div className="ledger-scroll flex-1 overflow-y-auto">
-        <div className="border-b border-[#282622] px-5 py-5">
-          <p className="text-[12px] text-[#a19b91]">Share this code</p>
-          <p className="font-mono mt-0.5 text-[42px] leading-none font-semibold tracking-[0.14em] text-[#f2ede4]">
+      <div className="ledger-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain [scroll-padding-block:12px]">
+        <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2 border-b border-hairline bg-surface px-5 py-5">
+          <div>
+          <p className="text-[13px] text-stone">Room code</p>
+          <p className="font-mono mt-0.5 text-[42px] leading-none font-semibold tracking-[0.14em] text-bone">
             {roomCode}
           </p>
+          </div>
+          <button
+            type="button"
+            onClick={handleCopy}
+            className="tactile-press inline-flex min-h-[48px] cursor-pointer items-center gap-1.5 rounded-panel border border-control px-3 text-[13px] font-semibold text-ochre hover:bg-hover"
+          >
+            {copied ? (
+              <Check className="h-3.5 w-3.5 text-success-ink" strokeWidth={2} aria-hidden="true" />
+            ) : (
+              <Copy className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+            )}
+            {copied ? 'Copied' : 'Copy invite link'}
+          </button>
         </div>
 
-        {/* Hairline Player Roster */}
-        <section className="border-b border-[#282622]">
-          <div className="divide-y divide-[#282622]">
-            {players.map((p, idx) => {
-              const isConfirm = kickConfirm === p.id;
-              return (
-                <div
-                  key={p.id}
-                  className="animate-fade-up flex min-h-[52px] items-center justify-between gap-2 px-5 py-1.5"
-                >
-                  <div className="flex min-w-0 items-center gap-3">
-                    <span className="font-mono tabular-nums w-5 shrink-0 text-[11px] text-[#6e6a62]">
-                      {String(idx + 1).padStart(2, '0')}
-                    </span>
-                    <span className="truncate text-[15px] font-medium text-[#f2ede4]">
-                      {p.displayName}
-                    </span>
-                    {p.isHost && (
-                      <span className="shrink-0 text-[12px] text-[#a19b91]">Host</span>
-                    )}
-                    {p.id === me.id && (
-                      <span className="shrink-0 text-[12px] text-[#c89b3c]">You</span>
-                    )}
-                  </div>
-                  <div className="ml-auto shrink-0">
-                    {!p.isConnected ? (
-                      <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-[#c89b3c]">
-                        <WifiOff className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
-                        Offline
-                      </span>
-                    ) : p.isHost ? null : p.lobbyReady ? (
-                      <span className="inline-flex items-center gap-1 text-xs font-medium text-[#7dd3a2]">
-                        <Check size={15} strokeWidth={2.5} aria-hidden="true" /> Ready
-                      </span>
-                    ) : (
-                      <span className="text-xs text-stone">Waiting</span>
-                    )}
-                  </div>
-                  {isHost && (
-                    <div className="w-[68px] shrink-0">
-                      {p.id !== me.id && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (isConfirm) {
-                              setKickConfirm(null);
-                              void handleKick(p.id);
-                            } else {
-                              setKickConfirm(p.id);
-                            }
-                          }}
-                          className={`tactile-press min-h-[48px] w-full cursor-pointer rounded-[6px] text-[12px] font-medium ${
-                            isConfirm
-                              ? 'bg-[#d43b2c] text-[#f2ede4]'
-                              : 'text-[#a19b91] hover:bg-[#1a1917] hover:text-[#f2ede4]'
-                          }`}
-                        >
-                          {isConfirm ? 'Confirm' : 'Remove'}
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-          {players.length < 4 && (
-            <p className="border-t border-dashed border-[#282622] px-5 py-3 text-[13px] text-[#a19b91]">
-              Share code <span className="font-mono text-[#f2ede4]">{roomCode}</span> so friends
-              can join ({4 - players.length} more needed).
-            </p>
-          )}
-        </section>
-
         {/* Lineup & Rules */}
-        <section className="border-b border-[#282622]">
+        <section className="border-b border-hairline">
           <div className="px-5 py-4">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <p className="text-[14px] font-medium text-[#f2ede4]">
+                <p className="text-[14px] font-medium text-bone">
+                  {players.length < 4 && villagers < 0 ? 'Roles will depend on the final player count.' : <>
                   {config.killerCount} Killer{config.killerCount !== 1 ? 's' : ''},{' '}
                   {config.doctorCount} Doctor{config.doctorCount !== 1 ? 's' : ''},{' '}
                   {config.policeCount} Police,{' '}
-                  <span className={villagers < 0 ? 'text-[#ef8d82]' : 'text-[#a19b91]'}>
+                  <span className={villagers < 0 ? 'text-[#ef8d82]' : 'text-stone'}>
                     {villagers} Villager{villagers !== 1 ? 's' : ''}
                   </span>
+                  </>}
                 </p>
-                <p className="mt-1 text-[12px] text-[#6e6a62]">
+                <p className="mt-1 text-[12px] text-dim">
                   {config.gameMode === 'CLASSIC'
                     ? 'Classic (only voted-out Killers revealed)'
                     : 'Masked (roles hidden until game over)'}{' '}
@@ -377,14 +308,14 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
                   onClick={() => {
                     void patchConfig(suggested);
                   }}
-                  className="tactile-press min-h-[48px] shrink-0 cursor-pointer rounded-[8px] border border-[#33302b] px-2.5 text-[11px] font-semibold text-[#c89b3c] hover:bg-[#1a1917]"
+                  className="tactile-press min-h-[48px] shrink-0 cursor-pointer rounded-panel border border-edge px-2.5 text-[11px] font-semibold text-ochre hover:bg-surface"
                 >
                   Use preset
                 </button>
               )}
             </div>
-            {players.length >= 4 && (
-              <p className="mt-1.5 text-[12px] text-[#a19b91]">
+            {isHost && !matchesPreset && players.length >= 4 && (
+              <p className="mt-1.5 text-[12px] text-stone">
                 Suggested for {players.length}: {suggested.killerCount}K · {suggested.doctorCount}D
                 · {suggested.policeCount}P
               </p>
@@ -397,7 +328,7 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
                 type="button"
                 aria-expanded={rulesOpen}
                 onClick={() => setRulesOpen((v) => !v)}
-                className="flex min-h-[48px] w-full cursor-pointer items-center justify-between border-t border-[#282622] px-5 text-[13px] font-medium text-[#a19b91] hover:bg-[#1a1917] hover:text-[#f2ede4]"
+                className="flex min-h-[48px] w-full cursor-pointer items-center justify-between border-t border-hairline px-5 text-[13px] font-medium text-stone hover:bg-surface hover:text-bone"
               >
                 <span>Customize rules</span>
                 <ChevronDown
@@ -410,8 +341,8 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
               </button>
 
               {rulesOpen && (
-                <div className="border-t border-[#282622] bg-[#161513] px-5 pt-2 pb-5">
-                  <div className="divide-y divide-[#282622]">
+                <div className="border-t border-hairline bg-[#161513] px-5 pt-2 pb-5">
+                  <div className="divide-y divide-hairline">
                     {stepper(
                       'Killers',
                       config.killerCount,
@@ -441,9 +372,9 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
                     )}
                   </div>
 
-                  <div className="mt-4 space-y-4 border-t border-[#282622] pt-4">
+                  <div className="mt-4 space-y-4 border-t border-hairline pt-4">
                     <div>
-                      <p className="mb-1.5 text-[12px] text-[#a19b91]">Reveal on elimination</p>
+                      <p className="mb-1.5 text-[12px] text-stone">Reveal on elimination</p>
                       <div className="grid grid-cols-2 gap-1.5">
                         {(
                           [
@@ -458,17 +389,17 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
                             onClick={() => {
                               void patchConfig({ gameMode: id });
                             }}
-                            className={`tactile-press min-h-[48px] cursor-pointer rounded-[8px] border text-[12px] font-medium ${
+                            className={`tactile-press min-h-[48px] cursor-pointer rounded-panel border text-[12px] font-medium ${
                               config.gameMode === id
-                                ? 'border-[#f2ede4] bg-[#f2ede4] text-[#111110]'
-                                : 'border-[#33302b] text-[#a19b91]'
+                                ? 'border-bone bg-bone text-canvas'
+                                : 'border-edge text-stone'
                             }`}
                           >
                             {lbl}
                           </button>
                         ))}
                       </div>
-                      <p aria-live="polite" className="mt-2 text-[12px] leading-4 text-[#a19b91]">
+                      <p aria-live="polite" className="mt-2 text-[12px] leading-4 text-stone">
                         {config.gameMode === 'MASKED'
                           ? 'All roles stay hidden until game over.'
                           : 'Only voted-out Killers are revealed.'}
@@ -476,7 +407,7 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
                     </div>
 
                     <div>
-                      <p className="mb-1.5 text-[12px] text-[#a19b91]">
+                      <p className="mb-1.5 text-[12px] text-stone">
                         On vote tie (Skip stays enabled)
                       </p>
                       <div className="grid grid-cols-2 gap-1.5">
@@ -492,10 +423,10 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
                             onClick={() => {
                               void patchConfig({ tieBreakRule: id });
                             }}
-                            className={`tactile-press min-h-[48px] cursor-pointer rounded-[8px] border text-[12px] font-medium ${
+                            className={`tactile-press min-h-[48px] cursor-pointer rounded-panel border text-[12px] font-medium ${
                               config.tieBreakRule === id
-                                ? 'border-[#f2ede4] bg-[#f2ede4] text-[#111110]'
-                                : 'border-[#33302b] text-[#a19b91]'
+                                ? 'border-bone bg-bone text-canvas'
+                                : 'border-edge text-stone'
                             }`}
                           >
                             {lbl}
@@ -515,14 +446,17 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
                         return (
                           <label
                             key={key}
-                            className="rounded-[8px] border border-[#2f2c27] bg-[#1a1917] p-2.5 text-center"
+                            className="rounded-panel border border-edge bg-surface p-2.5 text-center"
                           >
-                            <span className="block text-[11px] text-[#a19b91]">
+                            <span className="block text-[12px] text-stone">
                               {label} ({min}–{max}s)
                             </span>
                             <input
                               type="text"
                               inputMode="numeric"
+                              enterKeyHint="done"
+                              data-keep-input-visible
+                              pattern="[0-9]*"
                               aria-label={label + ' (s)'}
                               aria-invalid={invalidTimer?.key === key}
                               disabled={starting}
@@ -534,7 +468,7 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
                               onKeyDown={(event) => {
                                 if (event.key === 'Enter') event.currentTarget.blur();
                               }}
-                              className="font-mono tabular-nums mt-0.5 min-h-[48px] w-full bg-transparent text-center text-[16px] font-medium text-[#f2ede4] aria-invalid:text-[#ef8d82]"
+                              className="font-mono tabular-nums mt-0.5 min-h-[48px] w-full rounded-panel bg-canvas text-center text-[16px] font-medium text-bone aria-invalid:text-[#ef8d82]"
                             />
                           </label>
                         );
@@ -547,6 +481,80 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
           )}
         </section>
 
+        {/* Hairline Player Roster */}
+        <section className="border-b border-hairline">
+          <div className="divide-y divide-hairline">
+            {players.map((p, idx) => {
+              const isConfirm = kickConfirm === p.id;
+              return (
+                <div
+                  key={p.id}
+                  className="animate-fade-up flex min-h-[52px] items-center justify-between gap-2 px-5 py-1.5"
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span className="font-mono tabular-nums w-5 shrink-0 text-[11px] text-dim">
+                      {String(idx + 1).padStart(2, '0')}
+                    </span>
+                    <span className="truncate text-[15px] font-medium text-bone">
+                      {p.displayName}
+                    </span>
+                    {p.isHost && (
+                      <span className="shrink-0 text-[12px] text-stone">Host</span>
+                    )}
+                    {p.id === me.id && (
+                      <span className="shrink-0 text-[12px] text-ochre">You</span>
+                    )}
+                  </div>
+                  <div className="ml-auto shrink-0">
+                    {!p.isConnected ? (
+                      <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-ochre">
+                        <WifiOff className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
+                        Offline
+                      </span>
+                    ) : p.isHost ? null : p.lobbyReady ? (
+                      <span className="inline-flex items-center gap-1 text-xs font-medium text-[#7dd3a2]">
+                        <Check size={15} strokeWidth={2.5} aria-hidden="true" /> Ready
+                      </span>
+                    ) : (
+                      <span className="text-xs text-stone">Waiting</span>
+                    )}
+                  </div>
+                  {isHost && (
+                    <div className="w-[68px] shrink-0">
+                      {p.id !== me.id && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (isConfirm) {
+                              setKickConfirm(null);
+                              void handleKick(p.id);
+                            } else {
+                              setKickConfirm(p.id);
+                            }
+                          }}
+                          className={`tactile-press min-h-[48px] w-full cursor-pointer rounded-[6px] text-[12px] font-medium ${
+                            isConfirm
+                              ? 'bg-vermilion text-bone'
+                              : 'text-stone hover:bg-surface hover:text-bone'
+                          }`}
+                        >
+                          {isConfirm ? 'Confirm' : 'Remove'}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          {players.length < 4 && (
+            <p className="border-t border-dashed border-hairline px-5 py-3 text-[13px] text-stone">
+              {4 - players.length} more {players.length === 3 ? 'player' : 'players'} needed to start.
+            </p>
+          )}
+        </section>
+
+
         {invalidTimer && (
           <p role="alert" className="px-5 py-3 text-[13px] text-[#ef8d82]">
             {invalidTimer.label} must be a whole number between {CONFIG_BOUNDS[invalidTimer.key].min}
@@ -554,7 +562,7 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
           </p>
         )}
 
-        {!validation.valid && (
+        {players.length >= 4 && !validation.valid && (
           <p
             role="alert"
             className="flex items-center gap-2 px-5 py-3 text-[13px] font-medium text-[#ef8d82]"
@@ -577,9 +585,13 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
 
       <footer className="safe-bottom shrink-0 border-t border-hairline bg-canvas px-5">
         <div className="flex min-h-12 items-center justify-between gap-2 text-[13px]">
-          <span aria-live="polite" className="shrink-0 font-medium tabular-nums text-stone">
-            <span className={everyoneReady ? 'text-[#7dd3a2]' : 'text-bone'}>{readyCount}</span>
-            {' '}of {guests.length} ready
+          <span aria-live="polite" className="min-w-0 font-medium tabular-nums text-stone">
+            {guests.length === 0 ? 'Waiting for players' : (
+              <>
+                <span className={everyoneReady ? 'text-[#7dd3a2]' : 'text-bone'}>{readyCount}</span>
+                {' '}of {guests.length} ready
+              </>
+            )}
           </span>
           {isHost ? (
             <button
@@ -592,18 +604,18 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
             </button>
           ) : myReady && (
             <span className="text-right text-stone">
-              {everyoneReady ? 'Waiting for host' : 'Waiting for players'}
+              {everyoneReady ? 'Waiting for the host to start' : 'Waiting for players'}
             </span>
           )}
         </div>
-        <div className="grid gap-2.5">
+        <div className="grid gap-2.5 pt-2">
           {isHost ? (
             <>
               {startBlocker && (
                 <p role="status" className="text-center text-xs text-stone">{startBlocker}</p>
               )}
               <Button
-                variant="vermilion"
+                variant="bone"
                 className="disabled:border-hairline disabled:bg-surface disabled:text-stone disabled:opacity-100"
                 disabled={startBlocker !== null}
                 loading={starting}
@@ -621,8 +633,8 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
               loading={changingReady}
               onClick={() => void toggleReady()}
             >
-              {!changingReady && <Check size={18} strokeWidth={2.5} aria-hidden="true" />}
-              {myReady ? 'Ready · Undo' : 'I am ready'}
+              {!myReady && !changingReady && <Check size={18} strokeWidth={2.5} aria-hidden="true" />}
+              {myReady ? 'Mark as not ready' : 'I’m ready'}
             </Button>
           )}
         </div>

@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { Moon } from 'lucide-react';
 import { useCountdown } from '../net/clockSync.js';
 import { Button } from './Button.js';
 import { TimeBar } from './CountdownTimer.js';
@@ -27,32 +28,34 @@ export function WakeBufferGate({
   }, [isPaused, wakeBufferEndsAt, remainingMs, onReady]);
 
   return (
-    <div className="flex h-full flex-col justify-between bg-[#111110]">
+    <div className="ledger-scroll flex h-full flex-col justify-between overflow-y-auto bg-sleep">
       <TimeBar secondsLeft={secondsLeft} totalSeconds={wakeBufferSec} accent="ochre" />
 
-      <div className="flex flex-1 flex-col justify-center px-6">
-        <h2 className="font-display text-[48px] leading-[0.98] tracking-[-0.02em] text-[#f2ede4]">
-          {roleLabel} wake up.
+      <div className="flex flex-1 flex-col items-center justify-center px-6 py-5 text-center">
+        <Moon className="mb-4 size-9 text-stone" strokeWidth={1.25} aria-hidden="true" />
+        <p className="mb-2 text-sm font-semibold text-stone">{roleLabel}</p>
+        <h2 className="font-display text-[48px] leading-[0.98] tracking-[-0.02em] text-bone">
+          Wake up
         </h2>
-        <div className="mt-8 flex items-baseline gap-3 border-t border-[#282622] pt-6">
+        <div className="mt-8 flex items-baseline gap-3 border-t border-hairline pt-6">
           <span
             aria-live="off"
-            className="font-mono tabular-nums text-[64px] leading-none font-medium text-[#f2ede4]"
+            className="font-mono tabular-nums text-[64px] leading-none font-medium text-bone"
           >
             {secondsLeft}
           </span>
-          <span className="text-[14px] text-[#a19b91]">
-            seconds before screen opens automatically
+          <span className="text-[14px] text-stone">
+            seconds until your turn starts
           </span>
         </div>
-        <p className="mt-4 max-w-[260px] text-[14px] leading-relaxed text-[#a19b91]">
-          Check that no one nearby can see your screen.
+        <p className="mt-4 max-w-[260px] text-[14px] leading-relaxed text-stone">
+          Shield your screen.
         </p>
       </div>
 
       <div className="safe-bottom px-5 pt-4">
-        <Button variant="bone" onClick={onReady}>
-          Ready to act
+        <Button variant="outline" onClick={onReady}>
+          Start turn now
         </Button>
       </div>
     </div>
