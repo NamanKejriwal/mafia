@@ -6,7 +6,7 @@ import {
   type KillerSelectPayload,
 } from '@mafia/shared';
 import { SleepingScreen } from './SleepingScreen.js';
-import { CountdownTimer, TimeBar } from '../components/CountdownTimer.js';
+import { CountdownDial } from '../components/CountdownDial.js';
 import { PlayerCard } from '../components/PlayerCard.js';
 import { WakeBufferGate } from '../components/WakeBufferGate.js';
 import { clockSync, useCountdown } from '../net/clockSync.js';
@@ -143,13 +143,7 @@ export function KillerNightScreen({ snapshot }: KillerNightScreenProps) {
 
   return (
     <div className="night-stealth flex h-full flex-col bg-sleep">
-      <TimeBar
-        secondsLeft={secondsLeft}
-        totalSeconds={totalActionSec}
-        accent={secondsLeft <= 8 ? 'ochre' : 'vermilion'}
-      />
-
-      <div className="flex items-end justify-between gap-2 border-b border-[#221f1b] px-4 pt-3.5 pb-3 sm:px-5">
+      <div className="flex items-end justify-between gap-2 px-4 pt-3.5 pb-3 sm:px-5">
         <div className="min-w-0 flex-1 pr-2">
           <h2 className="font-display text-[clamp(22px,7vw,30px)] leading-none tracking-[-0.02em] text-[#a39988]">
             Choose a target
@@ -160,12 +154,6 @@ export function KillerNightScreen({ snapshot }: KillerNightScreenProps) {
               : 'Tap a player, then lock.'}
           </p>
         </div>
-        <CountdownTimer
-          secondsLeft={secondsLeft}
-          size="md"
-          urgentThresholdSec={8}
-          isPaused={isPaused}
-        />
       </div>
 
       {/* 1-tap Split-Vote Sync Banner */}
@@ -188,8 +176,16 @@ export function KillerNightScreen({ snapshot }: KillerNightScreenProps) {
         </div>
       )}
 
-      <div className="ledger-scroll flex min-h-0 flex-1 flex-col overflow-y-auto opacity-90">
-        <div className="my-auto divide-y divide-[#1a1714] border-y border-[#1a1714]">
+      <div className="ledger-scroll flex min-h-0 flex-1 flex-col overflow-y-auto">
+        <section className="flex shrink-0 justify-center border-b border-[#221f1b] px-4 pb-4 pt-2">
+          <CountdownDial
+            secondsLeft={secondsLeft}
+            totalSeconds={totalActionSec}
+            phaseLabel={`Night ${roundNumber}`}
+            isPaused={isPaused}
+          />
+        </section>
+        <div className="divide-y divide-[#1a1714] border-b border-[#1a1714] opacity-90">
           {eligible.map((p) => {
             const isMine = mySelection?.targetId === p.id;
             const teammatePicks: Array<{

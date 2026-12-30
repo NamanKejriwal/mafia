@@ -4,6 +4,7 @@ import { useGSAP } from '@gsap/react';
 import { AlertCircle, Ban, Check, EyeOff, Mail, Settings2 } from 'lucide-react';
 import { CLIENT_EVENTS, type ClientGameSnapshot } from '@mafia/shared';
 import { Button } from '../components/Button.js';
+import { CountdownDial } from '../components/CountdownDial.js';
 import { CountdownTimer, TimeBar } from '../components/CountdownTimer.js';
 import { PlayerCard } from '../components/PlayerCard.js';
 import { useCountdown } from '../net/clockSync.js';
@@ -226,28 +227,16 @@ export function VotingScreen({
 
   return (
     <div ref={scopeRef} className="flex h-full flex-col bg-canvas">
-      <TimeBar
-        secondsLeft={secondsLeft}
-        totalSeconds={config.votingSec}
-        accent={mode === 'INITIAL' ? 'bone' : 'ochre'}
-      />
-
-      <div className="flex items-center justify-between gap-2 border-b border-hairline px-4 py-2.5 sm:px-5">
+      <div className="flex items-center justify-between gap-2 px-4 py-2.5 sm:px-5">
         <div className="min-w-0 flex-1 pr-2">
           <h2 className="font-display text-[clamp(24px,7.5vw,32px)] leading-none tracking-[-0.02em] text-bone">
             {phase === 'VOTE_TIE_ROUND' ? 'Revote' : 'Vote'}
           </h2>
           <p className="mt-1 truncate font-mono tabular-nums text-[12px] text-stone">
-            {submittedCount}/{totalLivingCount} cast · {headerTitle}
+            Round {voteRound} · {submittedCount}/{totalLivingCount} cast
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <CountdownTimer
-            secondsLeft={secondsLeft}
-            size="md"
-            urgentThresholdSec={10}
-            isPaused={isPaused}
-          />
           {onOpenRolePeek && (
             <button
               type="button"
@@ -272,6 +261,14 @@ export function VotingScreen({
       </div>
 
       <div className="ledger-scroll min-h-0 flex-1 overflow-y-auto">
+        <section className="flex shrink-0 justify-center border-b border-hairline px-4 pb-4 pt-2">
+          <CountdownDial
+            secondsLeft={secondsLeft}
+            totalSeconds={config.votingSec}
+            phaseLabel={`Day ${roundNumber}`}
+            isPaused={isPaused}
+          />
+        </section>
         {mode !== 'INITIAL' && (() => {
           const playerNameById = new Map(players.map((p) => [p.id, p.displayName]));
           const tallyParts = voteContext?.revealedTally

@@ -3,6 +3,7 @@ import gsap from 'gsap';
 import { useGSAP } from '@gsap/react';
 import { AlertCircle, AlertTriangle, Check } from 'lucide-react';
 import { CLIENT_EVENTS, type ClientGameSnapshot } from '@mafia/shared';
+import { CountdownDial } from '../components/CountdownDial.js';
 import { CountdownTimer, TimeBar } from '../components/CountdownTimer.js';
 import { PlayerCard } from '../components/PlayerCard.js';
 import { WakeBufferGate } from '../components/WakeBufferGate.js';
@@ -369,25 +370,25 @@ export function PoliceNightScreen({ snapshot }: PoliceNightScreenProps) {
 
   return (
     <div className="night-stealth flex h-full flex-col bg-sleep">
-      <TimeBar secondsLeft={secondsLeft} totalSeconds={totalActionSec} accent="ochre" />
-
-      <div className="flex items-end justify-between gap-2 border-b border-[#221f1b] px-4 pt-3.5 pb-3 sm:px-5">
+      <div className="flex items-end justify-between gap-2 px-4 pt-3.5 pb-3 sm:px-5">
         <div className="min-w-0 flex-1 pr-2">
           <h2 className="font-display text-[clamp(22px,7vw,30px)] leading-none tracking-[-0.02em] text-[#a39988]">
             Check a player
           </h2>
           <p className="mt-1 text-[12px] text-[#6b645a]">Only you see the result.</p>
         </div>
-        <CountdownTimer
-          secondsLeft={secondsLeft}
-          size="md"
-          urgentThresholdSec={8}
-          isPaused={isPaused}
-        />
       </div>
 
-      <div className="ledger-scroll flex min-h-0 flex-1 flex-col overflow-y-auto opacity-90">
-        <div className="my-auto divide-y divide-[#1a1714] border-y border-[#1a1714]">
+      <div className="ledger-scroll flex min-h-0 flex-1 flex-col overflow-y-auto">
+        <section className="flex shrink-0 justify-center border-b border-[#221f1b] px-4 pb-4 pt-2">
+          <CountdownDial
+            secondsLeft={secondsLeft}
+            totalSeconds={totalActionSec}
+            phaseLabel={`Night ${roundNumber}`}
+            isPaused={isPaused}
+          />
+        </section>
+        <div className="divide-y divide-[#1a1714] border-b border-[#1a1714] opacity-90">
           {eligible.map((p) => (
             <PlayerCard
               key={p.id}
