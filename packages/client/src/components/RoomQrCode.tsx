@@ -5,6 +5,7 @@ import { encode } from 'uqr';
 export interface RoomQrCodeProps {
   roomCode: string;
   url: string;
+  compact?: boolean;
 }
 
 function buildQrPath(data: boolean[][]): string {
@@ -20,7 +21,7 @@ function buildQrPath(data: boolean[][]): string {
   return parts.join('');
 }
 
-export function RoomQrCode({ roomCode, url }: RoomQrCodeProps) {
+export function RoomQrCode({ roomCode, url, compact = false }: RoomQrCodeProps) {
   const [expanded, setExpanded] = useState(false);
   const qr = useMemo(() => encode(url, { ecc: 'M', border: 2 }), [url]);
   const pathD = useMemo(() => buildQrPath(qr.data), [qr.data]);
@@ -40,18 +41,29 @@ export function RoomQrCode({ roomCode, url }: RoomQrCodeProps) {
 
   return (
     <>
-      <button
-        type="button"
-        onClick={() => setExpanded(true)}
-        aria-label={`Show larger QR code for room ${roomCode}`}
-        className="tactile-press flex shrink-0 cursor-pointer flex-col items-center gap-1 rounded-panel border border-edge bg-canvas p-1.5 hover:bg-hover"
-      >
-        {svg('h-16 w-16 rounded-[4px]')}
-        <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-stone">
-          <QrCode className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
-          Scan
-        </span>
-      </button>
+      {compact ? (
+        <button
+          type="button"
+          onClick={() => setExpanded(true)}
+          aria-label={`Show QR code for room ${roomCode}`}
+          className="tactile-press flex h-12 w-12 shrink-0 cursor-pointer items-center justify-center rounded-full border border-hairline bg-surface text-stone hover:border-edge hover:text-bone"
+        >
+          <QrCode className="h-5 w-5" strokeWidth={1.75} aria-hidden="true" />
+        </button>
+      ) : (
+        <button
+          type="button"
+          onClick={() => setExpanded(true)}
+          aria-label={`Show larger QR code for room ${roomCode}`}
+          className="tactile-press flex shrink-0 cursor-pointer flex-col items-center gap-1 rounded-panel border border-edge bg-canvas p-1.5 hover:bg-hover"
+        >
+          {svg('h-16 w-16 rounded-[4px]')}
+          <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-stone">
+            <QrCode className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
+            Scan
+          </span>
+        </button>
+      )}
 
       {expanded && (
         <div
