@@ -172,8 +172,8 @@ export class DemoBotRunner {
     room.config.killerCount = preset.killerCount;
     room.config.doctorCount = preset.doctorCount;
     room.config.policeCount = preset.policeCount;
-    room.config.wakeBufferSec = 5;
-    room.config.nightActionSec = 20;
+    room.config.wakeBufferSec = 3;
+    room.config.nightActionSec = 18;
     room.config.discussionSec = 45;
     room.config.votingSec = 25;
     room.updatedAt = nowMs;
@@ -248,13 +248,17 @@ export class DemoBotRunner {
     const now = this.nowFn();
     const expectedVersion = room.phaseVersion;
 
-    // Live teammate final confirmation ("Yes, confirm kill") after lock
+    // Live teammate final confirmation only when server has not already auto-confirmed
     if (
       room.phase === 'KILLER_PHASE' &&
       room.night !== null &&
       room.night.killerLockedTargetId !== null
     ) {
       const confirmedIds = room.night.killerConfirmedIds ?? [];
+      const livingBots = this.livingBotIdsByRole(room, record, 'KILLER');
+      if (livingBots.every((id) => confirmedIds.includes(id))) {
+        return;
+      }
       const hasLivingHumanKiller = room.playerOrder.some((id) => {
         if (record.botIds.has(id)) return false;
         const p = room.players[id];

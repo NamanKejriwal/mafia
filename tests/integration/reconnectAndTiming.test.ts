@@ -1029,10 +1029,10 @@ describe('Integration: reconnect, dead-role timing, offline killer, host auto-pa
         { snapCount: 0, snapBytes: 0, progCount: 0, progBytes: 0 },
       );
 
-    // 1. 9 simultaneous room:ready
+    // 1. 9 simultaneous room:ready toggles (guests default ready=true on join)
     resetCounters();
     await Promise.all(
-      clients.slice(1).map((c) => emitAck(c.socket, CLIENT_EVENTS.ROOM_READY, { ready: true })),
+      clients.slice(1).map((c) => emitAck(c.socket, CLIENT_EVENTS.ROOM_READY, { ready: false })),
     );
     await delay(250);
     const readyMetrics = measure();
@@ -1040,6 +1040,13 @@ describe('Integration: reconnect, dead-role timing, offline killer, host auto-pa
     expect(readyMetrics.progCount).toBeGreaterThanOrEqual(10);
     expect(readyMetrics.progCount).toBeLessThanOrEqual(30); // 1–3 coalesced waves × 10 sockets (vs 90 snapshots)
     expect(readyMetrics.progBytes).toBeLessThan(20_000); // vs ~178 KB baseline
+    expect(host.lastSnapshot!.players.filter((p) => !p.isHost && p.lobbyReady)).toHaveLength(0);
+
+    // Mark all 9 guests ready again before starting
+    await Promise.all(
+      clients.slice(1).map((c) => emitAck(c.socket, CLIENT_EVENTS.ROOM_READY, { ready: true })),
+    );
+    await delay(250);
     expect(host.lastSnapshot!.players.filter((p) => !p.isHost && p.lobbyReady)).toHaveLength(9);
 
     // Zero private keys in progress packets

@@ -38,7 +38,7 @@ export interface CountdownTimerProps {
 const SIZE_CLASSES: Record<NonNullable<CountdownTimerProps['size']>, string> = {
   sm: 'text-[15px] font-medium',
   md: 'text-[20px] font-medium',
-  xl: 'text-[68px] leading-none font-medium tracking-[-0.03em]',
+  xl: 'text-[clamp(44px,15vw,68px)] leading-none font-medium tracking-[-0.03em]',
 };
 
 export function formatClock(secondsLeft: number): string {

@@ -17,37 +17,41 @@ describe('resolveVotes', () => {
   it('returns ELIMINATE when a single player holds the strict maximum', () => {
     const room = makeVotingRoom(1, 'INITIAL');
     room.vote!.votes = { [p1]: p2, [p3]: p2, [p4]: p3, [p5]: 'SKIP' };
-    expect(resolveVotes(room.vote!)).toEqual({
+    expect(resolveVotes(room.vote!, room.playerOrder)).toEqual({
       outcome: 'ELIMINATE',
       playerId: p2,
       tally: { [p2]: 2, [p3]: 1, SKIP: 1 },
+      breakdown: { [p2]: [p1, p3], [p3]: [p4], SKIP: [p5] },
     });
   });
 
   it('returns NO_ELIMINATION with reason NO_VOTES when zero votes are cast', () => {
     const room = makeVotingRoom(1, 'INITIAL');
-    expect(resolveVotes(room.vote!)).toEqual({
+    expect(resolveVotes(room.vote!, room.playerOrder)).toEqual({
       outcome: 'NO_ELIMINATION',
       reason: 'NO_VOTES',
       tally: {},
+      breakdown: {},
     });
   });
 
   it('returns NO_ELIMINATION with reason SKIP when SKIP wins outright or ties for top', () => {
     const room = makeVotingRoom(1, 'INITIAL');
     room.vote!.votes = { [p1]: 'SKIP', [p2]: 'SKIP', [p3]: p4 };
-    expect(resolveVotes(room.vote!)).toEqual({
+    expect(resolveVotes(room.vote!, room.playerOrder)).toEqual({
       outcome: 'NO_ELIMINATION',
       reason: 'SKIP',
       tally: { SKIP: 2, [p4]: 1 },
+      breakdown: { SKIP: [p1, p2], [p4]: [p3] },
     });
 
     // Skip tied with single player
     room.vote!.votes = { [p1]: p2, [p3]: p2, [p4]: 'SKIP', [p5]: 'SKIP' };
-    expect(resolveVotes(room.vote!)).toEqual({
+    expect(resolveVotes(room.vote!, room.playerOrder)).toEqual({
       outcome: 'NO_ELIMINATION',
       reason: 'SKIP',
       tally: { [p2]: 2, SKIP: 2 },
+      breakdown: { [p2]: [p1, p3], SKIP: [p4, p5] },
     });
 
     // Skip tied with two players
@@ -56,10 +60,11 @@ describe('resolveVotes', () => {
       [p2]: p3,
       [p3]: 'SKIP',
     };
-    expect(resolveVotes(room.vote!)).toEqual({
+    expect(resolveVotes(room.vote!, room.playerOrder)).toEqual({
       outcome: 'NO_ELIMINATION',
       reason: 'SKIP',
       tally: { [p2]: 1, [p3]: 1, SKIP: 1 },
+      breakdown: { [p2]: [p1], [p3]: [p2], SKIP: [p3] },
     });
   });
 
@@ -84,10 +89,11 @@ describe('resolveVotes', () => {
   it('returns NO_ELIMINATION with reason DOUBLE_TIE on round 2 tie', () => {
     const room = makeVotingRoom(2, 'RUNOFF', { tiedIndices: [1, 2] });
     room.vote!.votes = { [p1]: p2, [p4]: p2, [p5]: p3, [p6]: p3 };
-    expect(resolveVotes(room.vote!)).toEqual({
+    expect(resolveVotes(room.vote!, room.playerOrder)).toEqual({
       outcome: 'NO_ELIMINATION',
       reason: 'DOUBLE_TIE',
       tally: { [p2]: 2, [p3]: 2 },
+      breakdown: { [p2]: [p1, p4], [p3]: [p5, p6] },
     });
   });
 });

@@ -5,6 +5,7 @@ import {
   Check,
   ChevronDown,
   Copy,
+  Crown,
   Minus,
   Plus,
   Settings2,
@@ -20,9 +21,12 @@ import {
   type GameMode,
   type RoomConfigUpdatePayload,
   type TieBreakRule,
+  type VoteVisibility,
 } from '@mafia/shared';
 import { audioController } from '../audio/audioController.js';
+import { wakeLockManager, type WakeLockStatus } from '../audio/wakeLock.js';
 import { Button } from '../components/Button.js';
+import { RoomQrCode } from '../components/RoomQrCode.js';
 import { emitAck, formatErrorCode } from '../net/socketClient.js';
 import { useGameStore } from '../store/useGameStore.js';
 
@@ -63,6 +67,22 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
   const [starting, setStarting] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [wakeLockStatus, setWakeLockStatus] = useState<WakeLockStatus>(
+    wakeLockManager.getStatus(),
+  );
+
+  useEffect(() => wakeLockManager.subscribe(setWakeLockStatus), []);
+
+  const isInsecureHttp =
+    typeof window !== 'undefined' && window.isSecureContext === false;
+  const wakeLockWarning =
+    isInsecureHttp ||
+    wakeLockStatus === 'unsupported' ||
+    wakeLockStatus === 'denied';
+  const inviteUrl =
+    typeof window !== 'undefined'
+      ? `${window.location.origin}/?room=${roomCode}`
+      : `/?room=${roomCode}`;
 
   // Only edited fields override snapshots while the host types or a save is pending.
   const [timerDrafts, setTimerDrafts] = useState<TimerDrafts>({});
@@ -130,11 +150,38 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
     return result;
   };
 
-  const handleCopy = () => {
-    const url = `${window.location.origin}/?room=${roomCode}`;
-    void navigator.clipboard?.writeText(url);
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 1_800);
+  const handleCopy = async () => {
+    setLocalError(null);
+    let ok = false;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(inviteUrl);
+        ok = true;
+      }
+    } catch {
+      ok = false;
+    }
+    if (!ok) {
+      try {
+        const el = document.createElement('textarea');
+        el.value = inviteUrl;
+        el.setAttribute('readonly', '');
+        el.style.position = 'fixed';
+        el.style.opacity = '0';
+        document.body.appendChild(el);
+        el.select();
+        ok = document.execCommand('copy');
+        document.body.removeChild(el);
+      } catch {
+        ok = false;
+      }
+    }
+    if (ok) {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1_800);
+    } else {
+      setLocalError('Copy unavailable here — have friends scan the QR code or enter the room code.');
+    }
   };
 
   const handleKick = async (playerId: string) => {
@@ -174,6 +221,7 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
     setActionError(null);
     setStarting(true);
     try {
+      void audioController.unlockAudio();
       if (!(await saveTimers())) return;
       const res = await emitAck(CLIENT_EVENTS.ROOM_START, {});
       if (!res.ok) {
@@ -258,67 +306,102 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
       </div>
 
       <div className="ledger-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain [scroll-padding-block:12px]">
-        <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2 border-b border-hairline bg-surface px-5 py-5">
-          <div>
-          <p className="text-[13px] text-stone">Room code</p>
-          <p className="font-mono mt-0.5 text-[42px] leading-none font-semibold tracking-[0.14em] text-bone">
-            {roomCode}
-          </p>
+        <div className="flex items-center justify-between gap-3 border-b border-hairline bg-surface px-4 py-3.5 sm:gap-4 sm:px-5 sm:py-4">
+          <div className="min-w-0">
+            <p className="text-[13px] text-stone">Room code</p>
+            <p className="font-mono mt-0.5 text-[clamp(26px,8.5vw,40px)] leading-none font-semibold tracking-[0.12em] text-bone">
+              {roomCode}
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                void handleCopy();
+              }}
+              className="tactile-press mt-2.5 inline-flex min-h-[48px] cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-panel border border-control px-3 text-[13px] font-semibold text-ochre hover:bg-hover"
+            >
+              {copied ? (
+                <Check className="h-3.5 w-3.5 text-success-ink" strokeWidth={2} aria-hidden="true" />
+              ) : (
+                <Copy className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+              )}
+              {copied ? 'Copied' : 'Copy invite link'}
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={handleCopy}
-            className="tactile-press inline-flex min-h-[48px] cursor-pointer items-center gap-1.5 rounded-panel border border-control px-3 text-[13px] font-semibold text-ochre hover:bg-hover"
-          >
-            {copied ? (
-              <Check className="h-3.5 w-3.5 text-success-ink" strokeWidth={2} aria-hidden="true" />
-            ) : (
-              <Copy className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-            )}
-            {copied ? 'Copied' : 'Copy invite link'}
-          </button>
+          <RoomQrCode roomCode={roomCode} url={inviteUrl} />
         </div>
 
-        {/* Lineup & Rules */}
+        {/* Lineup & Rules — crisp hierarchy, zero clutter */}
         <section className="border-b border-hairline">
-          <div className="px-5 py-4">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <p className="text-[14px] font-medium text-bone">
-                  {players.length < 4 && villagers < 0 ? 'Roles will depend on the final player count.' : <>
-                  {config.killerCount} Killer{config.killerCount !== 1 ? 's' : ''},{' '}
-                  {config.doctorCount} Doctor{config.doctorCount !== 1 ? 's' : ''},{' '}
-                  {config.policeCount} Police,{' '}
-                  <span className={villagers < 0 ? 'text-[#ef8d82]' : 'text-stone'}>
-                    {villagers} Villager{villagers !== 1 ? 's' : ''}
-                  </span>
-                  </>}
-                </p>
-                <p className="mt-1 text-[12px] text-dim">
-                  {config.gameMode === 'CLASSIC'
-                    ? 'Classic (only voted-out Killers revealed)'
-                    : 'Masked (roles hidden until game over)'}{' '}
-                  · {config.tieBreakRule === 'RUNOFF' ? 'Tie runoff' : 'Full revote'} · Night{' '}
-                  {config.nightActionSec}s / Day {config.discussionSec}s / Vote {config.votingSec}s
-                </p>
+          <div className="px-4 py-4 sm:px-5">
+            {players.length < 4 && villagers < 0 ? (
+              <p className="text-[13px] text-stone">
+                Roles auto-balance once 4 players join.
+              </p>
+            ) : (
+              <div className="grid grid-cols-2 gap-1.5 min-[340px]:grid-cols-4 sm:gap-2">
+                {(
+                  [
+                    { label: 'Killers', count: config.killerCount, dot: 'bg-[#d4564a]' },
+                    { label: 'Doctor', count: config.doctorCount, dot: 'bg-[#4f9d76]' },
+                    { label: 'Police', count: config.policeCount, dot: 'bg-[#e3be75]' },
+                    {
+                      label: 'Villagers',
+                      count: villagers,
+                      dot: villagers < 0 ? 'bg-[#ef8d82]' : 'bg-[#8f877b]',
+                      invalid: villagers < 0,
+                    },
+                  ] as const
+                ).map((item) => (
+                  <div
+                    key={item.label}
+                    className="rounded-panel border border-hairline bg-surface px-1.5 py-2 text-center"
+                  >
+                    <p
+                      className={`font-mono tabular-nums text-[22px] leading-none font-semibold ${
+                        'invalid' in item && item.invalid ? 'text-[#ef8d82]' : 'text-bone'
+                      }`}
+                    >
+                      {item.count}
+                    </p>
+                    <p className="mt-1.5 flex items-center justify-center gap-1 text-[clamp(9px,2.5vw,10px)] font-semibold tracking-[0.04em] text-stone uppercase">
+                      <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${item.dot}`} />
+                      {item.label}
+                    </p>
+                  </div>
+                ))}
               </div>
-              {isHost && !matchesPreset && players.length >= 4 && (
+            )}
+
+            <div className="mt-3 flex flex-wrap items-center gap-1.5">
+              <span className="rounded-full border border-hairline bg-[#191815] px-2.5 py-1 text-[11px] font-medium text-stone">
+                {config.gameMode === 'CLASSIC' ? 'Classic' : 'Masked'}
+              </span>
+              <span className="rounded-full border border-hairline bg-[#191815] px-2.5 py-1 text-[11px] font-medium text-stone">
+                {config.voteVisibility === 'ANONYMOUS' ? 'Anonymous votes' : 'Votes shown'}
+              </span>
+              <span className="rounded-full border border-hairline bg-[#191815] px-2.5 py-1 text-[11px] font-medium text-stone">
+                {config.tieBreakRule === 'RUNOFF' ? 'Runoff tie' : 'Full revote'}
+              </span>
+            </div>
+
+            {isHost && !matchesPreset && players.length >= 4 && (
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5 rounded-panel border border-ochre/30 bg-[#1a1711] px-3 py-2">
+                <p className="text-[12px] text-stone">
+                  Recommended:{' '}
+                  <span className="font-mono font-semibold text-ochre">
+                    {suggested.killerCount}K · {suggested.doctorCount}D · {suggested.policeCount}P
+                  </span>
+                </p>
                 <button
                   type="button"
                   onClick={() => {
                     void patchConfig(suggested);
                   }}
-                  className="tactile-press min-h-[48px] shrink-0 cursor-pointer rounded-panel border border-edge px-2.5 text-[11px] font-semibold text-ochre hover:bg-surface"
+                  className="tactile-press min-h-[44px] shrink-0 cursor-pointer rounded-[6px] border border-ochre/50 bg-ochre/12 px-3 text-[12px] font-semibold text-ochre hover:bg-ochre/22"
                 >
-                  Use preset
+                  Apply
                 </button>
-              )}
-            </div>
-            {isHost && !matchesPreset && players.length >= 4 && (
-              <p className="mt-1.5 text-[12px] text-stone">
-                Suggested for {players.length}: {suggested.killerCount}K · {suggested.doctorCount}D
-                · {suggested.policeCount}P
-              </p>
+              </div>
             )}
           </div>
 
@@ -341,7 +424,7 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
               </button>
 
               {rulesOpen && (
-                <div className="border-t border-hairline bg-[#161513] px-5 pt-2 pb-5">
+                <div className="border-t border-hairline bg-[#161513] px-4 pt-2 pb-5 sm:px-5">
                   <div className="divide-y divide-hairline">
                     {stepper(
                       'Killers',
@@ -389,7 +472,7 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
                             onClick={() => {
                               void patchConfig({ gameMode: id });
                             }}
-                            className={`tactile-press min-h-[48px] cursor-pointer rounded-panel border text-[12px] font-medium ${
+                            className={`tactile-press min-h-[48px] cursor-pointer rounded-panel border px-2 py-2 text-center text-[12px] leading-tight font-medium ${
                               config.gameMode === id
                                 ? 'border-bone bg-bone text-canvas'
                                 : 'border-edge text-stone'
@@ -403,6 +486,39 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
                         {config.gameMode === 'MASKED'
                           ? 'All roles stay hidden until game over.'
                           : 'Only voted-out Killers are revealed.'}
+                      </p>
+                    </div>
+
+                    <div>
+                      <p className="mb-1.5 text-[12px] text-stone">Vote visibility</p>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {(
+                          [
+                            ['REVEALED', 'Show voters'],
+                            ['ANONYMOUS', 'Anonymous'],
+                          ] as ReadonlyArray<readonly [VoteVisibility, string]>
+                        ).map(([id, lbl]) => (
+                          <button
+                            key={id}
+                            type="button"
+                            aria-pressed={config.voteVisibility === id}
+                            onClick={() => {
+                              void patchConfig({ voteVisibility: id });
+                            }}
+                            className={`tactile-press min-h-[48px] cursor-pointer rounded-panel border px-2 py-2 text-center text-[12px] leading-tight font-medium ${
+                              config.voteVisibility === id
+                                ? 'border-bone bg-bone text-canvas'
+                                : 'border-edge text-stone'
+                            }`}
+                          >
+                            {lbl}
+                          </button>
+                        ))}
+                      </div>
+                      <p className="mt-2 text-[12px] leading-4 text-stone">
+                        {config.voteVisibility === 'REVEALED'
+                          ? 'Ballots stay secret while voting, then show who voted for whom.'
+                          : 'Only vote counts are shown when voting closes.'}
                       </p>
                     </div>
 
@@ -423,7 +539,7 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
                             onClick={() => {
                               void patchConfig({ tieBreakRule: id });
                             }}
-                            className={`tactile-press min-h-[48px] cursor-pointer rounded-panel border text-[12px] font-medium ${
+                            className={`tactile-press min-h-[48px] cursor-pointer rounded-panel border px-2 py-2 text-center text-[12px] leading-tight font-medium ${
                               config.tieBreakRule === id
                                 ? 'border-bone bg-bone text-canvas'
                                 : 'border-edge text-stone'
@@ -448,7 +564,7 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
                             key={key}
                             className="rounded-panel border border-edge bg-surface p-2.5 text-center"
                           >
-                            <span className="block text-[12px] text-stone">
+                            <span className="block text-[11px] leading-snug text-stone sm:text-[12px]">
                               {label} ({min}–{max}s)
                             </span>
                             <input
@@ -489,9 +605,9 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
               return (
                 <div
                   key={p.id}
-                  className="animate-fade-up flex min-h-[52px] items-center justify-between gap-2 px-5 py-1.5"
+                  className="animate-fade-up flex min-h-[52px] items-center justify-between gap-2 px-4 py-1.5 sm:px-5"
                 >
-                  <div className="flex min-w-0 items-center gap-3">
+                  <div className="flex min-w-0 items-center gap-2.5">
                     <span className="font-mono tabular-nums w-5 shrink-0 text-[11px] text-dim">
                       {String(idx + 1).padStart(2, '0')}
                     </span>
@@ -499,10 +615,16 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
                       {p.displayName}
                     </span>
                     {p.isHost && (
-                      <span className="shrink-0 text-[12px] text-stone">Host</span>
+                      <Crown
+                        className="h-3.5 w-3.5 shrink-0 text-ochre"
+                        strokeWidth={2}
+                        aria-label="Host"
+                      />
                     )}
                     {p.id === me.id && (
-                      <span className="shrink-0 text-[12px] text-ochre">You</span>
+                      <span className="shrink-0 rounded-full border border-ochre/30 bg-ochre/10 px-2 py-0.5 text-[10px] font-semibold text-ochre">
+                        You
+                      </span>
                     )}
                   </div>
                   <div className="ml-auto shrink-0">
@@ -519,29 +641,25 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
                       <span className="text-xs text-stone">Waiting</span>
                     )}
                   </div>
-                  {isHost && (
-                    <div className="w-[68px] shrink-0">
-                      {p.id !== me.id && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (isConfirm) {
-                              setKickConfirm(null);
-                              void handleKick(p.id);
-                            } else {
-                              setKickConfirm(p.id);
-                            }
-                          }}
-                          className={`tactile-press min-h-[48px] w-full cursor-pointer rounded-[6px] text-[12px] font-medium ${
-                            isConfirm
-                              ? 'bg-vermilion text-bone'
-                              : 'text-stone hover:bg-surface hover:text-bone'
-                          }`}
-                        >
-                          {isConfirm ? 'Confirm' : 'Remove'}
-                        </button>
-                      )}
-                    </div>
+                  {isHost && p.id !== me.id && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (isConfirm) {
+                          setKickConfirm(null);
+                          void handleKick(p.id);
+                        } else {
+                          setKickConfirm(p.id);
+                        }
+                      }}
+                      className={`tactile-press ml-1 min-h-[44px] shrink-0 cursor-pointer rounded-[8px] border px-2.5 text-[12px] font-semibold sm:px-3 ${
+                        isConfirm
+                          ? 'border-vermilion bg-vermilion text-bone'
+                          : 'border-[#5c2520] bg-[#211110] text-[#ef8d82] hover:bg-[#301715]'
+                      }`}
+                    >
+                      {isConfirm ? 'Confirm' : 'Remove'}
+                    </button>
                   )}
                 </div>
               );
@@ -572,6 +690,14 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
           </p>
         )}
 
+        {wakeLockWarning && (
+          <p className="border-t border-hairline bg-[#191610] px-5 py-2.5 text-[12px] leading-snug text-ochre">
+            {isInsecureHttp
+              ? 'Open over HTTPS so phones stay awake during night.'
+              : 'Screen auto-lock may interrupt night turns — turn off Low Power Mode or set timeout to 2+ min.'}
+          </p>
+        )}
+
         {displayedError && (
           <p
             role="alert"
@@ -583,16 +709,40 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
         )}
       </div>
 
-      <footer className="safe-bottom shrink-0 border-t border-hairline bg-canvas px-5">
-        <div className="flex min-h-12 items-center justify-between gap-2 text-[13px]">
-          <span aria-live="polite" className="min-w-0 font-medium tabular-nums text-stone">
-            {guests.length === 0 ? 'Waiting for players' : (
+      <footer className="safe-bottom shrink-0 border-t border-hairline bg-canvas px-4 sm:px-5">
+        <div className="flex min-h-12 flex-wrap items-center justify-between gap-x-2 gap-y-1 py-1 text-[13px]">
+          <div aria-live="polite" className="flex min-w-0 items-center gap-2">
+            {guests.length === 0 ? (
+              <span className="text-stone">Waiting for players</span>
+            ) : (
               <>
-                <span className={everyoneReady ? 'text-[#7dd3a2]' : 'text-bone'}>{readyCount}</span>
-                {' '}of {guests.length} ready
+                <div className="flex items-center gap-1" aria-hidden="true">
+                  {guests.slice(0, 12).map((g) => {
+                    const ready = g.isConnected && g.lobbyReady;
+                    return (
+                      <span
+                        key={g.id}
+                        className={`h-2.5 w-2.5 rounded-full transition-colors duration-200 ${
+                          ready
+                            ? 'bg-[#64c794] shadow-[0_0_8px_rgba(100,199,148,0.55)]'
+                            : 'border border-edge bg-transparent'
+                        }`}
+                      />
+                    );
+                  })}
+                </div>
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums ${
+                    everyoneReady
+                      ? 'border border-[#34604a] bg-[#14251c] text-[#8ee0b2]'
+                      : 'border border-ochre/30 bg-[#1a1711] text-ochre'
+                  }`}
+                >
+                  {everyoneReady ? 'All ready' : `${readyCount} / ${guests.length}`}
+                </span>
               </>
             )}
-          </span>
+          </div>
           {isHost ? (
             <button
               type="button"
@@ -602,15 +752,20 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
               <Volume2 size={16} className="shrink-0" aria-hidden="true" />
               {audioUnlocked ? 'Speaker ready' : 'Test speaker audio'}
             </button>
-          ) : myReady && (
-            <span className="text-right text-stone">
-              {everyoneReady ? 'Waiting for the host to start' : 'Waiting for players'}
+          ) : (
+            <span className={`text-right font-medium ${myReady ? 'text-[#7dd3a2]' : 'text-ochre'}`}>
+              {myReady ? 'You’re ready' : 'Holding the game'}
             </span>
           )}
         </div>
         <div className="grid gap-2.5 pt-2">
           {isHost ? (
             <>
+              {!audioUnlocked && (
+                <p className="text-center text-[11px] text-dim">
+                  Pair a Bluetooth speaker in the center so you can keep your phone in your lap.
+                </p>
+              )}
               {startBlocker && (
                 <p role="status" className="text-center text-xs text-stone">{startBlocker}</p>
               )}
@@ -634,7 +789,7 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
               onClick={() => void toggleReady()}
             >
               {!myReady && !changingReady && <Check size={18} strokeWidth={2.5} aria-hidden="true" />}
-              {myReady ? 'Mark as not ready' : 'I’m ready'}
+              {myReady ? 'Hold on (not ready)' : 'I’m ready'}
             </Button>
           )}
         </div>

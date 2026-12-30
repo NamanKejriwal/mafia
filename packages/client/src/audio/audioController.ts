@@ -46,6 +46,8 @@ function isNotAllowedError(err: unknown): boolean {
 
 function createBrowserAudioDeps(): AudioControllerDeps {
   const cache = new Map<string, HTMLAudioElement>();
+  const rawBufferCache = new Map<string, Promise<ArrayBuffer | null>>();
+  const decodedCache = new Map<string, Promise<AudioBuffer | null>>();
   let sharedCtx: AudioContext | null = null;
   let ambientGain: GainNode | null = null;
   let ambientStopTimer: number | null = null;
@@ -212,8 +214,37 @@ function createBrowserAudioDeps(): AudioControllerDeps {
     });
   };
 
+  const fetchRawBuffer = (url: string): Promise<ArrayBuffer | null> => {
+    const existing = rawBufferCache.get(url);
+    if (existing) return existing;
+    const promise = fetch(url)
+      .then((res) => (res.ok ? res.arrayBuffer() : null))
+      .catch(() => null);
+    rawBufferCache.set(url, promise);
+    return promise;
+  };
+
+  const getDecodedBuffer = (ctx: AudioContext, url: string): Promise<AudioBuffer | null> => {
+    const existing = decodedCache.get(url);
+    if (existing) return existing;
+    const promise = fetchRawBuffer(url).then(async (raw) => {
+      if (!raw) return null;
+      try {
+        // Clone buffer because decodeAudioData detaches it in some browsers
+        return await ctx.decodeAudioData(raw.slice(0));
+      } catch {
+        return null;
+      }
+    });
+    decodedCache.set(url, promise);
+    return promise;
+  };
+
   return {
     preloadUrl: (url) => {
+      if (typeof fetch === 'function') {
+        void fetchRawBuffer(url);
+      }
       if (typeof Audio === 'undefined') return;
       try {
         const el = getElement(url);
@@ -224,9 +255,58 @@ function createBrowserAudioDeps(): AudioControllerDeps {
     },
 
     playClip: async (url, volume) => {
+      const clampedVol = Math.max(0, Math.min(1, volume));
+      const ctx = ensureAudioContext();
+      if (ctx) {
+        if (ctx.state === 'suspended') {
+          try {
+            await ctx.resume();
+          } catch {
+            // Fall through to HTMLAudioElement
+          }
+        }
+        if (ctx.state === 'running') {
+          const audioBuf = await getDecodedBuffer(ctx, url);
+          if (audioBuf) {
+            const src = ctx.createBufferSource();
+            src.buffer = audioBuf;
+            const gain = ctx.createGain();
+            gain.gain.setValueAtTime(clampedVol, ctx.currentTime);
+            src.connect(gain);
+            gain.connect(ctx.destination);
+            await new Promise<void>((resolve) => {
+              let settled = false;
+              const done = () => {
+                if (settled) return;
+                settled = true;
+                window.clearTimeout(timerId);
+                try {
+                  src.disconnect();
+                  gain.disconnect();
+                } catch {
+                  // Ignore disconnect errors
+                }
+                resolve();
+              };
+              const timerId = window.setTimeout(
+                done,
+                Math.min(MEDIA_END_SAFETY_TIMEOUT_MS, Math.ceil(audioBuf.duration * 1000) + 500),
+              );
+              src.onended = done;
+              try {
+                src.start(0);
+              } catch {
+                done();
+              }
+            });
+            return;
+          }
+        }
+      }
+
       if (typeof Audio === 'undefined') return;
       const el = getElement(url);
-      el.volume = Math.max(0, Math.min(1, volume));
+      el.volume = clampedVol;
       el.currentTime = 0;
       try {
         await el.play();
@@ -457,16 +537,6 @@ export class AudioController {
     const clipUrl = AUDIO_CLIP_MAP[cue.cueId];
     this.deps.setAmbientDucked?.(true);
     try {
-      if (cue.cueId === 'PLAYER_ELIMINATED_NIGHT') {
-        await this.deps.playClip(CHIME_URL, this.volume);
-        this.onAudioBlocked?.(false);
-        const text = cue.playerName
-          ? `Last night, ${cue.playerName} was eliminated.`
-          : cue.fallbackText;
-        await this.speakWithTimeout(text);
-        return;
-      }
-
       if (this.chimeEnabled && cue.cueId !== 'CHIME_SOFT') {
         await this.deps.playClip(CHIME_URL, this.volume);
       }

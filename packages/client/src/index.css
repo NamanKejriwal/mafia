@@ -1,7 +1,10 @@
 @import "tailwindcss";
 
 @theme {
-  --color-sleep: #090909;
+  --color-sleep: #000000;
+  --color-night-ink: #a39988;
+  --color-night-muted: #6b645a;
+  --color-night-border: #2b2722;
   --color-canvas: #141412;
   --color-surface: #201f1b;
   --color-hover: #29261f;
@@ -64,8 +67,22 @@
   }
 }
 
+.night-stealth {
+  background-color: var(--color-sleep);
+  color: var(--color-night-ink);
+}
+
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+.safe-top {
+  padding-top: env(safe-area-inset-top);
+}
+
+.safe-x {
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
 }
 
 .safe-bottom {
@@ -87,12 +104,125 @@
 /* Hold-to-reveal curtain: 320ms open, instant 0ms snap-mask on release */
 .reveal-curtain-closed {
   clip-path: inset(100% 0 0 0);
-  transition: none;
+  transition: none !important;
 }
 
 .reveal-curtain-open {
   clip-path: inset(0 0 0 0);
-  transition: clip-path 320ms var(--ease-out);
+  transition: clip-path 260ms var(--ease-out);
+}
+
+/* 3D Luxury Playing Card Stage */
+.card-stage {
+  perspective: 1100px;
+}
+
+.card-3d {
+  transform-style: preserve-3d;
+  will-change: transform;
+  --gx: 50%;
+  --gy: 30%;
+  --glare-o: 0;
+}
+
+.card-glare {
+  pointer-events: none;
+  background: radial-gradient(
+    240px circle at var(--gx) var(--gy),
+    rgba(244, 232, 198, 0.24),
+    rgba(234, 210, 167, 0.08) 42%,
+    transparent 70%
+  );
+  opacity: var(--glare-o);
+  transition: opacity 220ms ease;
+}
+
+.foil-sweep {
+  pointer-events: none;
+  background: linear-gradient(
+    115deg,
+    transparent 20%,
+    rgba(255, 240, 200, 0.06) 38%,
+    rgba(255, 245, 215, 0.36) 50%,
+    rgba(234, 210, 167, 0.08) 62%,
+    transparent 80%
+  );
+  transform: translateX(-125%) skewX(-16deg);
+  will-change: transform, opacity;
+}
+
+.name-shimmer {
+  background: linear-gradient(
+    100deg,
+    #f4efe4 0%,
+    #f4efe4 32%,
+    #fff4cf 48%,
+    #ead2a7 56%,
+    #f4efe4 72%,
+    #f4efe4 100%
+  );
+  background-size: 240% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: shimmer-text 2.8s var(--ease-out) 0.35s 2;
+}
+
+@keyframes shimmer-text {
+  from {
+    background-position: 120% 0;
+  }
+  to {
+    background-position: -120% 0;
+  }
+}
+
+@keyframes seal-breathe {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.45;
+  }
+  50% {
+    transform: scale(1.12);
+    opacity: 0.9;
+  }
+}
+
+@keyframes sun-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.animate-seal-breathe {
+  animation: seal-breathe 2.6s ease-in-out infinite;
+}
+
+.animate-sun-spin {
+  animation: sun-spin 22s linear infinite;
+}
+
+.ornate-frame-bg {
+  background-image:
+    radial-gradient(circle at 50% 42%, rgba(234, 210, 167, 0.09), transparent 62%),
+    repeating-linear-gradient(
+      45deg,
+      rgba(234, 210, 167, 0.025) 0px,
+      rgba(234, 210, 167, 0.025) 1px,
+      transparent 1px,
+      transparent 14px
+    ),
+    repeating-linear-gradient(
+      -45deg,
+      rgba(234, 210, 167, 0.025) 0px,
+      rgba(234, 210, 167, 0.025) 1px,
+      transparent 1px,
+      transparent 14px
+    );
 }
 
 @keyframes fade-up {
@@ -209,14 +339,22 @@ input[type="number"]::-webkit-outer-spin-button {
   .animate-shake-x,
   .animate-stamp-settle,
   .animate-sheet-up,
-  .animate-rail-in {
-    animation: none;
+  .animate-rail-in,
+  .animate-seal-breathe,
+  .animate-sun-spin,
+  .name-shimmer {
+    animation: none !important;
+  }
+  .name-shimmer {
+    color: var(--color-bone);
+    background: none;
   }
   .animate-spin {
     animation: none !important;
   }
   .game-progress,
-  .reveal-curtain-open {
+  .reveal-curtain-open,
+  .card-glare {
     transition: none !important;
   }
 }

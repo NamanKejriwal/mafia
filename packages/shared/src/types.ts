@@ -8,6 +8,7 @@ export interface NightTimingHistory {
 }
 export type Team = 'MAFIA' | 'CITY';
 export type GameMode = 'CLASSIC' | 'MASKED';
+export type VoteVisibility = 'REVEALED' | 'ANONYMOUS';
 export type TieBreakRule = 'RUNOFF' | 'FULL_REVOTE';
 export type KillerSignal = 'POLICE_Q' | 'DOCTOR_Q' | 'DANGEROUS' | 'TRUST_ME';
 export type VoteNoEliminationReason = 'NO_VOTES' | 'SKIP' | 'DOUBLE_TIE';
@@ -74,6 +75,7 @@ export interface GameConfig {
   doctorCount: number;
   policeCount: number;
   gameMode: GameMode;
+  voteVisibility: VoteVisibility;
   tieBreakRule: TieBreakRule;
   wakeBufferSec: number;
   nightActionSec: number;
@@ -127,6 +129,7 @@ export interface ActiveVoteState {
   allowSkip: true;
   votes: Record<string, string | 'SKIP'>;
   lastTally: Record<string, number> | null;
+  lastBreakdown?: Record<string, string[]> | null;
   tiedPlayerIds: string[];
 }
 
@@ -138,6 +141,7 @@ export interface PublicHistoryEntry {
   revealedRole?: Role;
   voteRound?: 1 | 2;
   voteTally?: Record<string, number>;
+  voteBreakdown?: Record<string, string[]>;
   noEliminationReason?: VoteNoEliminationReason;
 }
 
@@ -183,6 +187,7 @@ export interface RoomState {
   phaseActiveResumedAt?: number | null;
   nightTimingHistory?: NightTimingHistory;
   config: GameConfig;
+  hasCustomRoleCounts?: boolean;
   players: Record<string, PlayerState>;
   playerOrder: string[];
   night: ActiveNightState | null;
@@ -269,6 +274,7 @@ export interface ClientGameSnapshot {
     role: Role | null;
     team: Team | null;
     fellowKillerIds?: string[];
+    myInvestigations?: PoliceResultDTO[];
     hasSubmittedCurrentAction: boolean;
   };
   voteContext: {
@@ -279,6 +285,7 @@ export interface ClientGameSnapshot {
     submittedCount: number;
     totalLivingCount: number;
     revealedTally: Record<string, number> | null;
+    revealedBreakdown?: Record<string, string[]> | null;
     tiedPlayerIds?: string[];
   } | null;
   publicHistory: PublicHistoryEntry[];

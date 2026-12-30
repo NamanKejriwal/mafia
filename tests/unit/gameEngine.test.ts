@@ -3,6 +3,9 @@ import { describe, expect, it } from 'vitest';
 import {
   DAY_ANNOUNCEMENT_MS,
   DOCTOR_POST_CONFIRM_MS,
+  KILLER_POST_CONFIRM_MS,
+  NIGHT_1_START_MS,
+  NIGHT_SLEEP_MS,
   NIGHT_START_MS,
   POLICE_POST_CONFIRM_MS,
   VOTE_RESOLUTION_MS,
@@ -72,7 +75,7 @@ describe('GameEngine', () => {
     const host = makePlayerId(1);
     new DemoBotRunner().createBotsForRoom(room, 4, 'RANDOM', now);
     expect(room.config).toMatchObject({
-      wakeBufferSec: 5, nightActionSec: 20, discussionSec: 45, votingSec: 25,
+      wakeBufferSec: 3, nightActionSec: 18, discussionSec: 45, votingSec: 25,
     });
     const timers = { wakeBufferSec: 8, nightActionSec: 37, discussionSec: 77, votingSec: 41 };
     expect(updateConfig(room, host, timers, now).ok).toBe(true);
@@ -97,13 +100,13 @@ describe('GameEngine', () => {
       expect(killerConfirm(room, id, now + 10000).ok).toBe(true);
     }
     expect(room.phaseEndsAt).toBe(now + 45_000);
-    expect(room.internalPhaseEndsAt).toBe(now + 15_000);
+    expect(room.internalPhaseEndsAt).toBe(now + 9_000 + KILLER_POST_CONFIRM_MS);
     advance('NIGHT_SLEEP');
     advance('DOCTOR_PHASE');
     expect(room.phaseEndsAt).toBe(now + 45_000);
     expect(doctorConfirm(room, doctor, doctor, now + 9000).ok).toBe(true);
     expect(room.phaseEndsAt).toBe(now + 45_000);
-    expect(room.internalPhaseEndsAt).toBe(now + 14_000);
+    expect(room.internalPhaseEndsAt).toBe(now + 9_000 + DOCTOR_POST_CONFIRM_MS);
     advance('NIGHT_SLEEP');
     advance('POLICE_PHASE');
     expect(room.phaseEndsAt).toBe(now + 45_000);
@@ -124,23 +127,24 @@ describe('GameEngine', () => {
     expect(room.config).toMatchObject(timers);
   });
 
-  it.each(['KILLER_PHASE', 'DOCTOR_PHASE'] as const)('resumes the five-second %s wind-down', (phase) => {
+  it.each(['KILLER_PHASE', 'DOCTOR_PHASE'] as const)('resumes the post-confirm %s wind-down', (phase) => {
     const room = makeNightRoom(['KILLER', 'DOCTOR', 'POLICE', 'VILLAGER'], phase);
     const host = makePlayerId(1);
     const doctor = makePlayerId(2);
     const now = DEFAULT_FIXTURE_NOW + 8_000;
+    const postMs = phase === 'KILLER_PHASE' ? KILLER_POST_CONFIRM_MS : DOCTOR_POST_CONFIRM_MS;
     if (phase === 'KILLER_PHASE') {
       expect(killerSelect(room, host, { targetId: doctor, submit: true }, now).ok).toBe(true);
       expect(killerConfirm(room, host, now).ok).toBe(true);
     } else {
       expect(doctorConfirm(room, doctor, doctor, now).ok).toBe(true);
     }
-    expect(room.phaseEndsAt).toBe(DEFAULT_FIXTURE_NOW + 35_000);
-    expect(room.internalPhaseEndsAt).toBe(now + 5_000);
-    expect(pauseGame(room, host, now + 2_000).ok).toBe(true);
+    expect(room.phaseEndsAt).toBe(DEFAULT_FIXTURE_NOW + 23_000);
+    expect(room.internalPhaseEndsAt).toBe(now + postMs);
+    expect(pauseGame(room, host, now + 1_000).ok).toBe(true);
     expect(resumeGame(room, host, now + 20_000).ok).toBe(true);
-    expect(room.phaseEndsAt).toBe(DEFAULT_FIXTURE_NOW + 53_000);
-    expect(room.internalPhaseEndsAt).toBe(now + 23_000);
+    expect(room.phaseEndsAt).toBe(DEFAULT_FIXTURE_NOW + 42_000);
+    expect(room.internalPhaseEndsAt).toBe(now + 19_000 + postMs);
     expect(room.wakeBufferEndsAt).toBe(now + 20_000);
   });
 
@@ -208,12 +212,12 @@ describe('GameEngine', () => {
     expect(lastAck.effects.timerSpec).toEqual({
       action: 'SCHEDULE',
       phaseVersion: room.phaseVersion,
-      durationMs: NIGHT_START_MS,
+      durationMs: NIGHT_1_START_MS,
     });
     expect(lastAck.effects.audioCues.map((c) => c.cueId)).toEqual(['NIGHT_FALL']);
 
     // NIGHT_START -> KILLER_PHASE (fixed 5s + 30s)
-    now += NIGHT_START_MS;
+    now += NIGHT_1_START_MS;
     const toKiller = advancePhaseOnTimeout(room, room.phaseVersion, now);
     expect(toKiller.ok).toBe(true);
     if (!toKiller.ok) return;
@@ -240,33 +244,35 @@ describe('GameEngine', () => {
     const savedPhaseEndsAt = room.phaseEndsAt;
     const ks2 = killerSelect(room, killers[1]!, { targetId: targetV1, submit: true }, now + 6_000);
     expect(ks2.ok).toBe(true);
+    if (!ks2.ok) return;
     expect(room.night!.killerLockedTargetId).toBe(targetV1);
-    expect(room.phaseEndsAt).toBe(savedPhaseEndsAt); // fixed clock preserved
+    expect(room.night!.killerConfirmedIds).toEqual([...killers]);
+    expect(room.phaseEndsAt).toBe(savedPhaseEndsAt); // nominal clock preserved for sleepers
+    expect(room.internalPhaseEndsAt).toBe(now + 6_000 + KILLER_POST_CONFIRM_MS);
+    expect(ks2.effects.snapshotAll).toBe(false);
+    expect(ks2.effects.snapshotTo.sort()).toEqual([...killers].sort());
 
     // Post-lock change rejected
     const ksLate = killerSelect(room, killers[0]!, { targetId: villagers[1]! }, now + 7_000);
     expect(ksLate).toMatchObject({ ok: false, code: 'ALREADY_SUBMITTED' });
 
-    // Both Killers tap Yes -> shortens remaining timer to 5s post-confirm countdown
-    const c1 = killerConfirm(room, killers[0]!, now + 8_000);
+    // Legacy killerConfirm calls are idempotent no-ops after unanimous lock auto-confirmed
+    expect(ks2.effects.timerSpec).toEqual({
+      action: 'SCHEDULE',
+      phaseVersion: room.phaseVersion,
+      durationMs: KILLER_POST_CONFIRM_MS,
+    });
+    const c1 = killerConfirm(room, killers[0]!, now + 7_500);
     expect(c1.ok).toBe(true);
-    expect(room.night!.killerConfirmedIds).toEqual([killers[0]!]);
-    expect(room.phaseEndsAt).toBe(savedPhaseEndsAt); // still waiting on 2nd Killer
-
-    const c2 = killerConfirm(room, killers[1]!, now + 9_000);
+    const c2 = killerConfirm(room, killers[1]!, now + 8_000);
     expect(c2.ok).toBe(true);
     if (!c2.ok) return;
     expect(c2.effects.snapshotAll).toBe(false);
-    expect(c2.effects.snapshotTo.sort()).toEqual([...killers].sort());
+    expect(c2.effects.timerSpec).toBeNull();
     expect(room.phaseEndsAt).toBe(savedPhaseEndsAt);
-    expect(room.internalPhaseEndsAt).toBe(now + 9_000 + 5_000);
-    expect(c2.effects.timerSpec).toEqual({
-      action: 'SCHEDULE',
-      phaseVersion: room.phaseVersion,
-      durationMs: 5_000,
-    });
+    expect(room.internalPhaseEndsAt).toBe(now + 6_000 + KILLER_POST_CONFIRM_MS);
 
-    // KILLER_PHASE timeout commits target, wipes selections/confirmedIds, enters 8s NIGHT_SLEEP with KILLERS_SLEEP
+    // KILLER_PHASE timeout commits target, wipes selections/confirmedIds, enters NIGHT_SLEEP with KILLERS_SLEEP
     now = room.internalPhaseEndsAt!;
     const toKillerSleep = advancePhaseOnTimeout(room, room.phaseVersion, now);
     expect(toKillerSleep.ok).toBe(true);
@@ -279,7 +285,7 @@ describe('GameEngine', () => {
     expect(toKillerSleep.effects.timerSpec).toEqual({
       action: 'SCHEDULE',
       phaseVersion: room.phaseVersion,
-      durationMs: 8_000,
+      durationMs: NIGHT_SLEEP_MS,
     });
     expect(toKillerSleep.effects.audioCues.map((c) => c.cueId)).toEqual(['KILLERS_SLEEP']);
 
@@ -404,7 +410,7 @@ describe('GameEngine', () => {
       phaseVersion: room.phaseVersion,
       durationMs: VOTE_TIE_DEFENSE_MS,
     });
-    expect(room.publicHistory[room.publicHistory.length - 1]).toEqual({
+    expect(room.publicHistory[room.publicHistory.length - 1]).toMatchObject({
       kind: 'DAY_VOTE',
       number: 1,
       eliminatedPlayerId: null,
@@ -412,6 +418,9 @@ describe('GameEngine', () => {
       voteRound: 1,
       voteTally: { [v2]: 3, [killers[0]!]: 3, SKIP: 1 },
     });
+    expect(room.publicHistory[room.publicHistory.length - 1]?.voteBreakdown?.[v2]).toHaveLength(3);
+    expect(room.publicHistory[room.publicHistory.length - 1]?.voteBreakdown?.[killers[0]!]).toHaveLength(3);
+    expect(room.publicHistory[room.publicHistory.length - 1]?.voteBreakdown?.SKIP).toHaveLength(1);
     expect(room.vote!.round).toBe(2);
     expect(room.vote!.mode).toBe('RUNOFF');
     expect(room.vote!.allowSkip).toBe(true);
@@ -1034,8 +1043,8 @@ describe('GameEngine', () => {
     if (!docRes.ok) return;
     expect(docRes.effects.snapshotAll).toBe(false);
     expect(docRes.effects.snapshotTo).toEqual([makePlayerId(2)]);
-    expect(docRoom.wakeBufferEndsAt).toBe(docRoom.phaseStartedAt! + 5_000);
-    expect(docRoom.phaseEndsAt).toBe(docRoom.phaseStartedAt! + 35_000);
+    expect(docRoom.wakeBufferEndsAt).toBe(docRoom.phaseStartedAt! + 3_000);
+    expect(docRoom.phaseEndsAt).toBe(docRoom.phaseStartedAt! + 23_000);
     expect(docRoom.internalPhaseEndsAt).toBe(docActAt + DOCTOR_POST_CONFIRM_MS);
     expect(docRes.effects.timerSpec).toEqual({
       action: 'SCHEDULE',
@@ -1224,29 +1233,30 @@ describe('GameEngine', () => {
     expect(skipRoom.phase).toBe('NIGHT_START');
   });
 
-  it('rejects killerConfirm before lock and caps post-confirm wind-down to remaining time', () => {
+  it('auto-confirms solo Killer lock in 2 steps and caps post-confirm wind-down to remaining time', () => {
     const roles = ['KILLER', 'DOCTOR', 'POLICE', 'VILLAGER'] as const;
-    const room = makeNightRoom(roles, 'KILLER_PHASE');
+    const room = makeNightRoom(roles, 'KILLER_PHASE', {
+      configOverrides: { wakeBufferSec: 5, nightActionSec: 30 },
+    });
     const k1 = makePlayerId(1);
     const v1 = makePlayerId(4);
-    const now = DEFAULT_FIXTURE_NOW + 33_000; // only 2s left on 35s clock
+    const now = DEFAULT_FIXTURE_NOW + 34_000; // only 1s left on 35s clock
 
     expect(killerConfirm(room, k1, now)).toMatchObject({ ok: false, code: 'WRONG_PHASE' });
-    expect(killerSelect(room, k1, { targetId: v1, submit: true }, now).ok).toBe(true);
-    expect(room.night!.killerLockedTargetId).toBe(v1);
-
-    const res = killerConfirm(room, k1, now);
+    const res = killerSelect(room, k1, { targetId: v1, submit: true }, now);
     expect(res.ok).toBe(true);
     if (!res.ok) return;
+    expect(room.night!.killerLockedTargetId).toBe(v1);
+    expect(room.night!.killerConfirmedIds).toEqual([k1]);
     expect(res.effects.timerSpec).toEqual({
       action: 'SCHEDULE',
       phaseVersion: room.phaseVersion,
-      durationMs: 2_000,
+      durationMs: 1_000,
     });
     expect(res.effects.snapshotAll).toBe(false);
     expect(res.effects.snapshotTo).toEqual([k1]);
     expect(room.phaseEndsAt).toBe(DEFAULT_FIXTURE_NOW + 35_000);
-    expect(room.internalPhaseEndsAt).toBe(now + 2_000);
+    expect(room.internalPhaseEndsAt).toBe(now + 1_000);
   });
 
   it('allows unpaused forceAdvance and rejects votes during VOTE_TIE_DEFENSE and VOTE_RESOLUTION', () => {
@@ -1384,7 +1394,7 @@ describe('GameEngine', () => {
     const doctor = makePlayerId(2);
     const villager = makePlayerId(4);
 
-    // Doctor waits 4s, paused for 20s, waits 2s, confirms (+5s post-confirm) => 11s active total
+    // Doctor waits 4s, paused for 20s, waits 2s, confirms (+DOCTOR_POST_CONFIRM_MS) => 8s active total
     const pauseAt = DEFAULT_FIXTURE_NOW + 4_000;
     expect(pauseGame(room, host, pauseAt).ok).toBe(true);
     const resumeAt = pauseAt + 20_000;
@@ -1395,19 +1405,18 @@ describe('GameEngine', () => {
 
     const sleepRes = advancePhaseOnTimeout(room, room.phaseVersion, room.internalPhaseEndsAt!);
     expect(sleepRes.ok).toBe(true);
-    expect(room.nightTimingHistory?.DOCTOR).toEqual([11_000]);
+    expect(room.nightTimingHistory?.DOCTOR).toEqual([6_000 + DOCTOR_POST_CONFIRM_MS]);
 
     // Decoy duration follows rolling average with jitter clamped to [minBound, totalMs]
     const lowDecoy = computeDecoyDurationMs(room, 'DOCTOR', 5_000, 30_000, () => 0);
     const highDecoy = computeDecoyDurationMs(room, 'DOCTOR', 5_000, 30_000, () => 0.9999);
-    expect(lowDecoy).toBe(8_800); // 11000 - 2200 (20% jitter)
-    expect(highDecoy).toBe(13_200); // 11000 + 2200
+    expect(lowDecoy).toBe(9_000); // floor: wakeMs(5s) + postConfirm(2s) + 2s
     expect(highDecoy).toBeGreaterThan(lowDecoy);
 
     // Dead Killer / Police also get bounded jittered defaults when no history exists
     const killerLow = computeDecoyDurationMs({ ...room, nightTimingHistory: { KILLER: [], DOCTOR: [], POLICE: [] } }, 'KILLER', 5_000, 30_000, () => 0);
     const killerHigh = computeDecoyDurationMs({ ...room, nightTimingHistory: { KILLER: [], DOCTOR: [], POLICE: [] } }, 'KILLER', 5_000, 30_000, () => 0.9999);
-    expect(killerLow).toBeGreaterThanOrEqual(8_000);
+    expect(killerLow).toBeGreaterThanOrEqual(9_000);
     expect(killerHigh).toBeLessThanOrEqual(35_000);
     expect(killerHigh).toBeGreaterThan(killerLow);
 
@@ -1447,12 +1456,11 @@ describe('GameEngine', () => {
     const confirmAt = DEFAULT_FIXTURE_NOW + 6_000;
 
     expect(killerSelect(room, k1, { targetId: target, submit: true }, confirmAt).ok).toBe(true);
-    expect(killerConfirm(room, k1, confirmAt).ok).toBe(true);
-    expect(room.internalPhaseEndsAt).toBe(confirmAt + 5_000);
+    expect(room.internalPhaseEndsAt).toBe(confirmAt + KILLER_POST_CONFIRM_MS);
 
     const pauseAt = confirmAt + 1_000;
     expect(pauseGame(room, k1, pauseAt).ok).toBe(true);
-    expect(room.pausedInternalRemainingMs).toBe(4_000);
+    expect(room.pausedInternalRemainingMs).toBe(KILLER_POST_CONFIRM_MS - 1_000);
 
     const kicked = kickPlayer(room, k1, target, pauseAt);
     expect(kicked.ok).toBe(true);

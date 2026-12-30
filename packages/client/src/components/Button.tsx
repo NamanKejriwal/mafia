@@ -30,7 +30,7 @@ export function Button({
       type={props.type ?? 'button'}
       disabled={isDisabled}
       aria-busy={loading || undefined}
-      className={`tactile-press flex min-h-[52px] w-full items-center justify-center gap-2 rounded-panel px-5 text-[15px] font-semibold tracking-[-0.01em] select-none ${
+      className={`tactile-press flex min-h-[52px] w-full items-center justify-center gap-2 rounded-panel px-4 py-2 text-center text-[15px] leading-snug font-semibold tracking-[-0.01em] select-none sm:px-5 ${
         VARIANT_CLASSES[variant]
       } ${isDisabled ? 'cursor-not-allowed opacity-40' : 'cursor-pointer'} ${className}`}
       {...props}

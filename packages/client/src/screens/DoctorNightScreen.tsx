@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from 'react';
 import { AlertCircle } from 'lucide-react';
 import { CLIENT_EVENTS, type ClientGameSnapshot } from '@mafia/shared';
 import { SleepingScreen } from './SleepingScreen.js';
-import { Button } from '../components/Button.js';
 import { CountdownTimer, TimeBar } from '../components/CountdownTimer.js';
 import { PlayerCard } from '../components/PlayerCard.js';
 import { WakeBufferGate } from '../components/WakeBufferGate.js';
@@ -74,16 +73,16 @@ export function DoctorNightScreen({ snapshot }: DoctorNightScreenProps) {
   }
 
   return (
-    <div className="flex h-full flex-col bg-sleep">
+    <div className="night-stealth flex h-full flex-col bg-sleep">
       <TimeBar secondsLeft={secondsLeft} totalSeconds={totalActionSec} accent="sage" />
 
-      <div className="flex items-end justify-between border-b border-hairline px-5 pt-4 pb-3">
-        <div>
-          <h2 className="font-display text-[34px] leading-none tracking-[-0.02em] text-bone">
+      <div className="flex items-end justify-between gap-2 border-b border-[#221f1b] px-4 pt-3.5 pb-3 sm:px-5">
+        <div className="min-w-0 flex-1 pr-2">
+          <h2 className="font-display text-[clamp(22px,7vw,30px)] leading-none tracking-[-0.02em] text-[#a39988]">
             Who will you save?
           </h2>
-          <p className="mt-1 text-[12px] text-stone">
-            You can save yourself or choose the same player again.
+          <p className="mt-1 text-[12px] text-[#6b645a]">
+            You can save yourself or the same player again.
           </p>
         </div>
         <CountdownTimer
@@ -94,43 +93,54 @@ export function DoctorNightScreen({ snapshot }: DoctorNightScreenProps) {
         />
       </div>
 
-      <div className="ledger-scroll min-h-0 flex-1 overflow-y-auto">
-        {living.map((p, idx) => (
-          <PlayerCard
-            key={p.id}
-            index={idx}
-            name={p.displayName}
-            subtitle={p.id === me.id ? 'You' : undefined}
-            selected={selectedId === p.id}
-            tone="sage"
-            onClick={() => {
-              setSelectedId(p.id);
-              setError(null);
-            }}
-          />
-        ))}
+      <div className="ledger-scroll flex min-h-0 flex-1 flex-col overflow-y-auto opacity-90">
+        <div className="my-auto divide-y divide-[#1a1714] border-y border-[#1a1714]">
+          {living.map((p) => (
+            <PlayerCard
+              key={p.id}
+              name={p.displayName}
+              subtitle={p.id === me.id ? 'You' : undefined}
+              selected={selectedId === p.id}
+              tone="sage"
+              onClick={() => {
+                setSelectedId(p.id);
+                setError(null);
+              }}
+            />
+          ))}
+        </div>
       </div>
 
-      <div className="safe-bottom border-t border-hairline bg-canvas px-5 pt-3">
+      <div className="safe-bottom border-t border-[#221f1b] bg-[#080807] px-4 pt-3 sm:px-5">
         {error && (
           <p
             role="alert"
-            className="mb-2.5 flex items-center gap-1.5 text-[13px] font-medium text-[#ef8d82]"
+            className="mb-2.5 flex items-center gap-1.5 text-[13px] font-medium text-[#c98b83]"
           >
             <AlertCircle className="h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
             <span>{error}</span>
           </p>
         )}
-        <Button
-          variant="sage"
-          disabled={!selectedId}
-          loading={submitting}
+        <button
+          type="button"
+          disabled={!selectedId || submitting}
           onClick={() => {
             void handleConfirmSave();
           }}
+          className={`tactile-press flex min-h-[52px] w-full cursor-pointer items-center justify-center rounded-panel border px-3 py-2 text-center text-[15px] leading-snug font-semibold ${
+            selectedId
+              ? 'border-[#336049] bg-[#122018] text-[#8ab89b] hover:bg-[#182b20]'
+              : 'cursor-not-allowed border-[#24201c] bg-[#0c0b0a] text-[#4d4841]'
+          } disabled:opacity-60`}
         >
-          {chosenPlayer ? chosenPlayer.id === me.id ? 'Save yourself' : `Save ${chosenPlayer.displayName}` : 'Select a player'}
-        </Button>
+          {submitting
+            ? 'Saving…'
+            : chosenPlayer
+              ? chosenPlayer.id === me.id
+                ? 'Save yourself'
+                : `Save ${chosenPlayer.displayName}`
+              : 'Select a player'}
+        </button>
       </div>
     </div>
   );

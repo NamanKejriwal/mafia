@@ -4,11 +4,14 @@ import {
   DAY_ANNOUNCEMENT_MS,
   DOCTOR_POST_CONFIRM_MS,
   KILLER_POST_CONFIRM_MS,
+  MIN_PLAYERS,
+  NIGHT_1_START_MS,
   NIGHT_SLEEP_MS,
   NIGHT_START_MS,
   POLICE_POST_CONFIRM_MS,
   VOTE_RESOLUTION_MS,
   VOTE_TIE_DEFENSE_MS,
+  getSuggestedPreset,
   validateGameConfig,
   type ActiveNightState,
   type AudioCueDTO,
@@ -125,6 +128,19 @@ function postConfirmMsForRole(role: NightRoleKey): number {
   }
 }
 
+export function applyAutoPresetIfEligible(room: RoomState): void {
+  if (room.phase !== 'LOBBY' || room.hasCustomRoleCounts === true) {
+    return;
+  }
+  if (room.playerOrder.length < MIN_PLAYERS) {
+    return;
+  }
+  const suggested = getSuggestedPreset(room.playerOrder.length);
+  room.config.killerCount = suggested.killerCount;
+  room.config.doctorCount = suggested.doctorCount;
+  room.config.policeCount = suggested.policeCount;
+}
+
 export function computeDecoyDurationMs(
   room: Readonly<RoomState>,
   role: NightRoleKey,
@@ -134,7 +150,7 @@ export function computeDecoyDurationMs(
 ): number {
   const totalMs = wakeMs + actionMs;
   const postConfirmMs = postConfirmMsForRole(role);
-  const minBoundMs = Math.min(totalMs, Math.max(wakeMs + 3_000, postConfirmMs + 3_000));
+  const minBoundMs = Math.min(totalMs, wakeMs + postConfirmMs + 2_000);
   if (minBoundMs >= totalMs) {
     return totalMs;
   }
@@ -145,12 +161,12 @@ export function computeDecoyDurationMs(
     const sum = samples.reduce((acc, v) => acc + v, 0);
     centerMs = sum / samples.length;
   } else {
-    const fraction = role === 'KILLER' ? 0.35 : 0.25;
+    const fraction = role === 'KILLER' ? 0.35 : 0.22;
     centerMs = wakeMs + Math.round(actionMs * fraction) + postConfirmMs;
   }
   centerMs = Math.max(minBoundMs, Math.min(totalMs, centerMs));
 
-  const jitterMs = Math.min(5_000, Math.max(2_000, Math.round(centerMs * 0.2)));
+  const jitterMs = Math.min(3_500, Math.max(1_500, Math.round(centerMs * 0.2)));
   const low = Math.max(minBoundMs, Math.round(centerMs - jitterMs));
   const high = Math.min(totalMs, Math.round(centerMs + jitterMs));
   if (high <= low) {
@@ -304,17 +320,18 @@ function enterNightStart(room: RoomState, effects: EngineEffects, nowMs: number)
   clearPauseState(room);
   clearNightPhaseTiming(room);
   room.roundNumber += 1;
+  const durationMs = room.roundNumber === 1 ? NIGHT_1_START_MS : NIGHT_START_MS;
   room.phase = 'NIGHT_START';
   room.phaseVersion += 1;
   room.phaseStartedAt = nowMs;
   room.wakeBufferEndsAt = null;
-  room.phaseEndsAt = nowMs + NIGHT_START_MS;
+  room.phaseEndsAt = nowMs + durationMs;
   room.vote = null;
   room.night = null;
   room.updatedAt = nowMs;
 
   emitCue(room, effects, 'NIGHT_FALL', nowMs);
-  effects.timerSpec = { action: 'SCHEDULE', phaseVersion: room.phaseVersion, durationMs: NIGHT_START_MS };
+  effects.timerSpec = { action: 'SCHEDULE', phaseVersion: room.phaseVersion, durationMs };
   effects.snapshotAll = true;
 }
 
@@ -518,7 +535,7 @@ function runVoteResolution(room: RoomState, effects: EngineEffects, nowMs: numbe
     return;
   }
 
-  const resolution = resolveVotes(vote);
+  const resolution = resolveVotes(vote, room.playerOrder);
   if (resolution.outcome === 'TIE_ROUND') {
     room.publicHistory.push({
       kind: 'DAY_VOTE',
@@ -527,9 +544,17 @@ function runVoteResolution(room: RoomState, effects: EngineEffects, nowMs: numbe
       eliminatedPlayerName: null,
       voteRound: vote.round,
       voteTally: { ...resolution.tally },
+      voteBreakdown: Object.fromEntries(
+        Object.entries(resolution.breakdown).map(([k, v]) => [k, [...v]]),
+      ),
     });
 
-    room.vote = createNextTieVote(room, resolution.tiedPlayerIds, resolution.tally);
+    room.vote = createNextTieVote(
+      room,
+      resolution.tiedPlayerIds,
+      resolution.tally,
+      resolution.breakdown,
+    );
     enterVoteTieDefense(room, effects, nowMs);
     return;
   }
@@ -541,6 +566,9 @@ function runVoteResolution(room: RoomState, effects: EngineEffects, nowMs: numbe
     eliminatedPlayerName: null,
     voteRound: vote.round,
     voteTally: { ...resolution.tally },
+    voteBreakdown: Object.fromEntries(
+      Object.entries(resolution.breakdown).map(([k, v]) => [k, [...v]]),
+    ),
   };
 
   if (resolution.outcome === 'ELIMINATE') {
@@ -693,13 +721,14 @@ function resetRoomToLobby(room: RoomState, effects: EngineEffects, nowMs: number
     p.isAlive = true;
     p.role = null;
     p.team = null;
-    p.lobbyReady = p.isBot === true;
+    p.lobbyReady = p.isHost ? false : true;
     p.roleAcked = false;
     p.eliminatedAtNight = null;
     p.eliminatedAtPhase = null;
     retainedOrder.push(id);
   }
   room.playerOrder = retainedOrder;
+  applyAutoPresetIfEligible(room);
 
   effects.timerSpec = { action: 'CANCEL', phaseVersion: room.phaseVersion };
   effects.snapshotAll = true;
@@ -745,7 +774,20 @@ export function updateConfig(
   if (patch.killerCount !== undefined) room.config.killerCount = patch.killerCount;
   if (patch.doctorCount !== undefined) room.config.doctorCount = patch.doctorCount;
   if (patch.policeCount !== undefined) room.config.policeCount = patch.policeCount;
+  if (
+    patch.killerCount !== undefined ||
+    patch.doctorCount !== undefined ||
+    patch.policeCount !== undefined
+  ) {
+    const suggested = getSuggestedPreset(room.playerOrder.length);
+    room.hasCustomRoleCounts = !(
+      room.config.killerCount === suggested.killerCount &&
+      room.config.doctorCount === suggested.doctorCount &&
+      room.config.policeCount === suggested.policeCount
+    );
+  }
   if (patch.gameMode !== undefined) room.config.gameMode = patch.gameMode;
+  if (patch.voteVisibility !== undefined) room.config.voteVisibility = patch.voteVisibility;
   if (patch.tieBreakRule !== undefined) room.config.tieBreakRule = patch.tieBreakRule;
   if (patch.wakeBufferSec !== undefined) room.config.wakeBufferSec = patch.wakeBufferSec;
   if (patch.nightActionSec !== undefined) room.config.nightActionSec = patch.nightActionSec;
@@ -899,10 +941,21 @@ export function killerSelect(
   const effects = emptyEffects();
   if (unanimousTargetId !== null) {
     room.night.killerLockedTargetId = unanimousTargetId;
+    room.night.killerConfirmedIds = [...livingKillerIds];
+    const remainingMs =
+      room.phaseEndsAt !== null ? Math.max(0, room.phaseEndsAt - nowMs) : KILLER_POST_CONFIRM_MS;
+    const nextDurationMs = Math.min(remainingMs, KILLER_POST_CONFIRM_MS);
+    room.phaseVersion += 1;
+    // Keep nominal phaseEndsAt/wakeBufferEndsAt untouched for sleeping players
+    room.internalPhaseEndsAt = nowMs + nextDurationMs;
+    effects.timerSpec = {
+      action: 'SCHEDULE',
+      phaseVersion: room.phaseVersion,
+      durationMs: nextDurationMs,
+    };
     // Notify only authorized living Killers — never broadcast to sleeping players
     effects.snapshotTo = livingKillerIds;
   }
-  // Early unanimous lock does NOT shorten the shared phase timer until all Killers confirm
   effects.killerGridBroadcast = true;
   return { ok: true, room, effects };
 }
@@ -1291,6 +1344,7 @@ export function kickPlayer(
   if (room.phase === 'LOBBY') {
     delete room.players[targetPlayerId];
     room.playerOrder = room.playerOrder.filter((id) => id !== targetPlayerId);
+    applyAutoPresetIfEligible(room);
     room.updatedAt = nowMs;
     effects.snapshotAll = true;
     return { ok: true, room, effects };
@@ -1446,6 +1500,7 @@ export function leaveRoom(
     }
   }
 
+  applyAutoPresetIfEligible(room);
   room.updatedAt = nowMs;
   effects.snapshotAll = true;
   return { ok: true, room, roomDeleted: false, effects };

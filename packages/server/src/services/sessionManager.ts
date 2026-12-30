@@ -7,6 +7,7 @@ import {
   type RoomState,
 } from '@mafia/shared';
 import type { IRoomStore } from '../store/roomStore.js';
+import { applyAutoPresetIfEligible } from '../engine/gameEngine.js';
 import {
   generateRoomCode,
   generateSessionToken,
@@ -110,6 +111,7 @@ export class SessionManager {
       phaseActiveResumedAt: null,
       nightTimingHistory: { KILLER: [], DOCTOR: [], POLICE: [] },
       config: { ...DEFAULT_GAME_CONFIG },
+      hasCustomRoleCounts: false,
       players: { [playerId]: host },
       playerOrder: [playerId],
       night: null,
@@ -169,7 +171,7 @@ export class SessionManager {
       activeSocketId: socketId,
       role: null,
       team: null,
-      lobbyReady: false,
+      lobbyReady: true,
       roleAcked: false,
       eliminatedAtNight: null,
       eliminatedAtPhase: null,
@@ -177,6 +179,7 @@ export class SessionManager {
 
     room.players[playerId] = player;
     room.playerOrder.push(playerId);
+    applyAutoPresetIfEligible(room);
     this.roomStore.save(room);
     this.bindSocket(socketId, room.roomCode, playerId);
 
@@ -234,7 +237,6 @@ export class SessionManager {
         priorPlayer.activeSocketId = null;
         if (priorContext.roomCode !== normalizedCode || priorContext.playerId !== playerId) {
           priorPlayer.isConnected = false;
-          priorPlayer.lobbyReady = false;
           priorPlayer.lastSeenAt = this.nowFn();
           if (priorRoom) {
             this.roomStore.save(priorRoom);
@@ -279,7 +281,6 @@ export class SessionManager {
     }
 
     player.isConnected = false;
-    player.lobbyReady = false;
     player.activeSocketId = null;
     player.lastSeenAt = this.nowFn();
     this.roomStore.save(room);

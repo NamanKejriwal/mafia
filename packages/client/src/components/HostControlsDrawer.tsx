@@ -112,11 +112,11 @@ export function HostControlsDrawer({
         className="absolute inset-0 bg-black/70"
       />
 
-      <div className="animate-sheet-up ledger-scroll safe-bottom relative z-10 max-h-[84dvh] overflow-y-auto rounded-t-[18px] border-t border-edge bg-surface px-5 pt-3">
+      <div className="animate-sheet-up ledger-scroll safe-bottom relative z-10 max-h-[84dvh] overflow-y-auto rounded-t-[18px] border-t border-edge bg-surface px-4 pt-3 sm:px-5">
         <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-[#3f3b35]" aria-hidden="true" />
 
         <div className="mb-4 flex items-center justify-between border-b border-hairline pb-3.5">
-          <h2 className="font-display text-[30px] leading-none tracking-[-0.02em] text-bone">
+          <h2 className="font-display text-[clamp(24px,7.5vw,30px)] leading-none tracking-[-0.02em] text-bone">
             Host controls
           </h2>
           <button
@@ -150,7 +150,7 @@ export function HostControlsDrawer({
               {Math.round(audioPrefs.volume * 100)}%
             </span>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
             <input
               type="range"
               min={0}
@@ -159,7 +159,7 @@ export function HostControlsDrawer({
               value={audioPrefs.volume}
               onChange={(e) => setAudioVolume(Number(e.target.value))}
               aria-label="Speaker volume"
-              className="h-12 min-w-0 flex-1 cursor-pointer accent-bone"
+              className="h-12 min-w-[120px] flex-1 cursor-pointer accent-bone"
             />
             <button
               type="button"
@@ -310,7 +310,7 @@ export function HostControlsDrawer({
 
         {/* Destructive Active Game Actions */}
         {isActiveGame && (
-          <div className="grid grid-cols-2 gap-2.5 pt-4">
+          <div className="grid grid-cols-1 gap-2.5 pt-4 min-[340px]:grid-cols-2">
             <button
               type="button"
               disabled={busyKey !== null}
@@ -323,7 +323,7 @@ export function HostControlsDrawer({
                   );
                 })
               }
-              className={`tactile-press min-h-[48px] cursor-pointer rounded-panel border text-[13px] font-semibold disabled:opacity-45 ${
+              className={`tactile-press min-h-[48px] cursor-pointer rounded-panel border px-2 py-2 text-center text-[13px] leading-tight font-semibold disabled:opacity-45 ${
                 confirmKey === 'restart'
                   ? 'border-ochre bg-ochre text-canvas'
                   : 'border-edge text-bone'
@@ -343,7 +343,7 @@ export function HostControlsDrawer({
                   );
                 })
               }
-              className={`tactile-press min-h-[48px] cursor-pointer rounded-panel border text-[13px] font-semibold disabled:opacity-45 ${
+              className={`tactile-press min-h-[48px] cursor-pointer rounded-panel border px-2 py-2 text-center text-[13px] leading-tight font-semibold disabled:opacity-45 ${
                 confirmKey === 'end'
                   ? 'border-vermilion bg-vermilion text-bone'
                   : 'border-[#61241e] text-[#ef8d82]'

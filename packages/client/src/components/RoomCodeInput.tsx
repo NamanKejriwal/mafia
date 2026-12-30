@@ -74,7 +74,7 @@ export function RoomCodeInput({
   };
 
   return (
-    <div className={`grid grid-cols-5 gap-2 ${hasError ? 'animate-shake-x' : ''}`}>
+    <div className={`grid grid-cols-5 gap-1.5 sm:gap-2 ${hasError ? 'animate-shake-x' : ''}`}>
       {chars.map((char, idx) => (
         <input
           key={idx}
@@ -96,7 +96,7 @@ export function RoomCodeInput({
           onChange={(e) => handleInput(idx, e)}
           onKeyDown={(e) => handleKeyDown(idx, e)}
           onPaste={handlePaste}
-          className={`font-mono h-[56px] w-full rounded-panel border bg-surface text-center text-[22px] font-semibold uppercase transition-colors duration-150 outline-none disabled:opacity-45 ${
+          className={`font-mono h-[clamp(48px,13.5vw,56px)] w-full min-w-0 rounded-panel border bg-surface text-center text-[clamp(18px,5.5vw,22px)] font-semibold uppercase transition-colors duration-150 outline-none disabled:opacity-45 ${
             hasError
               ? 'border-vermilion text-bone'
               : char

@@ -25,6 +25,7 @@ export const PINO_REDACT_PATHS = [
   '*.killerSelections',
   '*.doctorSaves',
   '*.policeChecks',
+  '*.myInvestigations',
   '*.votes',
 ] as const;
 

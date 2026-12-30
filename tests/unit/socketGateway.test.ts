@@ -221,7 +221,7 @@ describe('SocketGateway', () => {
     expect(rateLimited.length).toBeGreaterThanOrEqual(1);
   });
 
-  it('requires each connected guest to ready up and broadcasts changes to the host', async () => {
+  it('defaults guests to ready, allows hold-on (not ready), and preserves readiness across disconnect', async () => {
     const players = await createAndJoin(4);
     const host = players[0]!;
     const guest = players[3]!;
@@ -231,18 +231,20 @@ describe('SocketGateway', () => {
     expect(await emitAck(host.socket, CLIENT_EVENTS.ROOM_READY, {
       ready: true, playerId: guest.session.playerId,
     })).toMatchObject({ code: 'INVALID_PAYLOAD' });
-    for (const p of players.slice(1, 3)) expect((await ready(p.socket, true)).ok).toBe(true);
-    expect(await start()).toMatchObject({ code: 'PLAYERS_NOT_READY' });
-    expect((await ready(guest.socket, true)).ok).toBe(true);
+    // Guests join ready by default
     await expect.poll(() => host.lastSnapshot?.players.filter((p) => p.lobbyReady).length).toBe(3);
     expect(host.lastSnapshot?.players[0]).not.toHaveProperty('lobbyReady');
+    // Tapping "Hold on (not ready)" blocks start
     expect((await ready(guest.socket, false)).ok).toBe(true);
     expect(await start()).toMatchObject({ code: 'PLAYERS_NOT_READY' });
     expect((await ready(guest.socket, true)).ok).toBe(true);
     rateLimitNow += 2_000;
+    // Brief disconnect still blocks start while offline, but preserves server lobbyReady=true
     guest.socket.disconnect();
-    await expect.poll(() => host.lastSnapshot?.players[3]?.lobbyReady).toBe(false);
+    await expect.poll(() => host.lastSnapshot?.players[3]?.isConnected).toBe(false);
     expect(await start()).toMatchObject({ code: 'PLAYERS_NOT_READY' });
+    const room = store.get(host.session.roomCode)!;
+    expect(room.players[guest.session.playerId]?.lobbyReady).toBe(true);
   });
 
   it('runs start -> role:ack -> NIGHT_START with Host-only audio:cue and role-scoped killer grid / police result', async () => {

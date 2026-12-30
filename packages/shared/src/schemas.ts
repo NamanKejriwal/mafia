@@ -46,6 +46,7 @@ export const sessionTokenSchema = z
 export const uuidSchema = z.string().uuid('Invalid player or target ID');
 
 export const gameModeSchema = z.enum(['CLASSIC', 'MASKED']);
+export const voteVisibilitySchema = z.enum(['REVEALED', 'ANONYMOUS']);
 export const tieBreakRuleSchema = z.enum(['RUNOFF', 'FULL_REVOTE']);
 export const killerSignalSchema = z.enum(KILLER_SIGNALS);
 
@@ -55,6 +56,7 @@ export const gameConfigPatchSchema = z
     doctorCount: z.number().int().min(CONFIG_BOUNDS.doctorCount.min).max(CONFIG_BOUNDS.doctorCount.max),
     policeCount: z.number().int().min(CONFIG_BOUNDS.policeCount.min).max(CONFIG_BOUNDS.policeCount.max),
     gameMode: gameModeSchema,
+    voteVisibility: voteVisibilitySchema,
     tieBreakRule: tieBreakRuleSchema,
     wakeBufferSec: z.number().int().min(CONFIG_BOUNDS.wakeBufferSec.min).max(CONFIG_BOUNDS.wakeBufferSec.max),
     nightActionSec: z.number().int().min(CONFIG_BOUNDS.nightActionSec.min).max(CONFIG_BOUNDS.nightActionSec.max),

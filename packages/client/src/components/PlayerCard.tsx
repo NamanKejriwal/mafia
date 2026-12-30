@@ -33,7 +33,6 @@ export function PlayerCard({
   selected = false,
   offline = false,
   subtitle,
-  index,
   tone = 'bone',
   trailing,
   children,
@@ -74,12 +73,6 @@ export function PlayerCard({
               strokeWidth={2.5}
             />
           </span>
-
-          {typeof index === 'number' && (
-            <span aria-hidden="true" className="font-mono tabular-nums w-5 shrink-0 text-[11px] text-dim">
-              {String(index + 1).padStart(2, '0')}
-            </span>
-          )}
 
           <div className="flex min-w-0 items-center gap-2">
             <span

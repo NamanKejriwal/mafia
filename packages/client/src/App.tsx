@@ -10,6 +10,7 @@ import { wakeLockManager } from './audio/wakeLock.js';
 import { Button } from './components/Button.js';
 import { ConnectionBadge } from './components/ConnectionBadge.js';
 import { HostControlsDrawer } from './components/HostControlsDrawer.js';
+import { RolePeekDrawer } from './components/RolePeekDrawer.js';
 import { useVisibleViewport } from './components/useVisibleViewport.js';
 import { clockSync } from './net/clockSync.js';
 import {
@@ -53,6 +54,7 @@ export function App() {
   const resetSession = useGameStore((s) => s.resetSession);
 
   const [hostMenuOpen, setHostMenuOpen] = useState(false);
+  const [rolePeekOpen, setRolePeekOpen] = useState(false);
   const [resuming, setResuming] = useState(false);
   const viewportRef = useVisibleViewport();
   const lastRoomCodeRef = useRef<string | null>(null);
@@ -89,7 +91,7 @@ export function App() {
     }
     audioController.setHostMode(isHost);
 
-    if (isHost && phase !== null && isActiveMatchPhase(phase)) {
+    if (phase !== null && isActiveMatchPhase(phase)) {
       void wakeLockManager.enable();
     } else {
       void wakeLockManager.disable();
@@ -118,6 +120,21 @@ export function App() {
     }
   }, [isHost, hostMenuOpen]);
 
+  // Close Role Peek drawer outside active Day phases or if eliminated
+  const isDayPhase =
+    phase === 'DAY_ANNOUNCEMENT' ||
+    phase === 'DISCUSSION' ||
+    phase === 'VOTE_TIE_DEFENSE' ||
+    phase === 'VOTING' ||
+    phase === 'VOTE_TIE_ROUND' ||
+    phase === 'VOTE_RESOLUTION';
+  const isAlive = snapshot?.me.isAlive === true;
+  useEffect(() => {
+    if ((!isDayPhase || !isAlive) && rolePeekOpen) {
+      setRolePeekOpen(false);
+    }
+  }, [isDayPhase, isAlive, rolePeekOpen]);
+
   const handleBackHome = ({ clearStoredSession }: { clearStoredSession: boolean }) => {
     if (clearStoredSession) {
       clearSession();
@@ -127,6 +144,7 @@ export function App() {
     clockSync.reset();
     resetSession();
     setHostMenuOpen(false);
+    setRolePeekOpen(false);
     disconnectSocket();
     if (clearStoredSession) {
       connectSocket();
@@ -216,6 +234,7 @@ export function App() {
           <DayAnnouncementScreen
             snapshot={snapshot}
             onOpenHostMenu={() => setHostMenuOpen(true)}
+            onOpenRolePeek={snapshot.me.isAlive ? () => setRolePeekOpen(true) : undefined}
           />
         );
       case 'DISCUSSION':
@@ -223,6 +242,7 @@ export function App() {
           <DiscussionScreen
             snapshot={snapshot}
             onOpenHostMenu={() => setHostMenuOpen(true)}
+            onOpenRolePeek={snapshot.me.isAlive ? () => setRolePeekOpen(true) : undefined}
           />
         );
       case 'VOTE_TIE_DEFENSE':
@@ -230,18 +250,24 @@ export function App() {
           <VoteTieDefenseScreen
             snapshot={snapshot}
             onOpenHostMenu={() => setHostMenuOpen(true)}
+            onOpenRolePeek={snapshot.me.isAlive ? () => setRolePeekOpen(true) : undefined}
           />
         );
       case 'VOTING':
       case 'VOTE_TIE_ROUND':
         return (
-          <VotingScreen snapshot={snapshot} onOpenHostMenu={() => setHostMenuOpen(true)} />
+          <VotingScreen
+            snapshot={snapshot}
+            onOpenHostMenu={() => setHostMenuOpen(true)}
+            onOpenRolePeek={snapshot.me.isAlive ? () => setRolePeekOpen(true) : undefined}
+          />
         );
       case 'VOTE_RESOLUTION':
         return (
           <VoteResultScreen
             snapshot={snapshot}
             onOpenHostMenu={() => setHostMenuOpen(true)}
+            onOpenRolePeek={snapshot.me.isAlive ? () => setRolePeekOpen(true) : undefined}
           />
         );
       case 'GAME_OVER':
@@ -281,8 +307,11 @@ export function App() {
     <div className="flex min-h-dvh w-full justify-center bg-[#0c0c0b]">
       <main
         ref={viewportRef}
-        className={`relative flex h-[var(--visible-height,100dvh)] w-full max-w-[430px] flex-col overflow-hidden ${
-          isOnSleepingScreen && !showPausedOverlay && !superseded && !sessionExpired
+        className={`safe-top relative flex h-[var(--visible-height,100dvh)] w-full max-w-[430px] flex-col overflow-hidden ${
+          (isOnSleepingScreen || (phase !== null && isNightPhase(phase))) &&
+          !showPausedOverlay &&
+          !superseded &&
+          !sessionExpired
             ? 'bg-sleep'
             : 'bg-canvas'
         }`}
@@ -291,7 +320,7 @@ export function App() {
         {showAudioRecoveryBanner && (
           <div
             role="alert"
-            className="mx-3 mb-1 mt-2 flex shrink-0 flex-wrap items-center justify-between gap-x-3 rounded-panel border border-ochre bg-surface px-3 py-1"
+            className="mx-3 mb-1 mt-2 flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-panel border border-ochre bg-surface px-3 py-1.5"
           >
             <p className="text-[14px] font-semibold text-bone">
               Speaker audio paused
@@ -312,7 +341,7 @@ export function App() {
         {showActionErrorBanner && (
           <div
             role="alert"
-            className="mx-3 my-1 flex shrink-0 items-center justify-between gap-3 rounded-panel border border-[#61241e] bg-surface px-3 py-1 text-[13px] text-[#ef8d82]"
+            className="mx-3 my-1 flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-panel border border-[#61241e] bg-surface px-3 py-1.5 text-[13px] text-[#ef8d82]"
           >
             <span className="min-w-0 flex-1">{actionError}</span>
             <button
@@ -326,7 +355,7 @@ export function App() {
           </div>
         )}
 
-        <div className="relative min-h-0 flex-1" inert={showPausedOverlay || superseded || sessionExpired || hostMenuOpen}>
+        <div className="relative min-h-0 flex-1" inert={showPausedOverlay || superseded || sessionExpired || hostMenuOpen || rolePeekOpen}>
           {showConnectionBadge && (
             <ConnectionBadge state={connectionState} />
           )}
@@ -364,11 +393,11 @@ export function App() {
             role="dialog"
             aria-modal="true"
             aria-label="Game paused"
-            className={`safe-bottom absolute inset-0 z-40 flex flex-col justify-between gap-6 overflow-y-auto px-6 pt-12 ${privatePhase ? 'bg-sleep' : 'bg-canvas'}`}
+            className={`safe-top safe-bottom absolute inset-0 z-40 flex flex-col justify-between gap-6 overflow-y-auto px-5 pt-[clamp(2rem,7svh,3rem)] sm:px-6 ${privatePhase ? 'bg-sleep' : 'bg-canvas'}`}
           >
             <div>
               <div className="mb-6 h-[1px] w-12 bg-ochre" aria-hidden="true" />
-              <h2 className="font-display text-[48px] leading-[0.98] tracking-[-0.02em] text-bone">
+              <h2 className="font-display break-words text-[clamp(32px,10vw,48px)] leading-[0.98] tracking-[-0.02em] text-bone">
                 {snapshot.pausedByHostDisconnect ? 'Host disconnected' : 'Game paused'}
               </h2>
               <p className="mt-4 max-w-[270px] text-[15px] leading-relaxed text-stone">
@@ -431,11 +460,11 @@ export function App() {
             role="dialog"
             aria-modal="true"
             aria-label="Opened in another tab"
-            className="safe-bottom absolute inset-0 z-50 flex flex-col justify-between bg-canvas px-6 pt-20"
+            className="safe-top safe-bottom absolute inset-0 z-50 flex flex-col justify-between gap-6 overflow-y-auto bg-canvas px-5 pt-[clamp(2.5rem,9svh,5rem)] sm:px-6"
           >
             <div>
               <div className="mb-6 h-[1px] w-12 bg-bone/40" aria-hidden="true" />
-              <h2 className="font-display text-[44px] leading-[0.98] tracking-[-0.02em] text-bone">
+              <h2 className="font-display break-words text-[clamp(30px,9.5vw,44px)] leading-[0.98] tracking-[-0.02em] text-bone">
                 Continue in your other tab
               </h2>
               <p className="mt-4 max-w-[270px] text-[15px] leading-relaxed text-stone">
@@ -457,11 +486,11 @@ export function App() {
             role="dialog"
             aria-modal="true"
             aria-label="Session expired"
-            className="safe-bottom absolute inset-0 z-50 flex flex-col justify-between bg-canvas px-6 pt-20"
+            className="safe-top safe-bottom absolute inset-0 z-50 flex flex-col justify-between gap-6 overflow-y-auto bg-canvas px-5 pt-[clamp(2.5rem,9svh,5rem)] sm:px-6"
           >
             <div>
               <div className="mb-6 h-[1px] w-12 bg-vermilion" aria-hidden="true" />
-              <h2 className="font-display text-[44px] leading-[0.98] tracking-[-0.02em] text-bone">
+              <h2 className="font-display break-words text-[clamp(30px,9.5vw,44px)] leading-[0.98] tracking-[-0.02em] text-bone">
                 This room has closed
               </h2>
               <p className="mt-4 max-w-[270px] text-[15px] leading-relaxed text-stone">
@@ -486,6 +515,15 @@ export function App() {
             isPaused={snapshot.isPaused}
             players={snapshot.players}
             hostPlayerId={snapshot.me.id}
+          />
+        )}
+
+        {/* Day Hold-to-Peek Private Role & Police Log Drawer */}
+        {snapshot && isDayPhase && isAlive && !superseded && !sessionExpired && !showPausedOverlay && (
+          <RolePeekDrawer
+            open={rolePeekOpen}
+            onClose={() => setRolePeekOpen(false)}
+            snapshot={snapshot}
           />
         )}
       </main>

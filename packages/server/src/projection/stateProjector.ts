@@ -17,6 +17,7 @@ function projectConfig(config: Readonly<GameConfig>): GameConfig {
     doctorCount: config.doctorCount,
     policeCount: config.policeCount,
     gameMode: config.gameMode,
+    voteVisibility: config.voteVisibility,
     tieBreakRule: config.tieBreakRule,
     wakeBufferSec: config.wakeBufferSec,
     nightActionSec: config.nightActionSec,
@@ -54,6 +55,16 @@ function projectPublicHistoryEntry(room: Readonly<RoomState>, entry: Readonly<Pu
       tallyCopy[k] = v;
     }
     projected.voteTally = tallyCopy;
+  }
+  if (
+    entry.voteBreakdown !== undefined &&
+    (room.config.voteVisibility === 'REVEALED' || room.phase === 'GAME_OVER')
+  ) {
+    const breakdownCopy: Record<string, string[]> = {};
+    for (const [k, v] of Object.entries(entry.voteBreakdown)) {
+      breakdownCopy[k] = [...v];
+    }
+    projected.voteBreakdown = breakdownCopy;
   }
   if (entry.noEliminationReason !== undefined) {
     projected.noEliminationReason = entry.noEliminationReason;
@@ -243,6 +254,46 @@ export function projectRoomForPlayer(
     me.fellowKillerIds = fellowKillerIds;
   }
 
+  // Private Police investigation log — strictly own checks, strictly Police role
+  if (viewer.role === 'POLICE') {
+    const myInvestigations: PoliceResultDTO[] = [];
+    const seenNights = new Set<number>();
+    for (const record of room.privateNightHistory) {
+      for (const inv of record.policeInvestigations) {
+        if (inv.policeId !== viewer.id) continue;
+        const target = Object.prototype.hasOwnProperty.call(room.players, inv.targetId)
+          ? room.players[inv.targetId]
+          : undefined;
+        myInvestigations.push({
+          nightNumber: record.nightNumber,
+          targetId: inv.targetId,
+          targetName: target?.displayName ?? 'Unknown',
+          isKiller: inv.isKiller,
+        });
+        seenNights.add(record.nightNumber);
+      }
+    }
+    if (
+      room.night !== null &&
+      !seenNights.has(room.night.nightNumber) &&
+      Object.prototype.hasOwnProperty.call(room.night.policeResults, viewer.id)
+    ) {
+      const current = room.night.policeResults[viewer.id];
+      if (current) {
+        const target = Object.prototype.hasOwnProperty.call(room.players, current.targetId)
+          ? room.players[current.targetId]
+          : undefined;
+        myInvestigations.push({
+          nightNumber: room.night.nightNumber,
+          targetId: current.targetId,
+          targetName: target?.displayName ?? 'Unknown',
+          isKiller: current.isKiller,
+        });
+      }
+    }
+    me.myInvestigations = myInvestigations;
+  }
+
   let voteContext: ClientGameSnapshot['voteContext'] = null;
   if (
     room.vote !== null &&
@@ -262,6 +313,13 @@ export function projectRoomForPlayer(
           })()
         : null;
 
+    const revealedBreakdown =
+      room.vote.lastBreakdown != null && room.config.voteVisibility === 'REVEALED'
+        ? Object.fromEntries(
+            Object.entries(room.vote.lastBreakdown).map(([k, v]) => [k, [...v]]),
+          )
+        : null;
+
     voteContext = {
       round: room.vote.round,
       mode: room.vote.mode,
@@ -270,6 +328,7 @@ export function projectRoomForPlayer(
       submittedCount: Object.keys(room.vote.votes).length,
       totalLivingCount,
       revealedTally,
+      revealedBreakdown,
     };
     if (room.vote.tiedPlayerIds.length > 0) {
       voteContext.tiedPlayerIds = [...room.vote.tiedPlayerIds];

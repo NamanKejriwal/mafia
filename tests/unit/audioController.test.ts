@@ -118,7 +118,7 @@ describe('AudioController', () => {
     ]);
   });
 
-  it('preloads all 12 unique audio clip URLs', () => {
+  it('preloads all 13 unique audio clip URLs', () => {
     const preloadUrl = vi.fn();
     const controller = new AudioController({
       playClip: vi.fn(async () => {}),
@@ -129,8 +129,9 @@ describe('AudioController', () => {
 
     controller.preloadClips();
     const urls = preloadUrl.mock.calls.map((c) => c[0] as string);
-    expect(new Set(urls).size).toBe(12);
+    expect(new Set(urls).size).toBe(13);
     expect(urls).toContain('/audio/chime_soft.mp3');
+    expect(urls).toContain('/audio/player_eliminated.mp3');
     expect(urls).toContain('/audio/mafia_wins.mp3');
   });
 
@@ -156,48 +157,23 @@ describe('AudioController', () => {
     expect(played[played.length - 1]?.url).toBe('/audio/chime_soft.mp3');
   });
 
-  it('speaks PLAYER_ELIMINATED_NIGHT after soft chime and falls back cleanly on error or 4s timeout', async () => {
-    vi.useFakeTimers();
-    const { controller, played, spoken, setHangSpeech, setErrorSpeech, getCancelled } =
-      createFakeAudioDeps();
+  it('plays static player_eliminated.mp3 for PLAYER_ELIMINATED_NIGHT after soft chime without TTS', async () => {
+    const { controller, played, spoken } = createFakeAudioDeps();
     controller.setHostMode(true);
     controller.setChimeEnabled(true);
 
-    // Normal TTS
     controller.enqueueCue(
       makeCue({ seq: 1, cueId: 'PLAYER_ELIMINATED_NIGHT', playerName: 'Neha' }),
     );
+    controller.enqueueCue(makeCue({ seq: 2, cueId: 'DAWN_WAKE' }));
     await flushMicrotasks();
-    expect(played.map((p) => p.url)).toEqual(['/audio/chime_soft.mp3']);
-    expect(spoken).toEqual(['Last night, Neha was eliminated.']);
-
-    // Hung TTS guarded by 4s timeout — must not stall next cue
-    setHangSpeech(true);
-    controller.enqueueCue(
-      makeCue({ seq: 2, cueId: 'PLAYER_ELIMINATED_NIGHT', playerName: 'Kabir' }),
-    );
-    controller.enqueueCue(makeCue({ seq: 3, cueId: 'DAWN_WAKE' }));
-    await flushMicrotasks();
-    expect(spoken).toEqual([
-      'Last night, Neha was eliminated.',
-      'Last night, Kabir was eliminated.',
+    expect(played.map((p) => p.url)).toEqual([
+      '/audio/chime_soft.mp3',
+      '/audio/player_eliminated.mp3',
+      '/audio/chime_soft.mp3',
+      '/audio/dawn_wake.mp3',
     ]);
-    // Queue is still waiting on hung TTS before advancing to seq 3
-    expect(played.map((p) => p.url)).not.toContain('/audio/dawn_wake.mp3');
-
-    vi.advanceTimersByTime(4_000);
-    await flushMicrotasks();
-    expect(getCancelled()).toBe(1);
-    expect(played.map((p) => p.url)).toContain('/audio/dawn_wake.mp3');
-
-    // Erroring TTS still advances cleanly
-    setHangSpeech(false);
-    setErrorSpeech(true);
-    controller.enqueueCue(
-      makeCue({ seq: 4, cueId: 'PLAYER_ELIMINATED_NIGHT', playerName: 'Priya' }),
-    );
-    await flushMicrotasks();
-    expect(spoken[spoken.length - 1]).toBe('Last night, Priya was eliminated.');
+    expect(spoken).toEqual([]);
   });
 });
 
@@ -331,14 +307,18 @@ describe('AudioController extra paths', () => {
     expect(played).toHaveLength(0);
   });
 
-  it('falls back to fallbackText when eliminated cue has no playerName', async () => {
-    const { controller, spoken } = createFakeAudioDeps();
+  it('plays static mp3 even when eliminated cue has no playerName', async () => {
+    const { controller, played, spoken } = createFakeAudioDeps();
     controller.setHostMode(true);
     controller.enqueueCue(
       makeCue({ seq: 1, cueId: 'PLAYER_ELIMINATED_NIGHT', fallbackText: 'Someone was eliminated.' }),
     );
     await flushMicrotasks();
-    expect(spoken).toEqual(['Someone was eliminated.']);
+    expect(played.map((p) => p.url)).toEqual([
+      '/audio/chime_soft.mp3',
+      '/audio/player_eliminated.mp3',
+    ]);
+    expect(spoken).toEqual([]);
   });
 });
 

@@ -176,11 +176,11 @@ export function LandingScreen() {
       onSubmit={(e) => {
         void handleSubmit(e);
       }}
-      className="ledger-scroll flex h-full flex-col gap-6 overflow-y-auto overscroll-contain bg-canvas px-6 pt-6 [scroll-padding-block:12px] [@media(min-height:670px)]:pt-12"
+      className="ledger-scroll flex h-full flex-col gap-6 overflow-y-auto overscroll-contain bg-canvas px-4 pt-5 [scroll-padding-block:12px] sm:px-6 [@media(min-height:670px)]:pt-11"
     >
       <div>
-        <div className="animate-fade-up border-b border-hairline pb-6">
-          <h1 className="font-display text-[68px] leading-[0.88] tracking-[-0.02em] text-bone">
+        <div className="animate-fade-up border-b border-hairline pb-5 sm:pb-6">
+          <h1 className="font-display text-[clamp(44px,16vw,68px)] leading-[0.88] tracking-[-0.02em] text-bone">
             MAFIA
           </h1>
         </div>
@@ -306,7 +306,7 @@ export function LandingScreen() {
           onSubmit={(e) => {
             void handleDemoSubmit(e);
           }}
-          className="safe-bottom w-full px-5 pt-5"
+          className="safe-bottom w-full px-4 pt-4 sm:px-5 sm:pt-5"
         >
           <div className="flex items-start justify-between border-b border-hairline pb-3">
             <div>
@@ -419,7 +419,7 @@ export function LandingScreen() {
                     type="button"
                     disabled={demoLoading}
                     onClick={() => setDemoPlayers(count)}
-                    className={`min-h-[48px] rounded-panel border text-[13px] font-medium transition-colors ${
+                    className={`min-h-[48px] rounded-panel border px-2 py-2 text-center text-[13px] leading-tight font-medium transition-colors ${
                       demoPlayers === count
                         ? 'border-bone bg-bone text-canvas'
                         : 'border-edge bg-canvas text-stone'

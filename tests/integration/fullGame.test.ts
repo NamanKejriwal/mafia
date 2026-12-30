@@ -429,7 +429,7 @@ describe('Integration: full 8-player multi-match lifecycle (T5.2)', () => {
       expect(c.audioCues).toHaveLength(0);
     }
     const room = server.roomStore.get(roomCode)!;
-    expect(timers.pending.get(roomCode)?.durationMs).toBe(8_000);
+    expect(timers.pending.get(roomCode)?.durationMs).toBe(12_000);
 
     // 3. Night 1: Killer grid + chips + early unanimous lock (no early exit), Doctor self-save, Police check
     clearEventBuffers(clients);
@@ -525,30 +525,30 @@ describe('Integration: full 8-player multi-match lifecycle (T5.2)', () => {
     });
     expect(postLock).toMatchObject({ ok: false, code: 'ALREADY_SUBMITTED' });
 
-    // Confirm phase does NOT end early on unanimous lock & non-Killers got 0 grid updates
+    // Confirm phase keeps nominal deadline for sleeping players & auto-schedules 2s wind-down for Killers
     await delay(80);
     expect(room.phase).toBe('KILLER_PHASE');
     expect(room.phaseEndsAt).toBe(night1EndsAt);
-    expect(room.internalPhaseEndsAt).toBeNull();
+    expect(room.internalPhaseEndsAt).not.toBeNull();
     expect(server.timerScheduler.hasPhaseTimer(roomCode)).toBe(true);
     expect(host.audioCues.some((c) => c.cueId === 'DOCTOR_WAKE')).toBe(false);
     for (const nonKiller of [doc, pol, ...villagers]) {
       expect(nonKiller.killerGrids).toHaveLength(0);
     }
 
-    // Both Killers tap Yes -> shortens internal KILLER_PHASE timer to 5s post-confirm wind-down
+    // Unanimous killer submit already auto-confirmed & shortened internal timer to 2s wind-down
+    expect(timers.pending.get(roomCode)?.durationMs).toBe(2_000);
     expect((await emitAck(k1.socket, CLIENT_EVENTS.NIGHT_KILLER_CONFIRM, {})).ok).toBe(true);
-    expect(timers.pending.get(roomCode)?.durationMs).toBe(35_000);
     expect((await emitAck(k2.socket, CLIENT_EVENTS.NIGHT_KILLER_CONFIRM, {})).ok).toBe(true);
     await waitForCondition(
       () => k1.killerGrids.some((g) => g.allConfirmed === true),
       'all Killers confirmed final kill',
     );
-    expect(timers.pending.get(roomCode)?.durationMs).toBe(5_000);
+    expect(timers.pending.get(roomCode)?.durationMs).toBe(2_000);
     expect(room.phaseEndsAt).toBe(night1EndsAt);
     expect(room.internalPhaseEndsAt).not.toBeNull();
 
-    // Advance KILLER_PHASE -> NIGHT_SLEEP (8s, KILLERS_SLEEP) -> DOCTOR_PHASE (DOCTOR_WAKE)
+    // Advance KILLER_PHASE -> NIGHT_SLEEP (4s, KILLERS_SLEEP) -> DOCTOR_PHASE (DOCTOR_WAKE)
     clearEventBuffers(clients);
     resetRateLimits(server, clients);
     timers.triggerPhaseExpiry(roomCode);
@@ -557,7 +557,7 @@ describe('Integration: full 8-player multi-match lifecycle (T5.2)', () => {
     );
     expect(room.night!.killerSelections).toEqual({});
     expect(room.night!.killerLockedTargetId).toBeNull();
-    expect(timers.pending.get(roomCode)?.durationMs).toBe(8_000);
+    expect(timers.pending.get(roomCode)?.durationMs).toBe(4_000);
     timers.triggerPhaseExpiry(roomCode);
     await Promise.all(
       clients.map((c) => waitForSnapshot(c, (s) => s.phase === 'DOCTOR_PHASE', 'DOCTOR_PHASE')),
@@ -864,7 +864,7 @@ describe('Integration: full 8-player multi-match lifecycle (T5.2)', () => {
     expect(host.lastSnapshot!.gameOver).toBeNull();
     expect(clients.every((c) => c.lastSnapshot!.me.isAlive && c.lastSnapshot!.me.role === null)).toBe(true);
 
-    expect(host.lastSnapshot!.players.every((p) => p.isHost ? p.lobbyReady === undefined : p.lobbyReady === false)).toBe(true);
+    expect(host.lastSnapshot!.players.every((p) => p.isHost ? p.lobbyReady === undefined : p.lobbyReady === true)).toBe(true);
     // Start Match 2 and verify clean Night 1 Killer channel isolation
     for (const socket of clients.filter((c) => c !== host).map((c) => c.socket)) {
       expect((await emitAck(socket, CLIENT_EVENTS.ROOM_READY, { ready: true })).ok).toBe(true);

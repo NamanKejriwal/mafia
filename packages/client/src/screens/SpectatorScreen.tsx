@@ -51,7 +51,7 @@ export function SpectatorScreen({ snapshot, elimination, onOpenHostMenu, childre
         <span className="flex items-center gap-2"><Eye size={16} aria-hidden="true" /> Spectator</span>
         {host}
       </header>
-      <section className="animate-fade-up my-auto shrink-0 px-6 py-7 text-center">
+      <section className="animate-fade-up my-auto shrink-0 px-4 py-7 text-center sm:px-6">
         <div style={{ color }}>
           <Emblem kind={emblem} />
           <p className="mt-5 text-xs font-semibold uppercase tracking-[0.16em]">
@@ -68,8 +68,8 @@ export function SpectatorScreen({ snapshot, elimination, onOpenHostMenu, childre
         </p>
         <p className="mx-auto mt-3 max-w-[260px] text-sm text-stone">The final results will open for everyone.</p>
       </section>
-      <footer className="safe-bottom shrink-0 px-5">
-        <div aria-live="polite" className="mb-5 flex justify-between border-y border-hairline py-4 text-sm">
+      <footer className="safe-bottom shrink-0 px-4 sm:px-5">
+        <div aria-live="polite" className="mb-5 flex flex-wrap justify-between gap-x-3 gap-y-1 border-y border-hairline py-4 text-sm">
           <span>Round {snapshot.roundNumber} · {phase}</span>
           <span className="text-stone">{alive} of {snapshot.players.length} alive</span>
         </div>

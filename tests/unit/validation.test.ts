@@ -60,13 +60,13 @@ describe('validateGameConfig', () => {
   });
 
   it('validates timer bounds accurately', () => {
-    expect(validateGameConfig(6, { ...DEFAULT_GAME_CONFIG, wakeBufferSec: 2 }).valid).toBe(false);
-    expect(validateGameConfig(6, { ...DEFAULT_GAME_CONFIG, wakeBufferSec: 3 }).valid).toBe(true);
+    expect(validateGameConfig(6, { ...DEFAULT_GAME_CONFIG, wakeBufferSec: 1 }).valid).toBe(false);
+    expect(validateGameConfig(6, { ...DEFAULT_GAME_CONFIG, wakeBufferSec: 2 }).valid).toBe(true);
     expect(validateGameConfig(6, { ...DEFAULT_GAME_CONFIG, wakeBufferSec: 15 }).valid).toBe(true);
     expect(validateGameConfig(6, { ...DEFAULT_GAME_CONFIG, wakeBufferSec: 16 }).valid).toBe(false);
 
-    expect(validateGameConfig(6, { ...DEFAULT_GAME_CONFIG, nightActionSec: 14 }).valid).toBe(false);
-    expect(validateGameConfig(6, { ...DEFAULT_GAME_CONFIG, nightActionSec: 15 }).valid).toBe(true);
+    expect(validateGameConfig(6, { ...DEFAULT_GAME_CONFIG, nightActionSec: 11 }).valid).toBe(false);
+    expect(validateGameConfig(6, { ...DEFAULT_GAME_CONFIG, nightActionSec: 12 }).valid).toBe(true);
     expect(validateGameConfig(6, { ...DEFAULT_GAME_CONFIG, nightActionSec: 90 }).valid).toBe(true);
     expect(validateGameConfig(6, { ...DEFAULT_GAME_CONFIG, nightActionSec: 91 }).valid).toBe(false);
 
@@ -163,7 +163,7 @@ describe('Zod payload schemas', () => {
       gameMode: 'MASKED',
     });
     expect(gameConfigPatchSchema.safeParse({ maxPlayers: 50 }).success).toBe(false);
-    expect(gameConfigPatchSchema.safeParse({ wakeBufferSec: 2 }).success).toBe(false);
+    expect(gameConfigPatchSchema.safeParse({ wakeBufferSec: 1 }).success).toBe(false);
     expect(gameConfigPatchSchema.safeParse({ unknownField: 1 }).success).toBe(false);
   });
 

@@ -522,6 +522,17 @@ export function buildDemoStorePayload(
           isAlive: !controls.discussionSpectator,
           role: controls.viewerRole,
           team: controls.viewerRole === 'KILLER' ? 'MAFIA' : 'CITY',
+          ...(controls.viewerRole === 'KILLER'
+            ? { fellowKillerIds: controls.soloKiller ? [] : ['p2'] }
+            : {}),
+          ...(controls.viewerRole === 'POLICE'
+            ? {
+                myInvestigations: [
+                  { nightNumber: 1, targetId: 'p2', targetName: 'Rahul', isKiller: true },
+                  { nightNumber: 2, targetId: 'p6', targetName: 'Sam', isKiller: false },
+                ],
+              }
+            : {}),
           hasSubmittedCurrentAction: false,
         },
       });
@@ -580,6 +591,11 @@ export function buildDemoStorePayload(
           submittedCount: 7,
           totalLivingCount: 7,
           revealedTally: { p2: 3, p4: 3, SKIP: 1 },
+          revealedBreakdown: {
+            p2: ['p1', 'p3', 'p5'],
+            p4: ['p2', 'p6', 'p7'],
+            SKIP: ['p8'],
+          },
           tiedPlayerIds: ['p2', 'p4'],
         },
       });
@@ -599,6 +615,11 @@ export function buildDemoStorePayload(
               eliminatedPlayerName: 'Rahul',
               revealedRole: 'KILLER',
               voteTally: { p2: 5, p4: 1, SKIP: 1 },
+              voteBreakdown: {
+                p2: ['p1', 'p3', 'p4', 'p5', 'p6'],
+                p4: ['p2'],
+                SKIP: ['p7'],
+              },
             }
           : variant === 'hidden' || variant === 'masked'
             ? {
@@ -608,6 +629,11 @@ export function buildDemoStorePayload(
                 eliminatedPlayerId: 'p4',
                 eliminatedPlayerName: 'Kabir',
                 voteTally: { p4: 4, p2: 2, SKIP: 1 },
+                voteBreakdown: {
+                  p4: ['p1', 'p2', 'p5', 'p6'],
+                  p2: ['p3', 'p4'],
+                  SKIP: ['p7'],
+                },
               }
             : variant === 'skip'
               ? {
@@ -618,6 +644,11 @@ export function buildDemoStorePayload(
                   eliminatedPlayerName: null,
                   noEliminationReason: 'SKIP',
                   voteTally: { SKIP: 4, p2: 2, p4: 1 },
+                  voteBreakdown: {
+                    SKIP: ['p1', 'p5', 'p6', 'p7'],
+                    p2: ['p3', 'p4'],
+                    p4: ['p2'],
+                  },
                 }
               : variant === 'double_tie'
                 ? {
@@ -628,6 +659,10 @@ export function buildDemoStorePayload(
                     eliminatedPlayerName: null,
                     noEliminationReason: 'DOUBLE_TIE',
                     voteTally: { p2: 3, p4: 3 },
+                    voteBreakdown: {
+                      p2: ['p1', 'p3', 'p5'],
+                      p4: ['p2', 'p6', 'p7'],
+                    },
                   }
                 : {
                     kind: 'DAY_VOTE',

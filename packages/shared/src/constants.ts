@@ -14,8 +14,8 @@ export const CONFIG_BOUNDS = {
   killerCount: { min: 1, max: 9 },
   doctorCount: { min: 0, max: 10 },
   policeCount: { min: 0, max: 10 },
-  wakeBufferSec: { min: 3, max: 15 },
-  nightActionSec: { min: 15, max: 90 },
+  wakeBufferSec: { min: 2, max: 15 },
+  nightActionSec: { min: 12, max: 90 },
   discussionSec: { min: 30, max: 600 },
   votingSec: { min: 15, max: 180 },
 } as const;
@@ -25,9 +25,10 @@ export const DEFAULT_GAME_CONFIG: Readonly<GameConfig> = {
   doctorCount: 1,
   policeCount: 0,
   gameMode: 'CLASSIC',
+  voteVisibility: 'REVEALED',
   tieBreakRule: 'RUNOFF',
-  wakeBufferSec: 5,
-  nightActionSec: 30,
+  wakeBufferSec: 3,
+  nightActionSec: 20,
   discussionSec: 180,
   votingSec: 60,
   maxPlayers: MAX_PLAYERS,
@@ -37,7 +38,7 @@ export const ROLE_PRESETS: Readonly<Record<number, RolePreset>> = {
   4: { killerCount: 1, doctorCount: 1, policeCount: 0 },
   5: { killerCount: 1, doctorCount: 1, policeCount: 1 },
   6: { killerCount: 1, doctorCount: 1, policeCount: 1 },
-  7: { killerCount: 2, doctorCount: 1, policeCount: 1 },
+  7: { killerCount: 1, doctorCount: 1, policeCount: 1 },
   8: { killerCount: 2, doctorCount: 1, policeCount: 1 },
   9: { killerCount: 2, doctorCount: 1, policeCount: 1 },
   10: { killerCount: 2, doctorCount: 1, policeCount: 1 },
@@ -63,7 +64,7 @@ export const AUDIO_CLIP_MAP: Readonly<Record<AudioCueId, string>> = {
   POLICE_WAKE: '/audio/police_wake.mp3',
   POLICE_SLEEP: '/audio/police_sleep.mp3',
   DAWN_WAKE: '/audio/dawn_wake.mp3',
-  PLAYER_ELIMINATED_NIGHT: '/audio/chime_soft.mp3',
+  PLAYER_ELIMINATED_NIGHT: '/audio/player_eliminated.mp3',
   NOBODY_DIED: '/audio/nobody_died.mp3',
   CITY_WINS: '/audio/city_wins.mp3',
   MAFIA_WINS: '/audio/mafia_wins.mp3',
@@ -77,11 +78,12 @@ export const WS_MAX_BUFFER_BYTES = 16_384;
 export const DAY_ANNOUNCEMENT_MS = 10_000;
 export const VOTE_RESOLUTION_MS = 10_000;
 export const VOTE_TIE_DEFENSE_MS = 90_000;
-export const NIGHT_START_MS = 8_000;
-export const NIGHT_SLEEP_MS = 8_000;
-export const KILLER_POST_CONFIRM_MS = 5_000;
-export const DOCTOR_POST_CONFIRM_MS = 5_000;
-export const POLICE_POST_CONFIRM_MS = 8_000;
+export const NIGHT_1_START_MS = 12_000;
+export const NIGHT_START_MS = 6_500;
+export const NIGHT_SLEEP_MS = 4_000;
+export const KILLER_POST_CONFIRM_MS = 2_000;
+export const DOCTOR_POST_CONFIRM_MS = 2_000;
+export const POLICE_POST_CONFIRM_MS = 4_000;
 export const PROGRESS_COALESCE_MS = 120;
 export const SOCKET_PING_INTERVAL_MS = 10_000;
 export const SOCKET_PING_TIMEOUT_MS = 20_000;

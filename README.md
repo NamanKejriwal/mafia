@@ -36,6 +36,42 @@ npm run dev
 | `npm test` | Run the Vitest unit and integration suite |
 | `npm run test:coverage` | Run tests with V8 coverage reporting |
 
+## Hosting for Game Night (HTTPS)
+
+Phone features like **Screen Wake Lock** (keeping phones awake during night), **Clipboard Copy**, and **PWA install** require **HTTPS**. Over plain local Wi-Fi (`http://192.168.x.x`), browsers silently disable them.
+
+> **Important:** Room state lives in memory — always run **strictly 1 server instance**.
+
+### Option 1: Cloud HTTPS (Recommended — Permanent Link)
+
+Deploy the included [`Dockerfile`](Dockerfile) to any single-instance container host:
+
+- **Fly.io** (uses [`fly.toml`](fly.toml)):
+  ```bash
+  fly launch --copy-config --no-deploy
+  fly deploy
+  ```
+  *(Set `primary_region` in `fly.toml` to the region nearest your group; `bom` is Mumbai. Keep `min_machines_running = 0` so it sleeps between game nights.)*
+- **Render** (uses [`render.yaml`](render.yaml)):
+  Connect this repo in Render as a **Blueprint** — it deploys 1 Docker instance with `/health` checks and HTTPS automatically.
+- **Railway:**
+  Connect this repo, set **Replicas = 1**, expose port `3000`, and generate a public HTTPS domain.
+
+### Option 2: Zero-Account Laptop Hosting (`cloudflared`)
+
+When friends are over and you just want an instant HTTPS link from your laptop:
+
+```bash
+# Terminal 1: build and run the production server
+npm run build && npm start
+
+# Terminal 2: open a temporary HTTPS tunnel
+brew install cloudflared   # macOS (one-time)
+cloudflared tunnel --url http://localhost:3000
+```
+
+Share the printed `https://*.trycloudflare.com` URL (or let friends scan the **Lobby QR code**). Everyone can join on Wi-Fi or mobile data with full Wake Lock support.
+
 ## Docker
 
 ```bash

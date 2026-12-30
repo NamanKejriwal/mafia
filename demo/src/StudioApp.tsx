@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
+  PanelLeftClose,
+  PanelLeftOpen,
   RotateCcw,
   Trash2,
 } from 'lucide-react';
@@ -111,6 +113,7 @@ function Toggle({
 export function StudioApp() {
   const [controls, setControls] = useState<DemoControls>(DEFAULT_DEMO_CONTROLS);
   const [viewportId, setViewportId] = useState<(typeof VIEWPORTS)[number]['id']>('iphone');
+  const [sidebarOpen, setSidebarOpen] = useState(true);
   const [events, setEvents] = useState<DemoEventEntry[]>([]);
   const [resetKey, setResetKey] = useState(0);
   const iframeRef = useRef<HTMLIFrameElement>(null);
@@ -180,8 +183,9 @@ export function StudioApp() {
 
   return (
     <div className="flex min-h-dvh flex-col bg-[#0c0c0b] text-bone lg:flex-row">
-      {/* Sidebar */}
-      <aside className="ledger-scroll flex w-full shrink-0 flex-col gap-5 border-b border-hairline bg-canvas p-4 lg:h-dvh lg:w-[340px] lg:overflow-y-auto lg:border-r lg:border-b-0">
+      {/* Sidebar (collapsible for centered preview) */}
+      {sidebarOpen && (
+      <aside className="ledger-scroll flex w-full shrink-0 flex-col gap-5 border-b border-hairline bg-canvas p-4 lg:h-dvh lg:w-[290px] lg:overflow-y-auto lg:border-r lg:border-b-0">
         <div className="flex items-center justify-between border-b border-hairline pb-3">
           <div>
             <h1 className="font-display text-[26px] leading-none text-bone">MAFIA</h1>
@@ -524,10 +528,19 @@ export function StudioApp() {
           </div>
         </section>
       </aside>
+      )}
 
-      {/* Main Stage */}
-      <main className="flex min-w-0 flex-1 flex-col items-center justify-start gap-4 p-4 lg:h-dvh lg:justify-center lg:overflow-auto lg:p-8">
+      {/* Main Stage — always centered */}
+      <main className="flex min-h-dvh min-w-0 flex-1 flex-col items-center justify-center gap-3 p-4 lg:h-dvh lg:overflow-auto lg:p-6">
         <div className="flex flex-wrap items-center justify-center gap-2">
+          <button
+            type="button"
+            onClick={() => setSidebarOpen((v) => !v)}
+            className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-[6px] border border-edge bg-surface px-3 text-[12px] font-medium text-bone hover:bg-hover"
+          >
+            {sidebarOpen ? <PanelLeftClose className="h-3.5 w-3.5" /> : <PanelLeftOpen className="h-3.5 w-3.5" />}
+            {sidebarOpen ? 'Hide controls' : 'Controls'}
+          </button>
           {VIEWPORTS.map((vp) => (
             <button
               key={vp.id}

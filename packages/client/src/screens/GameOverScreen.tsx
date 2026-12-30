@@ -130,7 +130,7 @@ export function GameOverScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: GameOv
             {gameOver.players.map((p) => (
               <div
                 key={p.id}
-                className="grid min-h-[46px] grid-cols-[1fr_auto_auto] items-center gap-4 px-5 text-[14px]"
+                className="grid min-h-[46px] grid-cols-[1fr_auto_auto] items-center gap-2.5 px-4 text-[14px] sm:gap-4 sm:px-5"
               >
                 <span className="truncate font-medium text-bone">{p.displayName}</span>
                 <span
@@ -141,7 +141,7 @@ export function GameOverScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: GameOv
                   {p.role.toLowerCase()}
                 </span>
                 <span
-                  className={`w-[72px] text-right text-[12px] ${
+                  className={`min-w-[56px] text-right text-[12px] sm:w-[72px] ${
                     p.isAlive ? 'text-success-ink' : 'text-dim'
                   }`}
                 >
@@ -234,7 +234,7 @@ export function GameOverScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: GameOv
         </p>
       </div>
 
-      <div className="safe-bottom border-t border-hairline bg-canvas px-5 pt-3">
+      <div className="safe-bottom border-t border-hairline bg-canvas px-4 pt-3 sm:px-5">
         {error && (
           <p
             role="alert"

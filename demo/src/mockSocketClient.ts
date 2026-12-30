@@ -5,7 +5,9 @@ import {
   KILLER_POST_CONFIRM_MS,
   POLICE_POST_CONFIRM_MS,
   VOTE_RESOLUTION_MS,
+  getSuggestedPreset,
   type AckResponse,
+  type AudioCueId,
   type ClientGameSnapshot,
   type ClientToServerEvents,
   type ErrorCode,
@@ -19,6 +21,7 @@ import {
   type TargetIdPayload,
   type VoteConfirmPayload,
 } from '@mafia/shared';
+import { audioController } from '../../packages/client/src/audio/audioController.js';
 import {
   clearSession,
   loadSession,
@@ -47,7 +50,165 @@ type EventPayload<E extends keyof ClientToServerEvents> = Parameters<ClientToSer
 
 let simulateNetworkError = false;
 let eventSeq = 0;
+let audioSeq = 0;
+let nightTimers: number[] = [];
 let eventLogger: ((entry: DemoEventEntry) => void) | null = null;
+
+function clearNightTimers(): void {
+  for (const id of nightTimers) {
+    window.clearTimeout(id);
+  }
+  nightTimers = [];
+}
+
+function scheduleNight(ms: number, fn: () => void): void {
+  const id = window.setTimeout(() => {
+    nightTimers = nightTimers.filter((t) => t !== id);
+    fn();
+  }, ms);
+  nightTimers.push(id);
+}
+
+function playDemoCue(cueId: AudioCueId, playerName?: string): void {
+  const store = useGameStore.getState();
+  if (store.snapshot?.me.isHost !== true) return;
+  audioController.setHostMode(true);
+  audioSeq += 1;
+  audioController.enqueueCue({
+    seq: audioSeq,
+    cueId,
+    fallbackText: playerName ? `Last night, ${playerName} was eliminated.` : cueId,
+    ...(playerName !== undefined ? { playerName } : {}),
+    phaseVersion: store.snapshot.phaseVersion,
+    timestamp: Date.now(),
+  });
+}
+
+function runMockNightSequenceAfterKill(victimId: string): void {
+  clearNightTimers();
+  const store = useGameStore.getState();
+  const snap0 = store.snapshot;
+  if (!snap0) return;
+  const victim = snap0.players.find((p) => p.id === victimId);
+  const now0 = Date.now();
+
+  // Brief post-lock sleep beat -> KILLERS_SLEEP
+  scheduleNight(1_200, () => {
+    const s = useGameStore.getState().snapshot;
+    if (!s) return;
+    useGameStore.getState().setSnapshot({
+      ...s,
+      phase: 'NIGHT_SLEEP',
+      phaseVersion: s.phaseVersion + 1,
+      phaseEndsAt: Date.now() + 3_000,
+    });
+    playDemoCue('KILLERS_SLEEP');
+
+    // -> DOCTOR_PHASE
+    scheduleNight(3_000, () => {
+      const s2 = useGameStore.getState().snapshot;
+      if (!s2) return;
+      useGameStore.getState().setSnapshot({
+        ...s2,
+        phase: 'DOCTOR_PHASE',
+        phaseVersion: s2.phaseVersion + 1,
+        wakeBufferEndsAt: null,
+        phaseEndsAt: Date.now() + 3_500,
+      });
+      playDemoCue('DOCTOR_WAKE');
+
+      // -> NIGHT_SLEEP (DOCTOR_SLEEP)
+      scheduleNight(3_500, () => {
+        const s3 = useGameStore.getState().snapshot;
+        if (!s3) return;
+        useGameStore.getState().setSnapshot({
+          ...s3,
+          phase: 'NIGHT_SLEEP',
+          phaseVersion: s3.phaseVersion + 1,
+          phaseEndsAt: Date.now() + 2_500,
+        });
+        playDemoCue('DOCTOR_SLEEP');
+
+        // -> POLICE_PHASE
+        scheduleNight(2_500, () => {
+          const s4 = useGameStore.getState().snapshot;
+          if (!s4) return;
+          useGameStore.getState().setSnapshot({
+            ...s4,
+            phase: 'POLICE_PHASE',
+            phaseVersion: s4.phaseVersion + 1,
+            wakeBufferEndsAt: null,
+            phaseEndsAt: Date.now() + 3_500,
+          });
+          playDemoCue('POLICE_WAKE');
+
+          // -> NIGHT_SLEEP (POLICE_SLEEP)
+          scheduleNight(3_500, () => {
+            const s5 = useGameStore.getState().snapshot;
+            if (!s5) return;
+            useGameStore.getState().setSnapshot({
+              ...s5,
+              phase: 'NIGHT_SLEEP',
+              phaseVersion: s5.phaseVersion + 1,
+              phaseEndsAt: Date.now() + 2_500,
+            });
+            playDemoCue('POLICE_SLEEP');
+
+            // -> DAY_ANNOUNCEMENT (DAWN_WAKE + victim cue)
+            scheduleNight(2_500, () => {
+              const s6 = useGameStore.getState().snapshot;
+              if (!s6) return;
+              const nextPlayers = s6.players.map((p) =>
+                p.id === victimId ? { ...p, isAlive: false } : p,
+              );
+              const nextHistory = [
+                ...s6.publicHistory,
+                {
+                  kind: 'NIGHT_OUTCOME' as const,
+                  number: s6.roundNumber || 1,
+                  eliminatedPlayerId: victim?.id ?? null,
+                  eliminatedPlayerName: victim?.displayName ?? null,
+                },
+              ];
+              useGameStore.getState().setSnapshot({
+                ...s6,
+                phase: 'DAY_ANNOUNCEMENT',
+                phaseVersion: s6.phaseVersion + 1,
+                phaseEndsAt: Date.now() + 8_000,
+                players: nextPlayers,
+                publicHistory: nextHistory,
+                me: {
+                  ...s6.me,
+                  isAlive: s6.me.id === victimId ? false : s6.me.isAlive,
+                  hasSubmittedCurrentAction: false,
+                },
+              });
+              playDemoCue('DAWN_WAKE');
+              if (victim) {
+                playDemoCue('PLAYER_ELIMINATED_NIGHT', victim.displayName);
+              } else {
+                playDemoCue('NOBODY_DIED');
+              }
+
+              // -> DISCUSSION
+              scheduleNight(8_000, () => {
+                const s7 = useGameStore.getState().snapshot;
+                if (!s7 || s7.phase !== 'DAY_ANNOUNCEMENT') return;
+                useGameStore.getState().setSnapshot({
+                  ...s7,
+                  phase: 'DISCUSSION',
+                  phaseVersion: s7.phaseVersion + 1,
+                  phaseEndsAt: Date.now() + s7.config.discussionSec * 1000,
+                });
+              });
+            });
+          });
+        });
+      });
+    });
+  });
+  void now0;
+}
 
 export function setSimulateNetworkError(enabled: boolean): void {
   simulateNetworkError = enabled;
@@ -142,7 +303,7 @@ function makeLobbySnapshot(displayName: string, roomCode: string, isHost: boolea
     phaseStartedAt: null,
     wakeBufferEndsAt: null,
     phaseEndsAt: null,
-    config: { ...DEFAULT_GAME_CONFIG, killerCount: 2, doctorCount: 1, policeCount: 1 },
+    config: { ...DEFAULT_GAME_CONFIG, ...getSuggestedPreset(6) },
     players: [
       { id: 'p1', displayName, isHost, isAlive: true, isConnected: true, lobbyReady: true },
       { id: 'p2', displayName: 'Rahul', isHost: !isHost, isAlive: true, isConnected: true, lobbyReady: true },
@@ -237,6 +398,7 @@ export async function emitAck<E extends keyof ClientToServerEvents>(
       if (patch.doctorCount !== undefined) nextConfig.doctorCount = patch.doctorCount;
       if (patch.policeCount !== undefined) nextConfig.policeCount = patch.policeCount;
       if (patch.gameMode !== undefined) nextConfig.gameMode = patch.gameMode;
+      if (patch.voteVisibility !== undefined) nextConfig.voteVisibility = patch.voteVisibility;
       if (patch.tieBreakRule !== undefined) nextConfig.tieBreakRule = patch.tieBreakRule;
       if (patch.wakeBufferSec !== undefined) nextConfig.wakeBufferSec = patch.wakeBufferSec;
       if (patch.nightActionSec !== undefined) nextConfig.nightActionSec = patch.nightActionSec;
@@ -250,6 +412,10 @@ export async function emitAck<E extends keyof ClientToServerEvents>(
         players: snap.players.filter((p) => p.id !== targetPlayerId),
       });
     } else if (event === CLIENT_EVENTS.ROOM_START) {
+      clearNightTimers();
+      audioSeq = 0;
+      audioController.resetSeq();
+      const fellowIds = snap.config.killerCount > 1 ? ['p2'] : [];
       store.setSnapshot({
         ...snap,
         phase: 'ROLE_REVEAL',
@@ -260,16 +426,50 @@ export async function emitAck<E extends keyof ClientToServerEvents>(
           ...snap.me,
           role: 'KILLER',
           team: 'MAFIA',
-          fellowKillerIds: ['p2'],
+          fellowKillerIds: fellowIds,
           hasSubmittedCurrentAction: false,
         },
       });
     } else if (event === CLIENT_EVENTS.ROLE_ACK) {
-      store.setSnapshot({
+      const nextPlayers = snap.players.map((p) => (p.id === snap.me.id ? { ...p, roleAcked: true } : p));
+      const updated = {
         ...snap,
-        players: snap.players.map((p) => (p.id === snap.me.id ? { ...p, roleAcked: true } : p)),
+        players: nextPlayers,
         me: { ...snap.me, hasSubmittedCurrentAction: true },
-      });
+      };
+      store.setSnapshot(updated);
+      // Simulate real server auto-advance into Night 1 + Godfather audio cues
+      if (nextPlayers.every((p) => !p.isAlive || p.roleAcked)) {
+        clearNightTimers();
+        scheduleNight(900, () => {
+          const cur = useGameStore.getState().snapshot;
+          if (!cur || cur.phase !== 'ROLE_REVEAL') return;
+          const t = Date.now();
+          useGameStore.getState().setSnapshot({
+            ...cur,
+            phase: 'NIGHT_START',
+            phaseVersion: cur.phaseVersion + 1,
+            phaseStartedAt: t,
+            phaseEndsAt: t + 5_800,
+          });
+          playDemoCue('NIGHT_FALL');
+          scheduleNight(5_800, () => {
+            const cur2 = useGameStore.getState().snapshot;
+            if (!cur2 || cur2.phase !== 'NIGHT_START') return;
+            const t2 = Date.now();
+            useGameStore.getState().setSnapshot({
+              ...cur2,
+              phase: cur2.me.role === 'KILLER' ? 'KILLER_PHASE' : 'NIGHT_SLEEP',
+              phaseVersion: cur2.phaseVersion + 1,
+              phaseStartedAt: t2,
+              wakeBufferEndsAt: cur2.me.role === 'KILLER' ? t2 + 2_500 : null,
+              phaseEndsAt: t2 + 23_000,
+              me: { ...cur2.me, hasSubmittedCurrentAction: false },
+            });
+            playDemoCue('KILLERS_WAKE');
+          });
+        });
+      }
     } else if (event === CLIENT_EVENTS.NIGHT_KILLER_SELECT) {
       const sel = payload as KillerSelectPayload;
       const existing = store.killerGrid ?? {
@@ -284,7 +484,7 @@ export async function emitAck<E extends keyof ClientToServerEvents>(
         ...existing.selections,
         [snap.me.id]: {
           targetId: sel.targetId,
-          signal: sel.signal ?? null,
+          signal: null,
           submitted: sel.submit === true,
         },
       };
@@ -298,11 +498,38 @@ export async function emitAck<E extends keyof ClientToServerEvents>(
         selections: nextSelections,
         isLocked: everyoneLocked,
         lockedTargetId: everyoneLocked ? sel.targetId : null,
+        confirmedIds: everyoneLocked ? [snap.me.id, ...fellowIds] : [],
+        allConfirmed: everyoneLocked,
       });
       if (everyoneLocked) {
         store.setSnapshot({
           ...snap,
           me: { ...snap.me, hasSubmittedCurrentAction: true },
+        });
+        runMockNightSequenceAfterKill(sel.targetId);
+      } else if (sel.submit === true && fellowIds.length > 0) {
+        // Mock teammate agrees after 650ms so Killer voting never gets stuck in the testbench
+        scheduleNight(650, () => {
+          const curSnap = useGameStore.getState().snapshot;
+          const curGrid = useGameStore.getState().killerGrid;
+          if (!curSnap || !curGrid || curSnap.phase !== 'KILLER_PHASE' || curGrid.isLocked) return;
+          const partnerSelections = { ...curGrid.selections };
+          for (const fid of fellowIds) {
+            partnerSelections[fid] = { targetId: sel.targetId, signal: null, submitted: true };
+          }
+          useGameStore.getState().setKillerGrid({
+            ...curGrid,
+            selections: partnerSelections,
+            isLocked: true,
+            lockedTargetId: sel.targetId,
+            confirmedIds: [curSnap.me.id, ...fellowIds],
+            allConfirmed: true,
+          });
+          useGameStore.getState().setSnapshot({
+            ...curSnap,
+            me: { ...curSnap.me, hasSubmittedCurrentAction: true },
+          });
+          runMockNightSequenceAfterKill(sel.targetId);
         });
       }
     } else if (event === CLIENT_EVENTS.NIGHT_KILLER_CONFIRM) {

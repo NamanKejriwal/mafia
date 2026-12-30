@@ -58,7 +58,8 @@ export function deriveAppShellState({
       snapshot.phase === 'NIGHT_RESOLUTION' ||
       (snapshot.phase === 'KILLER_PHASE' &&
         (!(snapshot.me.isAlive && snapshot.me.role === 'KILLER') ||
-          Boolean(killerGrid?.confirmedIds?.includes(snapshot.me.id)) ||
+          Boolean(killerGrid?.isLocked) ||
+          snapshot.me.hasSubmittedCurrentAction ||
           Boolean(killerGrid?.allConfirmed))) ||
       (snapshot.phase === 'DOCTOR_PHASE' &&
         (!(snapshot.me.isAlive && snapshot.me.role === 'DOCTOR') ||
