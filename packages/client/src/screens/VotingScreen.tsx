@@ -227,13 +227,18 @@ export function VotingScreen({
 
   return (
     <div ref={scopeRef} className="flex h-full flex-col bg-canvas">
+      <TimeBar
+        secondsLeft={secondsLeft}
+        totalSeconds={config.votingSec}
+        accent={mode === 'INITIAL' ? 'bone' : 'ochre'}
+      />
       <div className="flex items-center justify-between gap-2 px-4 py-2.5 sm:px-5">
         <div className="min-w-0 flex-1 pr-2">
           <h2 className="font-display text-[clamp(24px,7.5vw,32px)] leading-none tracking-[-0.02em] text-bone">
             {phase === 'VOTE_TIE_ROUND' ? 'Revote' : 'Vote'}
           </h2>
           <p className="mt-1 truncate font-mono tabular-nums text-[12px] text-stone">
-            Round {voteRound} · {submittedCount}/{totalLivingCount} cast
+            {submittedCount}/{totalLivingCount} cast · {headerTitle}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -267,6 +272,7 @@ export function VotingScreen({
             totalSeconds={config.votingSec}
             phaseLabel={`Day ${roundNumber}`}
             isPaused={isPaused}
+            urgentThresholdSec={10}
           />
         </section>
         {mode !== 'INITIAL' && (() => {

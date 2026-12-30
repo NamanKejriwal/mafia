@@ -21,15 +21,24 @@ interface CountdownDialProps {
   totalSeconds: number;
   phaseLabel: string;
   isPaused: boolean;
+  urgentThresholdSec?: number;
+  stealth?: boolean;
 }
 
-export function CountdownDial({ secondsLeft, totalSeconds, phaseLabel, isPaused }: CountdownDialProps) {
+export function CountdownDial({
+  secondsLeft,
+  totalSeconds,
+  phaseLabel,
+  isPaused,
+  urgentThresholdSec = 15,
+  stealth = false,
+}: CountdownDialProps) {
   const scopeRef = useRef<HTMLDivElement>(null);
-  const isFinalStretch = secondsLeft <= 15;
+  const isFinalStretch = secondsLeft <= urgentThresholdSec;
   const fraction = totalSeconds > 0 ? Math.max(0, Math.min(1, secondsLeft / totalSeconds)) : 0;
   const strokeDashoffset = DIAL_CIRCUMFERENCE * (1 - fraction);
 
-  // Subtle heartbeat pulse on the dial during the final 15 seconds
+  // Subtle heartbeat pulse on the dial during the final stretch
   useGSAP(
     () => {
       if (!isFinalStretch || isPaused || prefersReducedMotion()) return;
@@ -57,14 +66,16 @@ export function CountdownDial({ secondsLeft, totalSeconds, phaseLabel, isPaused 
 
   return (
     <div ref={scopeRef} className="dial-wrap relative flex h-[clamp(176px,46vw,228px)] w-[clamp(176px,46vw,228px)] items-center justify-center">
-      <div
-        aria-hidden="true"
-        className={`pointer-events-none absolute inset-4 rounded-full transition-colors duration-300 ${
-          isFinalStretch
-            ? 'bg-vermilion/12 shadow-[0_0_50px_-10px_rgba(180,68,58,0.5)]'
-            : 'bg-ochre/[0.04] shadow-[0_0_50px_-14px_rgba(234,210,167,0.3)]'
-        }`}
-      />
+      {!stealth && (
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none absolute inset-4 rounded-full transition-colors duration-300 ${
+            isFinalStretch
+              ? 'bg-vermilion/12 shadow-[0_0_50px_-10px_rgba(180,68,58,0.5)]'
+              : 'bg-ochre/[0.04] shadow-[0_0_50px_-14px_rgba(234,210,167,0.3)]'
+          }`}
+        />
+      )}
 
       <svg
         aria-hidden="true"
@@ -75,6 +86,13 @@ export function CountdownDial({ secondsLeft, totalSeconds, phaseLabel, isPaused 
         {Array.from({ length: TICK_COUNT }, (_, i) => {
           const angle = (i / TICK_COUNT) * 360;
           const isMajor = i % 5 === 0;
+          const stroke = stealth
+            ? isMajor
+              ? 'rgba(164,156,142,0.22)'
+              : 'rgba(164,156,142,0.12)'
+            : isMajor
+              ? 'rgba(234,210,167,0.45)'
+              : 'rgba(164,156,142,0.2)';
           return (
             <line
               key={i}
@@ -82,7 +100,7 @@ export function CountdownDial({ secondsLeft, totalSeconds, phaseLabel, isPaused 
               y1={isMajor ? '4' : '7'}
               x2="114"
               y2="11"
-              stroke={isMajor ? 'rgba(234,210,167,0.45)' : 'rgba(164,156,142,0.2)'}
+              stroke={stroke}
               strokeWidth={isMajor ? '1.6' : '1'}
               transform={`rotate(${angle} 114 114)`}
             />
@@ -95,7 +113,7 @@ export function CountdownDial({ secondsLeft, totalSeconds, phaseLabel, isPaused 
           cy="114"
           r={DIAL_RADIUS}
           fill="none"
-          stroke="#2b2822"
+          stroke={stealth ? '#1e1c18' : '#2b2822'}
           strokeWidth="7"
         />
 
@@ -105,7 +123,15 @@ export function CountdownDial({ secondsLeft, totalSeconds, phaseLabel, isPaused 
           cy="114"
           r={DIAL_RADIUS}
           fill="none"
-          stroke={isFinalStretch ? '#c95246' : '#ead2a7'}
+          stroke={
+            stealth
+              ? isFinalStretch
+                ? '#8b3f38'
+                : '#6b645a'
+              : isFinalStretch
+                ? '#c95246'
+                : '#ead2a7'
+          }
           strokeWidth="7"
           strokeLinecap="round"
           strokeDasharray={DIAL_CIRCUMFERENCE}
@@ -115,18 +141,28 @@ export function CountdownDial({ secondsLeft, totalSeconds, phaseLabel, isPaused 
       </svg>
 
       <div className="dial-heart relative flex flex-col items-center justify-center text-center">
-        <span className="text-[10px] font-bold tracking-[0.22em] text-dim uppercase">
+        <span
+          className={`text-[10px] font-bold tracking-[0.22em] uppercase ${
+            stealth ? 'text-[#6b645a]' : 'text-dim'
+          }`}
+        >
           {isPaused ? 'Paused' : phaseLabel}
         </span>
         <span
           role="timer"
           aria-label="Time remaining"
           className={`font-mono tabular-nums mt-1 text-[clamp(40px,12.5vw,58px)] leading-none font-semibold tracking-[-0.04em] transition-colors duration-200 ${
-            isPaused
-              ? 'text-stone'
-              : isFinalStretch
-                ? 'text-[#ef8d82]'
-                : 'text-bone'
+            stealth
+              ? isPaused
+                ? 'text-[#6b645a]'
+                : isFinalStretch
+                  ? 'text-[#c98b83]'
+                  : 'text-[#a39988]'
+              : isPaused
+                ? 'text-stone'
+                : isFinalStretch
+                  ? 'text-[#ef8d82]'
+                  : 'text-bone'
           }`}
         >
           {formatClock(secondsLeft)}

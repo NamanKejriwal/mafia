@@ -370,6 +370,7 @@ export function PoliceNightScreen({ snapshot }: PoliceNightScreenProps) {
 
   return (
     <div className="night-stealth flex h-full flex-col bg-sleep">
+      <TimeBar secondsLeft={secondsLeft} totalSeconds={totalActionSec} accent="ochre" />
       <div className="flex items-end justify-between gap-2 px-4 pt-3.5 pb-3 sm:px-5">
         <div className="min-w-0 flex-1 pr-2">
           <h2 className="font-display text-[clamp(22px,7vw,30px)] leading-none tracking-[-0.02em] text-[#a39988]">
@@ -386,6 +387,8 @@ export function PoliceNightScreen({ snapshot }: PoliceNightScreenProps) {
             totalSeconds={totalActionSec}
             phaseLabel={`Night ${roundNumber}`}
             isPaused={isPaused}
+            urgentThresholdSec={8}
+            stealth
           />
         </section>
         <div className="divide-y divide-[#1a1714] border-b border-[#1a1714] opacity-90">

@@ -5,7 +5,7 @@ import { AlertCircle, EyeOff, Settings2 } from 'lucide-react';
 import { CLIENT_EVENTS, VOTE_TIE_DEFENSE_MS, type ClientGameSnapshot } from '@mafia/shared';
 import { Button } from '../components/Button.js';
 import { CountdownDial } from '../components/CountdownDial.js';
-import { formatClock } from '../components/CountdownTimer.js';
+import { TimeBar, formatClock } from '../components/CountdownTimer.js';
 import { useCountdown } from '../net/clockSync.js';
 import { emitAck, formatErrorCode } from '../net/socketClient.js';
 
@@ -98,6 +98,11 @@ export function VoteTieDefenseScreen({
 
   return (
     <div ref={scopeRef} className="flex h-full flex-col bg-canvas">
+      <TimeBar
+        secondsLeft={secondsLeft}
+        totalSeconds={VOTE_TIE_DEFENSE_MS / 1000}
+        accent="ochre"
+      />
       <div className="flex items-center justify-between gap-2 border-b border-hairline px-5 py-1.5">
         <span className="truncate text-[13px] font-medium text-stone">
           Day {roundNumber} · Tie defense
