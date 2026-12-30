@@ -4,7 +4,7 @@
 | Field | Value |
 |---|---|
 | **Document Version** | 1.0 |
-| **Source Specification** | [PRD.md](file:///Users/namankejriwal/Downloads/mafia/PRD.md) (Version 1.0, Approved 2026-12-28) |
+| **Source Specification** | [PRD.md](./PRD.md) (Version 1.0, Approved 2026-12-28) |
 | **Status** | Approved — Ready for Milestone 1 Implementation |
 | **Last Updated** | 2026-12-28 |
 | **Target Runtime** | Mobile-first PWA + Single-Node Authoritative Node.js/Socket.IO Server |
@@ -13,7 +13,7 @@
 
 ## 01. Overview, Requirement Status & PRD Reconciliation
 
-This document defines the complete, implementation-ready system architecture for **MAFIA**, an in-person social deduction game that automates the traditional Godfather role. An engineer or AI coding agent should be able to scaffold and implement Milestone 1 through Milestone 4 directly from this specification without making major architectural guesses.
+This document defines the complete, implementation-ready system architecture for **MAFIA**, an in-person social deduction game that automates the traditional Godfather role. An engineer should be able to scaffold and implement Milestone 1 through Milestone 4 directly from this specification without making major architectural guesses.
 
 ### 1.1 Decision Status Tags
 
@@ -806,13 +806,11 @@ If usage ever outgrows a single node:
 
 ```text
 mafia/
-├── PRD.md                              # Product Requirements Document (v1.0)
-├── ARCHITECTURE.md                     # This System Architecture Document
-├── architecture-essential.md           # Condensed Architecture Summary
-├── srs.md                              # Formal Software Requirements Specification (v1.0)
-├── implementation.md                   # Phased Implementation Blueprint
-├── AUDIT_GUIDE.md                      # Reusable Post-Phase Audit Guide
-├── audit.md                            # Latest Consistency / Phase Audit Log
+├── README.md                           # Project overview & setup instructions
+├── docs/
+│   ├── PRD.md                          # Product Requirements Document (v1.0)
+│   ├── ARCHITECTURE.md                 # This System Architecture Document
+│   └── SRS.md                          # Formal Software Requirements Specification (v1.0)
 ├── package.json                        # npm workspaces root scripts (dev/build/start/test)
 ├── tsconfig.base.json                  # Shared strict TypeScript compiler settings
 ├── vitest.config.ts                    # Workspace Vitest runner config
@@ -907,9 +905,6 @@ mafia/
 │               ├── DiscussionScreen.tsx
 │               ├── VotingScreen.tsx    # Candidates + prominent Skip option
 │               └── GameOverScreen.tsx  # Summary + Play Again
-│
-├── scripts/
-│   └── generate-placeholder-audio.mjs  # Generates 12 valid placeholder .mp3 files for dev
 │
 └── tests/
     ├── fixtures/

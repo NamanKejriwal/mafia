@@ -6,7 +6,6 @@ demo
 **/.env
 **/.env.*
 tests
-scripts
 **/*.md
 **/.DS_Store
 **/*.tsbuildinfo

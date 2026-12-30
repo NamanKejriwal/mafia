@@ -12,9 +12,11 @@
   },
   "scripts": {
     "dev": "trap 'kill 0' INT TERM; npm run dev -w @mafia/server & npm run dev -w @mafia/client & wait",
+    "demo": "vite --config demo/vite.config.ts",
     "build": "npm run build -w @mafia/shared && npm run build -w @mafia/server && npm run build -w @mafia/client",
+    "build:demo": "vite build --config demo/vite.config.ts",
     "start": "node packages/server/dist/index.js",
-    "typecheck": "npm run build -w @mafia/shared && npm run typecheck -w @mafia/server && npm run typecheck -w @mafia/client && tsc -p tsconfig.test.json --noEmit",
+    "typecheck": "npm run build -w @mafia/shared && npm run typecheck -w @mafia/server && npm run typecheck -w @mafia/client && tsc -p demo/tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage"
   },

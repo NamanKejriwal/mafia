@@ -1,13 +1,18 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { MotionConfig } from 'motion/react';
-import './index.css';
-import App from './App';
+import { FrameHost } from './FrameHost.js';
+import { StudioApp } from './StudioApp.js';
+import './demo.css';
 
-createRoot(document.getElementById('root')!).render(
+const isFrame = new URLSearchParams(window.location.search).has('frame');
+
+const rootEl = document.getElementById('root');
+if (!rootEl) {
+  throw new Error('Root element #root not found');
+}
+
+createRoot(rootEl).render(
   <StrictMode>
-    <MotionConfig reducedMotion="user">
-      <App />
-    </MotionConfig>
-  </StrictMode>
+    {isFrame ? <FrameHost /> : <StudioApp />}
+  </StrictMode>,
 );

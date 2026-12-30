@@ -7,7 +7,7 @@
 | **Document Version** | 1.0 |
 | **Status** | Approved — Ready for Milestone 1 Implementation |
 | **Last Updated** | 2026-12-28 |
-| **Source Documents** | [PRD.md](./PRD.md) (v1.0) · [ARCHITECTURE.md](./ARCHITECTURE.md) (v1.0, Approved) · [architecture-essential.md](./architecture-essential.md) |
+| **Source Documents** | [PRD.md](./PRD.md) (v1.0) · [ARCHITECTURE.md](./ARCHITECTURE.md) (v1.0, Approved) |
 | **Target Platform** | Mobile-first PWA + Single-Origin Node.js 22 / Fastify / Socket.IO v4 Server |
 
 ---
@@ -15,7 +15,7 @@
 ## 1. Introduction & Document Control
 
 ### 1.1 Purpose
-This Software Requirements Specification (SRS) defines the exact, verifiable functional requirements, non-functional requirements, deterministic system behaviour, access permissions, operating constraints, and failure-handling semantics for **MAFIA**. It serves as the binding technical contract for developers, automated test suites, and AI coding agents.
+This Software Requirements Specification (SRS) defines the exact, verifiable functional requirements, non-functional requirements, deterministic system behaviour, access permissions, operating constraints, and failure-handling semantics for **MAFIA**. It serves as the binding technical contract for developers and automated test suites.
 
 ### 1.2 Normative Language (RFC 2119)
 - **MUST / SHALL:** Mandatory requirement for MVP v1.0 compliance.

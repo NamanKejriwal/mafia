@@ -13,7 +13,7 @@
 | **Last Updated** | 2026-12-28 |
 | **Platform** | Mobile-first Progressive Web App (PWA) |
 | **Connectivity Model** | Hosted HTTPS/WSS relay server (works on mobile data & Wi-Fi) |
-| **Stakeholders** | Product Owner, Engineering / AI Coding Agent, In-Person Playtest Groups |
+| **Stakeholders** | Product Owner, Engineering, In-Person Playtest Groups |
 
 ### Change History
 
@@ -281,8 +281,6 @@ All counts remain configurable by the Host before starting (minimum 4 players).
 Selected before start and locked for the entire game:
 - **Classic (default)** reveals a Killer when the village votes them out. All other roles stay hidden until game over.
 - **Masked** hides all roles on elimination until game over.
-
-See the [review guide](docs/lobby-and-eliminations.md) for demo timers, spectator behavior and acceptance checks.
 
 ### 8.3 Killer Coordination Rules
 - **No leadership:** No Captain, hierarchy, or rotation. All living Killers are equal.
