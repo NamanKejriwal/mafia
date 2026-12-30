@@ -4,7 +4,8 @@ import { useGSAP } from '@gsap/react';
 import { AlertCircle, EyeOff, Settings2 } from 'lucide-react';
 import { CLIENT_EVENTS, VOTE_TIE_DEFENSE_MS, type ClientGameSnapshot } from '@mafia/shared';
 import { Button } from '../components/Button.js';
-import { CountdownTimer, TimeBar, formatClock } from '../components/CountdownTimer.js';
+import { CountdownDial } from '../components/CountdownDial.js';
+import { TimeBar, formatClock } from '../components/CountdownTimer.js';
 import { useCountdown } from '../net/clockSync.js';
 import { emitAck, formatErrorCode } from '../net/socketClient.js';
 
@@ -102,7 +103,6 @@ export function VoteTieDefenseScreen({
         totalSeconds={VOTE_TIE_DEFENSE_MS / 1000}
         accent="ochre"
       />
-
       <div className="flex items-center justify-between gap-2 border-b border-hairline px-5 py-1.5">
         <span className="truncate text-[13px] font-medium text-stone">
           Day {roundNumber} · Tie defense
@@ -134,14 +134,16 @@ export function VoteTieDefenseScreen({
       </div>
 
       <div className="ledger-scroll min-h-0 flex-1 overflow-y-auto">
-        <div className="animate-fade-up border-b border-hairline px-4 py-6 sm:px-6 sm:py-7">
-          <CountdownTimer
+        <section className="flex shrink-0 justify-center border-b border-hairline px-4 pb-4 pt-2">
+          <CountdownDial
             secondsLeft={secondsLeft}
-            size="xl"
-            urgentThresholdSec={15}
+            totalSeconds={VOTE_TIE_DEFENSE_MS / 1000}
+            phaseLabel={`Day ${roundNumber}`}
             isPaused={isPaused}
           />
-          <h1 className="font-display mt-4 text-[clamp(32px,10.5vw,50px)] leading-[0.94] tracking-[-0.02em] text-bone">
+        </section>
+        <div className="animate-fade-up border-b border-hairline px-4 pb-5 pt-4 sm:px-6">
+          <h1 className="font-display text-[clamp(32px,9.75vw,38px)] leading-[0.94] tracking-[-0.02em] text-bone">
             Tie vote
           </h1>
           <p className="mt-3 text-[15px] leading-relaxed text-[#e6c373]">
