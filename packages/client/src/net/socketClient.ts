@@ -35,6 +35,23 @@ let socketInstance: TypedClientSocket | null = null;
 let listenersBound = false;
 let reconnectInFlight = false;
 let visibilityCleanup: (() => void) | null = null;
+let lastWakePingAt = 0;
+
+function wakeServerIfBrowser(): void {
+  if (
+    typeof window === 'undefined' ||
+    typeof window.location?.origin !== 'string' ||
+    typeof globalThis.fetch !== 'function'
+  ) {
+    return;
+  }
+  const now = Date.now();
+  if (now - lastWakePingAt < 5_000) {
+    return;
+  }
+  lastWakePingAt = now;
+  void globalThis.fetch('/health', { cache: 'no-store' }).catch(() => {});
+}
 
 export function formatErrorCode(code: ErrorCode, fallback?: string): string {
   switch (code) {
@@ -113,6 +130,7 @@ function getSocket(): TypedClientSocket {
     sock.io.on('reconnect_attempt', () => {
       if (!useGameStore.getState().superseded) {
         useGameStore.getState().setConnectionState('reconnecting');
+        wakeServerIfBrowser();
       }
     });
 
@@ -189,6 +207,7 @@ export function connectSocket(): TypedClientSocket {
   sock.io.opts.reconnection = true;
   if (!sock.connected) {
     store.setConnectionState('connecting');
+    wakeServerIfBrowser();
     sock.connect();
   }
   return sock;
