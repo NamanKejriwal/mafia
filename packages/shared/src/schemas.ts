@@ -112,6 +112,9 @@ export const roomKickSchema = z
 
 export const emptyPayloadSchema = z.object({}).strict();
 
+export const clientPresenceSchema = z.object({ away: z.boolean() }).strict();
+export type ClientPresencePayload = z.infer<typeof clientPresenceSchema>;
+
 export const killerSelectSchema = z
   .object({
     targetId: uuidSchema,

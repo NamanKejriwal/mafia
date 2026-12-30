@@ -358,3 +358,244 @@ input[type="number"]::-webkit-outer-spin-button {
     transition: none !important;
   }
 }
+
+/* ================================================================
+   Interrogation Spotlight Landing Screen (Cinzel)
+   ================================================================ */
+.font-cinzel {
+  font-family: "Cinzel", Georgia, "Times New Roman", serif;
+}
+
+.mafia-grain {
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 120 120' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.88' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+.mafia-bg-reveal {
+  background: radial-gradient(
+    circle at 50% 34%,
+    rgba(212, 59, 44, 0.22) 0%,
+    rgba(11, 10, 9, 0.94) 56%,
+    #070606 100%
+  );
+}
+
+.mafia-spotlight-beam {
+  --sx: 50%;
+  --sy: 34%;
+  --sr: 215px;
+  background: radial-gradient(
+    circle var(--sr) at var(--sx) var(--sy),
+    rgba(255, 240, 205, 0.16) 0%,
+    rgba(214, 183, 121, 0.06) 38%,
+    rgba(0, 0, 0, 0.96) 72%,
+    #000 100%
+  );
+}
+
+.mafia-shutter-flash {
+  background: radial-gradient(
+    circle at 50% 40%,
+    rgba(255, 244, 222, 0.42),
+    transparent 58%
+  );
+}
+
+.mafia-cinzel-i {
+  color: #e86b5c;
+  text-shadow:
+    0 0 20px rgba(212, 59, 44, 0.72),
+    0 0 6px rgba(212, 59, 44, 0.55);
+}
+
+@keyframes mafia-logo-pullback {
+  from {
+    transform: translateY(48px) scale(1.78);
+  }
+  to {
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes mafia-breathe-glow {
+  0%,
+  100% {
+    filter: drop-shadow(0 18px 34px rgba(0, 0, 0, 0.78))
+      drop-shadow(0 0 18px rgba(212, 59, 44, 0.22));
+  }
+  50% {
+    filter: drop-shadow(0 22px 42px rgba(0, 0, 0, 0.86))
+      drop-shadow(0 0 30px rgba(212, 59, 44, 0.42));
+  }
+}
+
+@keyframes mafia-shutter-flash {
+  0% {
+    opacity: 0;
+  }
+  30% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes mafia-bg-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes mafia-letter-rise {
+  from {
+    opacity: 0;
+    transform: translateY(112%);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes mafia-landing-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.landing-play .mafia-hero-logo {
+  animation:
+    mafia-logo-pullback 980ms cubic-bezier(0.16, 1, 0.3, 1) 1420ms both,
+    mafia-breathe-glow 4.6s ease-in-out 2450ms infinite;
+}
+
+.landing-settled .mafia-hero-logo {
+  transform: translateY(0) scale(1);
+  animation: mafia-breathe-glow 4.6s ease-in-out infinite;
+}
+
+.landing-play .mafia-shutter-flash {
+  animation: mafia-shutter-flash 460ms ease 1360ms both;
+}
+
+.landing-settled .mafia-shutter-flash {
+  opacity: 0;
+}
+
+.landing-play .mafia-bg-reveal {
+  animation: mafia-bg-in 900ms ease 1460ms both;
+}
+
+.landing-settled .mafia-bg-reveal {
+  opacity: 1;
+}
+
+.landing-play .mafia-letter {
+  animation: mafia-letter-rise 640ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.landing-settled .mafia-letter {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.landing-play .mafia-tagline {
+  animation: mafia-landing-fade-up 620ms cubic-bezier(0.22, 1, 0.36, 1) 1960ms both;
+}
+
+.landing-settled .mafia-tagline {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.landing-play .mafia-cta-dock {
+  animation: mafia-landing-fade-up 680ms cubic-bezier(0.22, 1, 0.36, 1) 2100ms both;
+}
+
+.landing-settled .mafia-cta-dock {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .landing-play .mafia-hero-logo,
+  .landing-settled .mafia-hero-logo,
+  .landing-play .mafia-shutter-flash,
+  .landing-play .mafia-bg-reveal,
+  .landing-play .mafia-letter,
+  .landing-play .mafia-tagline,
+  .landing-play .mafia-cta-dock {
+    animation: none !important;
+  }
+  .landing-play .mafia-hero-logo {
+    transform: translateY(0) scale(1);
+    filter: drop-shadow(0 18px 34px rgba(0, 0, 0, 0.78));
+  }
+  .landing-play .mafia-shutter-flash {
+    opacity: 0;
+  }
+  .landing-play .mafia-bg-reveal,
+  .landing-play .mafia-letter,
+  .landing-play .mafia-tagline,
+  .landing-play .mafia-cta-dock {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* ================================================================
+   Night Killer Teammate Switch Arrival Pulse
+   ================================================================ */
+@keyframes killer-arrival-pulse {
+  0% {
+    opacity: 0;
+  }
+  28% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.killer-arrival-flash::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    circle at 72% 50%,
+    rgba(199, 168, 117, 0.24),
+    transparent 68%
+  );
+  pointer-events: none;
+  animation: killer-arrival-pulse 760ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.killer-consensus-flash::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    circle at 50% 50%,
+    rgba(79, 157, 118, 0.28),
+    transparent 72%
+  );
+  pointer-events: none;
+  animation: killer-arrival-pulse 880ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .killer-arrival-flash::after,
+  .killer-consensus-flash::after {
+    animation: none !important;
+    opacity: 0;
+  }
+}

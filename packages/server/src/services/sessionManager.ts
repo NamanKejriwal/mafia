@@ -80,6 +80,7 @@ export class SessionManager {
       isHost: true,
       isAlive: true,
       isConnected: true,
+      isAway: false,
       lastSeenAt: now,
       activeSocketId: socketId,
       role: null,
@@ -100,6 +101,7 @@ export class SessionManager {
       roundNumber: 0,
       isPaused: false,
       pausedByHostDisconnect: false,
+      hostDisconnectedAt: null,
       pausedRemainingMs: null,
       pausedWakeBufferRemainingMs: null,
       phaseStartedAt: null,
@@ -167,6 +169,7 @@ export class SessionManager {
       isHost: false,
       isAlive: true,
       isConnected: true,
+      isAway: false,
       lastSeenAt: now,
       activeSocketId: socketId,
       role: null,
@@ -212,14 +215,20 @@ export class SessionManager {
       player.isConnected === true;
 
     if (isSameSocketResync) {
+      const wasAway = player.isAway === true;
+      player.isAway = false;
       player.lastSeenAt = this.nowFn();
       this.roomStore.save(room);
-      return { ok: true, room, player, supersededSocketId: null, presenceChanged: false };
+      return { ok: true, room, player, supersededSocketId: null, presenceChanged: wasAway };
     }
 
     const supersededSocketId = this.bindSocket(newSocketId, room.roomCode, player.id);
     player.isConnected = true;
+    player.isAway = false;
     player.lastSeenAt = this.nowFn();
+    if (player.isHost && (room.phase === 'LOBBY' || room.phase === 'GAME_OVER')) {
+      room.hostDisconnectedAt = null;
+    }
     this.roomStore.save(room);
 
     return { ok: true, room, player, supersededSocketId, presenceChanged: true };
@@ -283,6 +292,9 @@ export class SessionManager {
     player.isConnected = false;
     player.activeSocketId = null;
     player.lastSeenAt = this.nowFn();
+    if (player.isHost && (room.phase === 'LOBBY' || room.phase === 'GAME_OVER')) {
+      room.hostDisconnectedAt = this.nowFn();
+    }
     this.roomStore.save(room);
 
     return {

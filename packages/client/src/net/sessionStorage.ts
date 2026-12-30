@@ -1,4 +1,4 @@
-import type { RoomSessionData } from '@mafia/shared';
+import type { AudioMode, RoomSessionData } from '@mafia/shared';
 
 export const SESSION_STORAGE_KEY = 'mafia.session.v1';
 export const AUDIO_PREFS_STORAGE_KEY = 'mafia.audioPrefs.v1';
@@ -12,12 +12,18 @@ export interface StorageLike {
 export interface AudioPrefs {
   readonly volume: number;
   readonly chimeEnabled: boolean;
+  readonly mode: AudioMode;
 }
 
 export const DEFAULT_AUDIO_PREFS: AudioPrefs = {
   volume: 0.85,
   chimeEnabled: true,
+  mode: 'CLASSIC',
 };
+
+function normalizeAudioMode(value: unknown): AudioMode {
+  return value === 'FUNNY' ? 'FUNNY' : 'CLASSIC';
+}
 
 function getDefaultStorage(): StorageLike | null {
   try {
@@ -117,7 +123,8 @@ export function loadAudioPrefs(storage: StorageLike | null = getDefaultStorage()
       typeof candidate.chimeEnabled === 'boolean'
         ? candidate.chimeEnabled
         : DEFAULT_AUDIO_PREFS.chimeEnabled;
-    return { volume, chimeEnabled };
+    const mode = normalizeAudioMode(candidate.mode);
+    return { volume, chimeEnabled, mode };
   } catch {
     return { ...DEFAULT_AUDIO_PREFS };
   }
@@ -132,6 +139,7 @@ export function saveAudioPrefs(
     const normalized: AudioPrefs = {
       volume: clampVolume(prefs.volume),
       chimeEnabled: Boolean(prefs.chimeEnabled),
+      mode: normalizeAudioMode(prefs.mode),
     };
     storage.setItem(AUDIO_PREFS_STORAGE_KEY, JSON.stringify(normalized));
   } catch {

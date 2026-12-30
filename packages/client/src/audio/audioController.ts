@@ -1,4 +1,11 @@
-import { AUDIO_CLIP_MAP, type AudioCueDTO } from '@mafia/shared';
+import {
+  AUDIO_CLIP_MAP,
+  FUNNY_AUDIO_CLIP_OVERRIDES,
+  FUNNY_SPEAKER_TEST_CLIP,
+  resolveAudioClipUrl,
+  type AudioCueDTO,
+  type AudioMode,
+} from '@mafia/shared';
 
 const TTS_SAFETY_TIMEOUT_MS = 4_000;
 const MEDIA_END_SAFETY_TIMEOUT_MS = 10_000;
@@ -35,6 +42,7 @@ export interface AudioControllerDeps {
   speak(text: string, volume: number, onEnd: () => void, onError: () => void): void;
   cancelSpeech(): void;
   unlockContext?(): Promise<void>;
+  checkContextHealth?(): Promise<boolean>;
   setNightAmbient?(active: boolean, volume: number): void;
   setAmbientDucked?(ducked: boolean): void;
 }
@@ -360,6 +368,21 @@ function createBrowserAudioDeps(): AudioControllerDeps {
       }
     },
 
+    checkContextHealth: async () => {
+      if (!sharedCtx) {
+        return true;
+      }
+      const state = sharedCtx.state as AudioContextState | 'interrupted';
+      if (state === 'suspended' || state === 'interrupted') {
+        try {
+          await sharedCtx.resume();
+        } catch {
+          return false;
+        }
+      }
+      return sharedCtx.state === 'running';
+    },
+
     setNightAmbient: (active, volume) => {
       ambientActive = active;
       ambientVolume = volume;
@@ -408,12 +431,14 @@ export class AudioController {
   private isHost = false;
   private volume = 0.85;
   private chimeEnabled = true;
+  private audioMode: AudioMode = 'CLASSIC';
   private unlocked = false;
   private ambientActive = false;
   private highestSeenSeq = 0;
   private queue: AudioCueDTO[] = [];
   private processing = false;
   private preloaded = false;
+  private funnyPreloaded = false;
   private onAudioBlocked: ((blocked: boolean) => void) | null = null;
 
   constructor(deps: AudioControllerDeps = createBrowserAudioDeps()) {
@@ -431,8 +456,13 @@ export class AudioController {
         this.ambientActive = false;
         this.deps.setNightAmbient?.(false, this.volume);
       }
-    } else if (!this.preloaded) {
-      this.preloadClips();
+    } else {
+      if (!this.preloaded) {
+        this.preloadClips();
+      }
+      if (this.audioMode === 'FUNNY' && !this.funnyPreloaded) {
+        this.preloadFunnyClips();
+      }
     }
   }
 
@@ -455,12 +485,32 @@ export class AudioController {
     this.chimeEnabled = enabled;
   }
 
+  setAudioMode(mode: AudioMode): void {
+    this.audioMode = mode === 'FUNNY' ? 'FUNNY' : 'CLASSIC';
+    if (this.isHost && this.audioMode === 'FUNNY' && !this.funnyPreloaded) {
+      this.preloadFunnyClips();
+    }
+  }
+
   setOnAudioBlocked(cb: ((blocked: boolean) => void) | null): void {
     this.onAudioBlocked = cb;
   }
 
   isUnlocked(): boolean {
     return this.unlocked;
+  }
+
+  async checkAudioHealth(): Promise<boolean> {
+    if (!this.isHost) {
+      return true;
+    }
+    const healthy = this.deps.checkContextHealth ? await this.deps.checkContextHealth() : true;
+    if (!healthy) {
+      this.unlocked = false;
+      this.onAudioBlocked?.(true);
+      return false;
+    }
+    return true;
   }
 
   preloadClips(): void {
@@ -471,10 +521,35 @@ export class AudioController {
     this.preloaded = true;
   }
 
+  private preloadFunnyClips(): void {
+    const uniqueUrls = new Set<string>([
+      FUNNY_SPEAKER_TEST_CLIP,
+      ...Object.values(FUNNY_AUDIO_CLIP_OVERRIDES).filter(
+        (url): url is string => typeof url === 'string',
+      ),
+    ]);
+    for (const url of uniqueUrls) {
+      this.deps.preloadUrl(url);
+    }
+    this.funnyPreloaded = true;
+  }
+
   async unlockAudio(): Promise<boolean> {
+    return this.unlockWithClip(resolveAudioClipUrl('CHIME_SOFT', this.audioMode));
+  }
+
+  async testSpeakerAudio(): Promise<boolean> {
+    const clipUrl =
+      this.audioMode === 'FUNNY'
+        ? FUNNY_SPEAKER_TEST_CLIP
+        : resolveAudioClipUrl('CHIME_SOFT', 'CLASSIC');
+    return this.unlockWithClip(clipUrl);
+  }
+
+  private async unlockWithClip(clipUrl: string): Promise<boolean> {
     try {
       await this.deps.unlockContext?.();
-      await this.deps.playClip(CHIME_URL, this.volume);
+      await this.deps.playClip(clipUrl, this.volume);
       this.unlocked = true;
       this.onAudioBlocked?.(false);
       if (this.ambientActive && this.isHost) {
@@ -534,13 +609,17 @@ export class AudioController {
   }
 
   private async playSingleCue(cue: AudioCueDTO): Promise<void> {
-    const clipUrl = AUDIO_CLIP_MAP[cue.cueId];
+    const clipUrl = resolveAudioClipUrl(cue.cueId, this.audioMode);
+    const chimeUrl = resolveAudioClipUrl('CHIME_SOFT', this.audioMode);
     this.deps.setAmbientDucked?.(true);
     try {
       if (this.chimeEnabled && cue.cueId !== 'CHIME_SOFT') {
-        await this.deps.playClip(CHIME_URL, this.volume);
+        await this.deps.playClip(chimeUrl, this.volume);
       }
       await this.deps.playClip(clipUrl, this.volume);
+      if (cue.cueId === 'PLAYER_ELIMINATED_NIGHT' && cue.playerName) {
+        await this.speakWithTimeout(cue.fallbackText);
+      }
       this.onAudioBlocked?.(false);
     } catch (err) {
       if (isNotAllowedError(err)) {

@@ -2,6 +2,7 @@ import type {
   ClientGameSnapshot,
   GameConfig,
   GameOverSummary,
+  GamePhase,
   KillerGridDTO,
   PlayerState,
   PoliceResultDTO,
@@ -10,6 +11,15 @@ import type {
   RoomState,
   StateProgressDTO,
 } from '@mafia/shared';
+
+const NIGHT_PHASES: ReadonlySet<GamePhase> = new Set([
+  'NIGHT_START',
+  'KILLER_PHASE',
+  'DOCTOR_PHASE',
+  'POLICE_PHASE',
+  'NIGHT_SLEEP',
+  'NIGHT_RESOLUTION',
+]);
 
 function projectConfig(config: Readonly<GameConfig>): GameConfig {
   return {
@@ -200,6 +210,7 @@ export function projectRoomForPlayer(
   }
 
   const isGameOver = room.phase === 'GAME_OVER';
+  const isNight = NIGHT_PHASES.has(room.phase);
   const showRoleAcked = room.phase === 'ROLE_REVEAL';
   const players: PublicPlayerDTO[] = [];
   let totalLivingCount = 0;
@@ -216,6 +227,12 @@ export function projectRoomForPlayer(
       isAlive: p.isAlive,
       isConnected: p.isConnected,
     };
+
+    if (isNight) {
+      dto.isAway = false;
+    } else if (p.isAway) {
+      dto.isAway = true;
+    }
 
     if (room.phase === 'LOBBY' && !p.isHost) {
       dto.lobbyReady = p.isConnected && p.lobbyReady;
@@ -345,6 +362,9 @@ export function projectRoomForPlayer(
     roundNumber: room.roundNumber,
     isPaused: room.isPaused,
     pausedByHostDisconnect: room.pausedByHostDisconnect,
+    ...(room.hostDisconnectedAt != null
+      ? { hostDisconnectedAt: room.hostDisconnectedAt }
+      : {}),
     phaseStartedAt: room.phaseStartedAt,
     wakeBufferEndsAt: showEarlyFinish ? null : room.wakeBufferEndsAt,
     phaseEndsAt: showEarlyFinish ? room.internalPhaseEndsAt! : room.phaseEndsAt,

@@ -58,6 +58,7 @@ export default defineConfig({
         'icons/icon-512.png',
         'icons/icon-maskable-512.png',
         'audio/*.mp3',
+        'audio/funny/*.mp3',
       ],
       manifest: {
         name: 'MAFIA',

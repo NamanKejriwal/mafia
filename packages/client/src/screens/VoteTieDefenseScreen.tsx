@@ -5,7 +5,7 @@ import { AlertCircle, EyeOff, Settings2 } from 'lucide-react';
 import { CLIENT_EVENTS, VOTE_TIE_DEFENSE_MS, type ClientGameSnapshot } from '@mafia/shared';
 import { Button } from '../components/Button.js';
 import { CountdownDial } from '../components/CountdownDial.js';
-import { TimeBar, formatClock } from '../components/CountdownTimer.js';
+import { TimeBar } from '../components/CountdownTimer.js';
 import { useCountdown } from '../net/clockSync.js';
 import { emitAck, formatErrorCode } from '../net/socketClient.js';
 
@@ -46,12 +46,12 @@ export function VoteTieDefenseScreen({
       gsap.fromTo(
         '.tally-bar',
         { scaleX: 0 },
-        { scaleX: 1, duration: 0.48, stagger: 0.07, ease: 'power3.out', delay: 0.12 },
+        { scaleX: 1, duration: 0.52, stagger: 0.07, ease: 'power3.out', delay: 0.14 },
       );
       gsap.fromTo(
         '.tally-row',
         { y: 8, opacity: 0 },
-        { y: 0, opacity: 1, duration: 0.34, stagger: 0.06, ease: 'power2.out', delay: 0.08 },
+        { y: 0, opacity: 1, duration: 0.34, stagger: 0.06, ease: 'power2.out', delay: 0.1 },
       );
     },
     { scope: scopeRef, dependencies: [roundNumber, tallyEntries.length] },
@@ -77,11 +77,6 @@ export function VoteTieDefenseScreen({
     return `${names.slice(0, -1).join(', ')}, and ${names[names.length - 1]}`;
   };
 
-  const nextVoteLabel =
-    voteContext?.mode === 'RUNOFF'
-      ? 'Next: vote for a tied player or skip.'
-      : 'Next: vote for any living player or skip.';
-
   const handleOpenRevote = async () => {
     if (opening) return;
     setError(null);
@@ -97,70 +92,89 @@ export function VoteTieDefenseScreen({
   };
 
   return (
-    <div ref={scopeRef} className="flex h-full flex-col bg-canvas">
+    <div ref={scopeRef} className="relative flex h-full flex-col overflow-hidden bg-[#0c0b0a]">
+      {/* Warm amber courtroom glow */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 top-0 h-[360px]"
+        style={{
+          background:
+            'radial-gradient(ellipse 85% 68% at 50% 34%, rgba(234, 200, 138, 0.16) 0%, transparent 72%)',
+        }}
+      />
+      <div
+        aria-hidden="true"
+        className="mafia-grain pointer-events-none absolute inset-0 opacity-[0.04]"
+      />
+
       <TimeBar
         secondsLeft={secondsLeft}
         totalSeconds={VOTE_TIE_DEFENSE_MS / 1000}
         accent="ochre"
       />
-      <div className="flex items-center justify-between gap-2 border-b border-hairline px-5 py-1.5">
-        <span className="truncate text-[13px] font-medium text-stone">
-          Day {roundNumber} · Tie defense
+
+      {/* Minimal Top Bar */}
+      <header className="relative z-10 flex shrink-0 items-center justify-between gap-2 px-5 py-3">
+        <span className="text-[12px] font-semibold tracking-[0.16em] text-stone uppercase">
+          Day {roundNumber}
         </span>
-        <div className="flex shrink-0 items-center gap-1.5">
+
+        <div className="flex shrink-0 items-center gap-2">
           {onOpenRolePeek && (
             <button
               type="button"
               onClick={onOpenRolePeek}
-              className="tactile-press inline-flex min-h-[48px] cursor-pointer items-center gap-1.5 rounded-panel border border-edge px-2.5 text-[12px] font-semibold text-stone hover:text-bone"
+              className="tactile-press inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-full border border-hairline/90 bg-black/40 px-3 text-[12px] font-medium text-stone hover:border-edge hover:text-bone"
             >
               <EyeOff className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
               My role
             </button>
           )}
-          {me.isHost ? (
+          {me.isHost && (
             <button
               type="button"
+              aria-label="Host controls"
               onClick={onOpenHostMenu}
-              className="tactile-press inline-flex min-h-[48px] cursor-pointer items-center gap-1.5 rounded-panel border border-edge px-3 text-[12px] font-semibold text-bone"
+              className="tactile-press flex h-10 w-10 cursor-pointer items-center justify-center rounded-full border border-hairline/90 bg-black/40 text-stone hover:border-edge hover:text-bone"
             >
-              <Settings2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-              Host
+              <Settings2 className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
             </button>
-          ) : !onOpenRolePeek ? (
-            <div className="h-12" />
-          ) : null}
+          )}
         </div>
-      </div>
+      </header>
 
-      <div className="ledger-scroll min-h-0 flex-1 overflow-y-auto">
-        <section className="flex shrink-0 justify-center border-b border-hairline px-4 pb-4 pt-2">
+      <div className="ledger-scroll relative z-10 min-h-0 flex-1 overflow-y-auto px-4 pb-5 sm:px-5">
+        {/* Theatrical Tie Stage */}
+        <section className="flex flex-col items-center pt-1 pb-6 text-center">
           <CountdownDial
             secondsLeft={secondsLeft}
             totalSeconds={VOTE_TIE_DEFENSE_MS / 1000}
-            phaseLabel={`Day ${roundNumber}`}
+            phaseLabel="Tie defense"
             isPaused={isPaused}
           />
-        </section>
-        <div className="animate-fade-up border-b border-hairline px-4 pb-5 pt-4 sm:px-6">
-          <h1 className="font-display text-[clamp(32px,9.75vw,38px)] leading-[0.94] tracking-[-0.02em] text-bone">
+
+          <h1 className="mt-3 font-cinzel text-[clamp(30px,9.5vw,38px)] leading-none font-semibold tracking-[0.05em] text-bone">
             Tie vote
           </h1>
-          <p className="mt-3 text-[15px] leading-relaxed text-[#e6c373]">
-            {formatTiedNames(tiedNames)} can make a quick defense before the revote opens.
+          <p className="mt-2.5 text-[14.5px] leading-snug text-stone">
+            <span className="font-semibold text-ochre">{formatTiedNames(tiedNames)}</span> defend
+            before the revote
           </p>
-          <p className="mt-2 text-[13px] text-stone">{nextVoteLabel}</p>
-        </div>
+        </section>
 
+        {/* Grouped Round 1 Vote Tally */}
         {tallyEntries.length > 0 && (
           <section>
-            <div className="flex items-center justify-between border-b border-hairline px-5 py-2.5 text-[12px] font-medium text-stone">
-              <span>Round 1 vote tally</span>
+            <div className="mb-2 flex items-center justify-between px-1">
+              <h2 className="text-[11px] font-semibold tracking-[0.12em] text-dim uppercase">
+                Round 1 tally
+              </h2>
               {!voteContext?.revealedBreakdown && (
-                <span className="text-dim">Anonymous vote</span>
+                <span className="text-[11px] text-dim">Anonymous</span>
               )}
             </div>
-            <div className="divide-y divide-hairline">
+
+            <div className="divide-y divide-hairline/60 overflow-hidden rounded-2xl border border-hairline/80 bg-surface/50">
               {tallyEntries.map(([id, count]) => {
                 const isSkip = id === 'SKIP';
                 const label = isSkip ? 'Skip' : (playerNameById.get(id) ?? 'Unknown');
@@ -174,26 +188,31 @@ export function VoteTieDefenseScreen({
                 return (
                   <div
                     key={id}
-                    className="tally-row relative overflow-hidden px-5 py-3 text-[#d8d2c8]"
+                    className={`tally-row relative overflow-hidden border-l-[3px] px-4 py-3.5 ${
+                      isTied
+                        ? 'border-l-ochre text-bone'
+                        : 'border-l-transparent text-stone opacity-70'
+                    }`}
                   >
                     <div
                       aria-hidden="true"
                       className={`tally-bar pointer-events-none absolute inset-y-0 left-0 origin-left ${
-                        isTied ? 'bg-ochre/20' : 'bg-white/[0.06]'
+                        isTied
+                          ? 'bg-gradient-to-r from-ochre/24 via-ochre/14 to-ochre/[0.04]'
+                          : 'bg-white/[0.04]'
                       }`}
                       style={{ width: `${Math.round(share * 100)}%` }}
                     />
                     <div className="relative z-10 flex items-center justify-between gap-2 text-[15px]">
-                      <span className={`truncate font-medium ${isTied ? 'text-bone' : ''}`}>
+                      <span
+                        className={`truncate ${
+                          isTied ? 'font-semibold text-bone' : 'font-medium text-stone'
+                        }`}
+                      >
                         {label}
-                        {isTied && (
-                          <span className="ml-2 text-[12px] font-semibold text-ochre">
-                            Tied
-                          </span>
-                        )}
                       </span>
                       <span
-                        className={`font-mono tabular-nums shrink-0 text-[15px] font-semibold ${
+                        className={`shrink-0 font-mono text-[13.5px] font-semibold tabular-nums ${
                           isTied ? 'text-ochre' : 'text-stone'
                         }`}
                       >
@@ -201,7 +220,11 @@ export function VoteTieDefenseScreen({
                       </span>
                     </div>
                     {voterNames.length > 0 && (
-                      <p className="relative z-10 mt-1 text-[12px] leading-snug text-stone">
+                      <p
+                        className={`relative z-10 mt-1 text-[12.5px] leading-snug ${
+                          isTied ? 'text-stone' : 'text-dim'
+                        }`}
+                      >
                         {voterNames}
                       </p>
                     )}
@@ -213,7 +236,7 @@ export function VoteTieDefenseScreen({
         )}
       </div>
 
-      <div className="safe-bottom border-t border-hairline bg-canvas px-4 pt-3 sm:px-5">
+      <footer className="safe-bottom relative z-10 shrink-0 border-t border-hairline/80 bg-[#0c0b0a] px-4 pt-3 sm:px-5">
         {error && (
           <p
             role="alert"
@@ -224,28 +247,21 @@ export function VoteTieDefenseScreen({
           </p>
         )}
         {me.isHost ? (
-          <div className="space-y-2">
-            <Button
-              variant="ochre"
-              loading={opening}
-              onClick={() => {
-                void handleOpenRevote();
-              }}
-            >
-              Start revote
-            </Button>
-            <p className="font-mono tabular-nums text-center text-[12px] text-stone">
-              Revote opens in {formatClock(secondsLeft)}
-            </p>
-          </div>
+          <Button
+            variant="ochre"
+            loading={opening}
+            onClick={() => {
+              void handleOpenRevote();
+            }}
+          >
+            Start revote
+          </Button>
         ) : (
-          <div className="flex min-h-[52px] items-center justify-center">
-            <span className="font-mono tabular-nums text-[13px] text-stone">
-              Revote opens in {formatClock(secondsLeft)}
-            </span>
-          </div>
+          <p className="py-2 text-center text-[13px] text-stone">
+            Revote opens automatically
+          </p>
         )}
-      </div>
+      </footer>
     </div>
   );
 }

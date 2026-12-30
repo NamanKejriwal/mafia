@@ -80,6 +80,7 @@ vi.mock('../../packages/client/src/audio/audioController.js', () => ({
 
 import {
   CLIENT_SOCKET_OPTIONS,
+  attemptAutoReconnect,
   connectSocket,
   emitAck,
   formatErrorCode,
@@ -375,5 +376,36 @@ describe('socketClient', () => {
       message: 'Slow down',
     });
     expect(useGameStore.getState().actionError).toBe(formatErrorCode('RATE_LIMITED'));
+  });
+
+  it('returns honest ok:false offline error for retryable actions while disconnected without buffering emit', async () => {
+    connectSocket();
+    saveSession({ roomCode: 'MK7P4', playerId: 'p2', sessionToken: 'tok-retry' });
+    fakeSocketState.fire(
+      SERVER_EVENTS.STATE_SNAPSHOT,
+      makeSnapshot({
+        phase: 'DOCTOR_PHASE',
+        phaseVersion: 7,
+        me: { id: 'p2', isHost: false },
+      }),
+    );
+
+    const origConnect = fakeSocketState.mockSocket.connect.getMockImplementation();
+    fakeSocketState.mockSocket.connect.mockImplementation(() => {});
+    fakeSocketState.mockSocket.connected = false;
+    fakeSocketState.mockSocket.emit.mockClear();
+
+    const offlineRes = await emitAck(CLIENT_EVENTS.NIGHT_DOCTOR_CONFIRM, { targetId: 'p1' });
+    expect(offlineRes.ok).toBe(false);
+    if (!offlineRes.ok) {
+      expect(offlineRes.code).toBe('TIME_EXPIRED');
+      expect(offlineRes.message.toLowerCase()).toContain('offline');
+    }
+    // Must NOT emit while disconnected
+    expect(fakeSocketState.mockSocket.emit).not.toHaveBeenCalled();
+
+    if (origConnect) {
+      fakeSocketState.mockSocket.connect.mockImplementation(origConnect);
+    }
   });
 });

@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type {
+  AudioMode,
   ClientGameSnapshot,
   KillerGridDTO,
   PoliceResultDTO,
@@ -139,6 +140,7 @@ export interface GameStoreState {
   setAudioBlocked(blocked: boolean): void;
   setAudioVolume(volume: number): void;
   setChimeEnabled(enabled: boolean): void;
+  setAudioMode(mode: AudioMode): void;
   resetSession(): void;
 }
 
@@ -280,6 +282,16 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const nextPrefs: AudioPrefs = {
       ...get().audioPrefs,
       chimeEnabled,
+    };
+    saveAudioPrefs(nextPrefs);
+    set({ audioPrefs: nextPrefs });
+  },
+
+  setAudioMode: (mode) => {
+    const nextMode: AudioMode = mode === 'FUNNY' ? 'FUNNY' : 'CLASSIC';
+    const nextPrefs: AudioPrefs = {
+      ...get().audioPrefs,
+      mode: nextMode,
     };
     saveAudioPrefs(nextPrefs);
     set({ audioPrefs: nextPrefs });

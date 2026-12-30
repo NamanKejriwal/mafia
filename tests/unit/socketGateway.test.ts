@@ -16,6 +16,7 @@ import {
 } from '@mafia/shared';
 import { applyStateProgress } from '../../packages/client/src/store/useGameStore.js';
 import { loadConfig } from '../../packages/server/src/config.js';
+import { setNightPhaseOrderOverrideForTesting } from '../../packages/server/src/engine/gameEngine.js';
 import { AudioCueDispatcher } from '../../packages/server/src/services/audioCueDispatcher.js';
 import { SessionManager } from '../../packages/server/src/services/sessionManager.js';
 import { TimerScheduler } from '../../packages/server/src/services/timerScheduler.js';
@@ -60,6 +61,13 @@ function delay(ms: number): Promise<void> {
 }
 
 describe('SocketGateway', () => {
+  beforeEach(() => {
+    setNightPhaseOrderOverrideForTesting(['KILLER_PHASE', 'DOCTOR_PHASE', 'POLICE_PHASE']);
+  });
+
+  afterEach(() => {
+    setNightPhaseOrderOverrideForTesting(null);
+  });
   let httpServer: http.Server;
   let store: InMemoryRoomStore;
   let sessionManager: SessionManager;

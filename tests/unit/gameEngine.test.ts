@@ -1,5 +1,5 @@
 import { DemoBotRunner } from '../../packages/server/src/services/demoBotRunner.js';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   DAY_ANNOUNCEMENT_MS,
   DOCTOR_POST_CONFIRM_MS,
@@ -37,6 +37,7 @@ import {
   restartToLobby,
   resumeGame,
   setLobbyReady,
+  setNightPhaseOrderOverrideForTesting,
   startGame,
   updateConfig,
   voteConfirm,
@@ -47,6 +48,14 @@ function idsByRole(room: ReturnType<typeof makeLobbyRoom>, role: string): string
 }
 
 describe('GameEngine', () => {
+  beforeEach(() => {
+    setNightPhaseOrderOverrideForTesting(['KILLER_PHASE', 'DOCTOR_PHASE', 'POLICE_PHASE']);
+  });
+
+  afterEach(() => {
+    setNightPhaseOrderOverrideForTesting(null);
+  });
+
   it('provides non-empty public fallback text for every AudioCueId', () => {
     const cueIds = [
       'NIGHT_FALL',

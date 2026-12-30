@@ -4,11 +4,13 @@ import { Server, type ServerOptions, type Socket } from 'socket.io';
 import type { z } from 'zod';
 import {
   CLIENT_EVENTS,
+  DEFAULT_HOST_AWAY_PAUSE_MS,
   PROGRESS_COALESCE_MS,
   SERVER_EVENTS,
   SOCKET_PING_INTERVAL_MS,
   SOCKET_PING_TIMEOUT_MS,
   WS_MAX_BUFFER_BYTES,
+  clientPresenceSchema,
   emptyPayloadSchema,
   killerSelectSchema,
   roomConfigUpdateSchema,
@@ -31,6 +33,7 @@ import type { ServerConfig } from '../config.js';
 import {
   ackRole,
   advancePhaseOnTimeout,
+  claimHost,
   doctorConfirm,
   endDiscussionEarly,
   endGame,
@@ -44,6 +47,7 @@ import {
   policeConfirm,
   restartToLobby,
   resumeGame,
+  setPlayerPresence,
   startGame,
   setLobbyReady,
   updateConfig,
@@ -415,10 +419,14 @@ export function attachSocketGateway(
     });
   }
 
-  function scheduleHostPauseOnDisconnect(room: RoomState, hostPlayerId: string): void {
+  function scheduleHostPauseOnDisconnect(
+    room: RoomState,
+    hostPlayerId: string,
+    delayMs: number = config.hostDisconnectPauseMs,
+  ): void {
     timerScheduler.scheduleHostDisconnectPause(
       room.roomCode,
-      config.hostDisconnectPauseMs,
+      delayMs,
       (currentRoom, pauseAtMs) => {
         try {
           const res = pauseGame(currentRoom, hostPlayerId, pauseAtMs, {
@@ -716,7 +724,7 @@ export function attachSocketGateway(
         rawPayload,
         ack,
         roomConfigUpdateSchema,
-        'default',
+        'config_update',
         false,
         (room, playerId, data, nowMs) => updateConfig(room, playerId, data, nowMs),
       );
@@ -953,6 +961,75 @@ export function attachSocketGateway(
         true,
         (room, playerId, _data, nowMs) => endGame(room, playerId, nowMs),
       );
+    });
+
+    socket.on(CLIENT_EVENTS.CLIENT_PRESENCE, (rawPayload, ack) => {
+      runSafe(CLIENT_EVENTS.CLIENT_PRESENCE, socket, ack, () => {
+        if (!checkRateLimit(socket, 'default', ack)) return;
+        const parsed = parsePayload(clientPresenceSchema, rawPayload, ack);
+        if (!parsed.ok) return;
+
+        const ctx = sessionManager.getContextBySocket(socket.id);
+        if (!ctx) {
+          replyError(ack, 'UNAUTHORIZED', 'Not authenticated in any room');
+          return;
+        }
+        const room = roomStore.get(ctx.roomCode);
+        if (!room) {
+          replyError(ack, 'ROOM_NOT_FOUND', 'Room not found or expired');
+          return;
+        }
+
+        const nowMs = nowFn();
+        const result = setPlayerPresence(room, ctx.playerId, parsed.data.away, nowMs);
+        if (!result.ok) {
+          replyError(ack, result.code, result.message);
+          return;
+        }
+
+        const actor = room.players[ctx.playerId];
+        if (actor?.isHost && isActiveGamePhase(room.phase)) {
+          if (parsed.data.away) {
+            if (!room.isPaused) {
+              scheduleHostPauseOnDisconnect(room, actor.id, DEFAULT_HOST_AWAY_PAUSE_MS);
+            }
+          } else {
+            timerScheduler.cancelHostDisconnectPause(room.roomCode);
+          }
+        }
+
+        applyEffects(result.room, result.effects);
+        replyOk(ack);
+      });
+    });
+
+    socket.on(CLIENT_EVENTS.HOST_CLAIM, (rawPayload, ack) => {
+      runSafe(CLIENT_EVENTS.HOST_CLAIM, socket, ack, () => {
+        if (!checkRateLimit(socket, 'default', ack)) return;
+        const parsed = parsePayload(emptyPayloadSchema, rawPayload, ack, true);
+        if (!parsed.ok) return;
+
+        const ctx = sessionManager.getContextBySocket(socket.id);
+        if (!ctx) {
+          replyError(ack, 'UNAUTHORIZED', 'Not authenticated in any room');
+          return;
+        }
+        const room = roomStore.get(ctx.roomCode);
+        if (!room) {
+          replyError(ack, 'ROOM_NOT_FOUND', 'Room not found or expired');
+          return;
+        }
+
+        const result = claimHost(room, ctx.playerId, nowFn());
+        if (!result.ok) {
+          replyError(ack, result.code, result.message);
+          return;
+        }
+
+        timerScheduler.cancelHostDisconnectPause(room.roomCode);
+        applyEffects(result.room, result.effects);
+        replyOk(ack);
+      });
     });
 
     socket.on('disconnect', () => {

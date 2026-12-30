@@ -270,6 +270,11 @@ describe('Integration: Demo Mode (passcode gate & server-side bots)', () => {
   });
 
   it('guarantees preferred KILLER role, auto-acks bots, follows human Killer tap to lock, and resolves Doctor/Police/Voting bots cleanly', async () => {
+    const { setNightPhaseOrderOverrideForTesting } = await import('../../packages/server/src/engine/gameEngine.js');
+    setNightPhaseOrderOverrideForTesting(['KILLER_PHASE', 'DOCTOR_PHASE', 'POLICE_PHASE']);
+    cleanups.push(async () => {
+      setNightPhaseOrderOverrideForTesting(null);
+    });
     const httpServer: HttpServer = createServer();
     const roomStore = new InMemoryRoomStore();
     const sessionManager = new SessionManager(roomStore);

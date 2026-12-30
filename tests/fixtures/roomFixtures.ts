@@ -174,6 +174,12 @@ export function makeNightRoom(
     doctorSaves: {},
     policeChecks: {},
     policeResults: {},
+    phaseQueue:
+      phase === 'KILLER_PHASE'
+        ? ['DOCTOR_PHASE', 'POLICE_PHASE']
+        : phase === 'DOCTOR_PHASE'
+          ? ['POLICE_PHASE']
+          : [],
   };
 
   const room = makeBaseRoom(config, players, playerOrder, nowMs);

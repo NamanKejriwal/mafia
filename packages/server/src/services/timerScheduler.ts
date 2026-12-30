@@ -85,7 +85,7 @@ export class TimerScheduler {
         return;
       }
       const host = findHost(room);
-      if (!host || host.isConnected) {
+      if (!host || (host.isConnected && !host.isAway)) {
         return;
       }
       onPause(room, this.nowFn());

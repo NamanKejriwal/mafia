@@ -517,6 +517,7 @@ describe('StateProjector', () => {
         doctorSaves: { [p4Doctor]: p6Villager },
         policeChecks: { [p5Police]: p2Killer },
         policeResults: { [p5Police]: { targetId: p2Killer, isKiller: true } },
+        phaseQueue: [],
       };
       room.vote = {
         round: 1,

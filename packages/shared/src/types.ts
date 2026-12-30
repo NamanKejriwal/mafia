@@ -1,5 +1,6 @@
 export type Role = 'KILLER' | 'DOCTOR' | 'POLICE' | 'VILLAGER';
 export type NightRoleKey = 'KILLER' | 'DOCTOR' | 'POLICE';
+export type NightRolePhase = 'KILLER_PHASE' | 'DOCTOR_PHASE' | 'POLICE_PHASE';
 
 export interface NightTimingHistory {
   KILLER: number[];
@@ -64,6 +65,8 @@ export type AudioCueId =
   | 'MAFIA_WINS'
   | 'CHIME_SOFT';
 
+export type AudioMode = 'CLASSIC' | 'FUNNY';
+
 export interface RolePreset {
   readonly killerCount: number;
   readonly doctorCount: number;
@@ -92,6 +95,7 @@ export interface PlayerState {
   isHost: boolean;
   isAlive: boolean;
   isConnected: boolean;
+  isAway?: boolean;
   lastSeenAt: number;
   activeSocketId: string | null;
   role: Role | null;
@@ -119,7 +123,8 @@ export interface ActiveNightState {
   doctorSaves: Record<string, string>;
   policeChecks: Record<string, string>;
   policeResults: Record<string, { targetId: string; isKiller: boolean }>;
-  nextPhaseAfterSleep?: 'DOCTOR_PHASE' | 'POLICE_PHASE' | 'NIGHT_RESOLUTION' | null;
+  phaseQueue: NightRolePhase[];
+  nextPhaseAfterSleep?: NightRolePhase | 'NIGHT_RESOLUTION' | null;
 }
 
 export interface ActiveVoteState {
@@ -176,6 +181,7 @@ export interface RoomState {
   roundNumber: number;
   isPaused: boolean;
   pausedByHostDisconnect: boolean;
+  hostDisconnectedAt?: number | null;
   pausedRemainingMs: number | null;
   pausedWakeBufferRemainingMs: number | null;
   phaseStartedAt: number | null;
@@ -205,6 +211,7 @@ export interface PublicPlayerDTO {
   isHost: boolean;
   isAlive: boolean;
   isConnected: boolean;
+  isAway?: boolean;
   lobbyReady?: boolean;
   roleAcked?: boolean;
   revealedRole?: Role;
@@ -261,6 +268,7 @@ export interface ClientGameSnapshot {
   roundNumber: number;
   isPaused: boolean;
   pausedByHostDisconnect: boolean;
+  hostDisconnectedAt?: number | null;
   phaseStartedAt: number | null;
   wakeBufferEndsAt: number | null;
   phaseEndsAt: number | null;

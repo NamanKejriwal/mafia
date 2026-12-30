@@ -1,4 +1,4 @@
-import type { AudioCueId, GameConfig, KillerSignal, RolePreset } from './types.js';
+import type { AudioCueId, AudioMode, GameConfig, KillerSignal, RolePreset } from './types.js';
 
 export const ROOM_CODE_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
 export const ROOM_CODE_LENGTH = 5;
@@ -71,7 +71,20 @@ export const AUDIO_CLIP_MAP: Readonly<Record<AudioCueId, string>> = {
   CHIME_SOFT: '/audio/chime_soft.mp3',
 } as const;
 
+export const FUNNY_SPEAKER_TEST_CLIP = '/audio/funny/speaker_test.mp3';
+
+export const FUNNY_AUDIO_CLIP_OVERRIDES: Readonly<Partial<Record<AudioCueId, string>>> = {};
+
+export function resolveAudioClipUrl(cueId: AudioCueId, mode: AudioMode = 'CLASSIC'): string {
+  if (mode === 'FUNNY') {
+    return FUNNY_AUDIO_CLIP_OVERRIDES[cueId] ?? AUDIO_CLIP_MAP[cueId];
+  }
+  return AUDIO_CLIP_MAP[cueId];
+}
+
 export const DEFAULT_HOST_DISCONNECT_PAUSE_MS = 10_000;
+export const DEFAULT_HOST_AWAY_PAUSE_MS = 5_000;
+export const HOST_CLAIM_UNLOCK_MS = 60_000;
 export const DEFAULT_ROOM_TTL_MS = 7_200_000;
 export const DEFAULT_JANITOR_INTERVAL_MS = 300_000;
 export const WS_MAX_BUFFER_BYTES = 16_384;
@@ -80,13 +93,13 @@ export const VOTE_RESOLUTION_MS = 10_000;
 export const VOTE_TIE_DEFENSE_MS = 90_000;
 export const NIGHT_1_START_MS = 12_000;
 export const NIGHT_START_MS = 6_500;
-export const NIGHT_SLEEP_MS = 4_000;
+export const NIGHT_SLEEP_MS = 6_000;
 export const KILLER_POST_CONFIRM_MS = 2_000;
 export const DOCTOR_POST_CONFIRM_MS = 2_000;
 export const POLICE_POST_CONFIRM_MS = 4_000;
 export const PROGRESS_COALESCE_MS = 120;
-export const SOCKET_PING_INTERVAL_MS = 10_000;
-export const SOCKET_PING_TIMEOUT_MS = 20_000;
+export const SOCKET_PING_INTERVAL_MS = 5_000;
+export const SOCKET_PING_TIMEOUT_MS = 8_000;
 
 export const RATE_LIMIT_KILLER_SELECT = {
   capacity: 10,

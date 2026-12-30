@@ -107,22 +107,30 @@ describe('sessionStorage helper', () => {
     expect(loadSession(broken)).toBeNull();
     expect(() => saveSession({ roomCode: 'MK7P4', playerId: 'p', sessionToken: 't' }, broken)).not.toThrow();
     expect(() => clearSession(broken)).not.toThrow();
-    expect(loadAudioPrefs(broken)).toEqual({ volume: 0.85, chimeEnabled: true });
-    expect(() => saveAudioPrefs({ volume: 0.5, chimeEnabled: false }, broken)).not.toThrow();
+    expect(loadAudioPrefs(broken)).toEqual({ volume: 0.85, chimeEnabled: true, mode: 'CLASSIC' });
+    expect(() => saveAudioPrefs({ volume: 0.5, chimeEnabled: false, mode: 'FUNNY' }, broken)).not.toThrow();
   });
 
   it('loads default audio prefs and clamps persisted volume to [0, 1]', () => {
     const storage = createMemoryStorage();
-    expect(loadAudioPrefs(storage)).toEqual({ volume: 0.85, chimeEnabled: true });
+    expect(loadAudioPrefs(storage)).toEqual({ volume: 0.85, chimeEnabled: true, mode: 'CLASSIC' });
 
-    saveAudioPrefs({ volume: 1.8, chimeEnabled: false }, storage);
+    saveAudioPrefs({ volume: 1.8, chimeEnabled: false, mode: 'FUNNY' }, storage);
     expect(JSON.parse(storage.data.get(AUDIO_PREFS_STORAGE_KEY)!)).toEqual({
       volume: 1,
       chimeEnabled: false,
+      mode: 'FUNNY',
     });
-    expect(loadAudioPrefs(storage)).toEqual({ volume: 1, chimeEnabled: false });
+    expect(loadAudioPrefs(storage)).toEqual({ volume: 1, chimeEnabled: false, mode: 'FUNNY' });
 
-    saveAudioPrefs({ volume: -0.4, chimeEnabled: true }, storage);
-    expect(loadAudioPrefs(storage)).toEqual({ volume: 0, chimeEnabled: true });
+    saveAudioPrefs({ volume: -0.4, chimeEnabled: true, mode: 'CLASSIC' }, storage);
+    expect(loadAudioPrefs(storage)).toEqual({ volume: 0, chimeEnabled: true, mode: 'CLASSIC' });
+
+    // Legacy prefs saved before mode existed safely default to CLASSIC
+    storage.data.set(
+      AUDIO_PREFS_STORAGE_KEY,
+      JSON.stringify({ volume: 0.6, chimeEnabled: false }),
+    );
+    expect(loadAudioPrefs(storage)).toEqual({ volume: 0.6, chimeEnabled: false, mode: 'CLASSIC' });
   });
 });

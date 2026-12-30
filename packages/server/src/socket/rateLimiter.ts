@@ -1,6 +1,6 @@
 import { RATE_LIMIT_DEFAULT, RATE_LIMIT_KILLER_SELECT } from '@mafia/shared';
 
-export type RateLimitBucket = 'killer_select' | 'default';
+export type RateLimitBucket = 'killer_select' | 'config_update' | 'default';
 
 interface BucketConfig {
   readonly capacity: number;
@@ -15,6 +15,7 @@ interface TokenBucketState {
 
 const BUCKET_CONFIGS: Readonly<Record<RateLimitBucket, BucketConfig>> = {
   killer_select: RATE_LIMIT_KILLER_SELECT,
+  config_update: { capacity: 15, refillPerWindow: 15, windowMs: 2_000 },
   default: RATE_LIMIT_DEFAULT,
 };
 

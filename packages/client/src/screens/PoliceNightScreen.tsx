@@ -5,7 +5,6 @@ import { AlertCircle, AlertTriangle, Check } from 'lucide-react';
 import { CLIENT_EVENTS, type ClientGameSnapshot } from '@mafia/shared';
 import { CountdownDial } from '../components/CountdownDial.js';
 import { CountdownTimer, TimeBar } from '../components/CountdownTimer.js';
-import { PlayerCard } from '../components/PlayerCard.js';
 import { WakeBufferGate } from '../components/WakeBufferGate.js';
 import { clockSync, useCountdown } from '../net/clockSync.js';
 import { emitAck, formatErrorCode } from '../net/socketClient.js';
@@ -41,6 +40,11 @@ function prefersReducedMotion(): boolean {
     typeof window !== 'undefined' &&
     window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
   );
+}
+
+function getInitial(name: string): string {
+  const ch = name.trim().charAt(0);
+  return ch ? ch.toUpperCase() : '?';
 }
 
 export function PoliceNightScreen({ snapshot }: PoliceNightScreenProps) {
@@ -140,7 +144,6 @@ export function PoliceNightScreen({ snapshot }: PoliceNightScreenProps) {
             0.52,
           );
       } else {
-        // Intentionally flat, muted, anti-climactic cold lead
         const tl = gsap.timeline();
         tl.fromTo(
           '.pol-scanline-cold',
@@ -246,7 +249,6 @@ export function PoliceNightScreen({ snapshot }: PoliceNightScreenProps) {
                 : 'border-[#252725] bg-[#060706]'
             }`}
           >
-            {/* Dark forensic scanline */}
             {isHit ? (
               <div
                 aria-hidden="true"
@@ -259,7 +261,6 @@ export function PoliceNightScreen({ snapshot }: PoliceNightScreenProps) {
               />
             )}
 
-            {/* Particles — low-lumen crimson embers (hit) vs faint falling ash (cold) */}
             <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
               {isHit
                 ? DARK_EMBERS.map((pt, i) => (
@@ -291,7 +292,6 @@ export function PoliceNightScreen({ snapshot }: PoliceNightScreenProps) {
                   ))}
             </div>
 
-            {/* Target reticle brackets on Killer hit */}
             {isHit && (
               <>
                 <span aria-hidden="true" className="pol-bracket-tl absolute top-3 left-3 h-5 w-5 border-t-2 border-l-2 border-[#8c342c]" />
@@ -371,17 +371,9 @@ export function PoliceNightScreen({ snapshot }: PoliceNightScreenProps) {
   return (
     <div className="night-stealth flex h-full flex-col bg-sleep">
       <TimeBar secondsLeft={secondsLeft} totalSeconds={totalActionSec} accent="ochre" />
-      <div className="flex items-end justify-between gap-2 px-4 pt-3.5 pb-3 sm:px-5">
-        <div className="min-w-0 flex-1 pr-2">
-          <h2 className="font-display text-[clamp(22px,7vw,30px)] leading-none tracking-[-0.02em] text-[#a39988]">
-            Check a player
-          </h2>
-          <p className="mt-1 text-[12px] text-[#6b645a]">Only you see the result.</p>
-        </div>
-      </div>
 
-      <div className="ledger-scroll flex min-h-0 flex-1 flex-col overflow-y-auto">
-        <section className="flex shrink-0 justify-center border-b border-[#221f1b] px-4 pb-4 pt-2">
+      <div className="ledger-scroll min-h-0 flex-1 overflow-y-auto px-4 pb-4">
+        <header className="flex flex-col items-center pt-3 pb-4 text-center">
           <CountdownDial
             secondsLeft={secondsLeft}
             totalSeconds={totalActionSec}
@@ -390,25 +382,73 @@ export function PoliceNightScreen({ snapshot }: PoliceNightScreenProps) {
             urgentThresholdSec={8}
             stealth
           />
-        </section>
-        <div className="divide-y divide-[#1a1714] border-b border-[#1a1714] opacity-90">
-          {eligible.map((p) => (
-            <PlayerCard
-              key={p.id}
-              name={p.displayName}
-              selected={selectedId === p.id}
-              tone="ochre"
-              onClick={() => {
-                setSelectedId(p.id);
-                setError(null);
-              }}
-            />
-          ))}
+          <h2 className="mt-2 font-display text-[clamp(24px,7vw,30px)] leading-none tracking-[-0.02em] text-[#b5ac9c]">
+            Check a player
+          </h2>
+        </header>
+
+        <div
+          role="radiogroup"
+          aria-label="Choose a player to investigate"
+          className="divide-y divide-[#151310] overflow-hidden rounded-2xl border border-[#1d1a16] bg-[#070706]"
+        >
+          {eligible.map((p) => {
+            const isSelected = selectedId === p.id;
+            return (
+              <button
+                key={p.id}
+                type="button"
+                role="radio"
+                aria-checked={isSelected}
+                onClick={() => {
+                  setSelectedId(p.id);
+                  setError(null);
+                }}
+                className={`tactile-press flex min-h-[58px] w-full cursor-pointer items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors ${
+                  isSelected ? 'bg-[#16130c]' : 'hover:bg-[#0d0c0a]'
+                }`}
+              >
+                <div className="flex min-w-0 items-center gap-3">
+                  <span
+                    aria-hidden="true"
+                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border font-mono text-[13px] font-semibold ${
+                      isSelected
+                        ? 'border-[#6e5d3a] bg-[#211b10] text-[#d4bd8d]'
+                        : 'border-[#26231e] bg-[#0e0d0b] text-[#8b8274]'
+                    }`}
+                  >
+                    {getInitial(p.displayName)}
+                  </span>
+                  <span
+                    className={`truncate text-[15px] font-medium ${
+                      isSelected ? 'text-[#dfd0b1]' : 'text-[#a39988]'
+                    }`}
+                  >
+                    {p.displayName}
+                  </span>
+                </div>
+
+                <span
+                  aria-hidden="true"
+                  className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition-colors ${
+                    isSelected
+                      ? 'border-[#c9a96e] bg-[#c9a96e] text-[#0c0a06]'
+                      : 'border-[#332e27] bg-transparent'
+                  }`}
+                >
+                  {isSelected && <Check className="h-3 w-3" strokeWidth={3} />}
+                </span>
+              </button>
+            );
+          })}
         </div>
-        <p className="px-5 py-3 text-center text-[11px] text-[#5e574e]">You cannot investigate yourself.</p>
+
+        <p className="mt-3 text-center text-[11px] text-[#5e574e]">
+          You cannot investigate yourself.
+        </p>
       </div>
 
-      <div className="safe-bottom border-t border-[#221f1b] bg-[#080807] px-4 pt-3 sm:px-5">
+      <footer className="safe-bottom border-t border-[#1d1a16] bg-[#050504] px-4 pt-3 sm:px-5">
         {error && (
           <p
             role="alert"
@@ -424,10 +464,10 @@ export function PoliceNightScreen({ snapshot }: PoliceNightScreenProps) {
           onClick={() => {
             void handleInvestigate();
           }}
-          className={`tactile-press flex min-h-[52px] w-full cursor-pointer items-center justify-center rounded-panel border px-3 py-2 text-center text-[15px] leading-snug font-semibold ${
+          className={`tactile-press flex min-h-[52px] w-full cursor-pointer items-center justify-center rounded-xl border px-3 py-2 text-center text-[15px] leading-snug font-semibold ${
             selectedId
               ? 'border-[#6e5d3a] bg-[#1a160e] text-[#bfb089] hover:bg-[#241e13]'
-              : 'cursor-not-allowed border-[#24201c] bg-[#0c0b0a] text-[#4d4841]'
+              : 'cursor-not-allowed border-[#1e1b17] bg-[#0b0a09] text-[#4d4841]'
           } disabled:opacity-60`}
         >
           {submitting
@@ -436,7 +476,7 @@ export function PoliceNightScreen({ snapshot }: PoliceNightScreenProps) {
               ? `Investigate ${chosenPlayer.displayName}`
               : 'Select a player'}
         </button>
-      </div>
+      </footer>
     </div>
   );
 }

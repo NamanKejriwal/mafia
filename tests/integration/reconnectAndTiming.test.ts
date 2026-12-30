@@ -16,6 +16,7 @@ import {
 } from '@mafia/shared';
 import { buildServer, type BuiltServer } from '../../packages/server/src/app.js';
 import { loadConfig } from '../../packages/server/src/config.js';
+import { setNightPhaseOrderOverrideForTesting } from '../../packages/server/src/engine/gameEngine.js';
 import { applyStateProgress } from '../../packages/client/src/store/useGameStore.js';
 
 interface TestClient {
@@ -163,11 +164,13 @@ describe('Integration: reconnect, dead-role timing, offline killer, host auto-pa
   let sockets: ClientSocket[];
 
   beforeEach(() => {
+    setNightPhaseOrderOverrideForTesting(['KILLER_PHASE', 'DOCTOR_PHASE', 'POLICE_PHASE']);
     servers = [];
     sockets = [];
   });
 
   afterEach(async () => {
+    setNightPhaseOrderOverrideForTesting(null);
     for (const sock of sockets) {
       if (sock.connected) {
         sock.disconnect();

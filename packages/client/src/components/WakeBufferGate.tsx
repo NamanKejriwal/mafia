@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
-import { Moon } from 'lucide-react';
 import { useCountdown } from '../net/clockSync.js';
+import { CountdownDial } from './CountdownDial.js';
 import { TimeBar } from './CountdownTimer.js';
 
 export interface WakeBufferGateProps {
@@ -30,24 +30,24 @@ export function WakeBufferGate({
     <div className="night-stealth ledger-scroll flex h-full flex-col justify-between overflow-y-auto bg-sleep">
       <TimeBar secondsLeft={secondsLeft} totalSeconds={wakeBufferSec} accent="ochre" />
 
-      <div className="flex flex-1 flex-col items-center justify-center px-5 py-5 text-center sm:px-6">
-        <Moon className="mb-3 size-7 text-[#5e574e]" strokeWidth={1.25} aria-hidden="true" />
-        <p className="mb-1.5 text-[13px] font-medium text-[#756e64]">{roleLabel}</p>
-        <h2 className="font-display text-[clamp(28px,9vw,36px)] leading-none tracking-[-0.02em] text-[#a39988]">
+      <div className="flex flex-1 flex-col items-center justify-center px-5 py-6 text-center sm:px-6">
+        <span className="mb-5 inline-flex items-center rounded-full border border-[#26231e] bg-[#0a0908] px-3.5 py-1 text-[11px] font-semibold tracking-[0.14em] text-[#756e64] uppercase">
+          {roleLabel}
+        </span>
+
+        <CountdownDial
+          secondsLeft={secondsLeft}
+          totalSeconds={wakeBufferSec}
+          phaseLabel="Eyes open"
+          isPaused={isPaused}
+          urgentThresholdSec={-1}
+          stealth
+        />
+
+        <h2 className="mt-5 font-cinzel text-[clamp(28px,8.5vw,34px)] leading-none font-semibold tracking-[0.06em] text-[#a39988]">
           Wake up
         </h2>
-        <div className="mt-6 flex flex-wrap items-baseline justify-center gap-x-2.5 gap-y-1 border-t border-[#221f1b] pt-5">
-          <span
-            aria-live="off"
-            className="font-mono tabular-nums text-[clamp(26px,8vw,32px)] leading-none font-medium text-[#8a8173]"
-          >
-            {secondsLeft}
-          </span>
-          <span className="text-[13px] text-[#6b645a]">
-            s until your turn starts
-          </span>
-        </div>
-        <p className="mt-3 max-w-[240px] text-[13px] leading-relaxed text-[#6b645a]">
+        <p className="mt-3 max-w-[240px] text-[13.5px] leading-relaxed text-[#6b645a]">
           Keep your phone low in your lap.
         </p>
       </div>
@@ -56,7 +56,7 @@ export function WakeBufferGate({
         <button
           type="button"
           onClick={onReady}
-          className="tactile-press flex min-h-[52px] w-full cursor-pointer items-center justify-center rounded-panel border border-[#3a342c] bg-[#0e0d0b] text-[15px] font-semibold text-[#a39988] hover:bg-[#161411]"
+          className="tactile-press flex min-h-[52px] w-full cursor-pointer items-center justify-center rounded-xl border border-[#332e27] bg-[#0d0c0a] text-[15px] font-semibold text-[#a39988] hover:border-[#463f35] hover:bg-[#14120f]"
         >
           Start turn now
         </button>

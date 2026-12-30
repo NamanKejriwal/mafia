@@ -1,4 +1,5 @@
 import type {
+  ClientPresencePayload,
   EmptyPayload,
   KillerSelectPayload,
   RoomReadyPayload,
@@ -44,6 +45,8 @@ export const CLIENT_EVENTS = {
   HOST_FORCE_ADVANCE: 'host:force_advance',
   HOST_RESTART_LOBBY: 'host:restart_lobby',
   HOST_END_GAME: 'host:end_game',
+  CLIENT_PRESENCE: 'client:presence',
+  HOST_CLAIM: 'host:claim',
 } as const;
 
 export const SERVER_EVENTS = {
@@ -87,6 +90,8 @@ export interface ClientToServerEvents {
   [CLIENT_EVENTS.HOST_FORCE_ADVANCE]: (payload: EmptyPayload, ack: AckCallback) => void;
   [CLIENT_EVENTS.HOST_RESTART_LOBBY]: (payload: EmptyPayload, ack: AckCallback) => void;
   [CLIENT_EVENTS.HOST_END_GAME]: (payload: EmptyPayload, ack: AckCallback) => void;
+  [CLIENT_EVENTS.CLIENT_PRESENCE]: (payload: ClientPresencePayload, ack: AckCallback) => void;
+  [CLIENT_EVENTS.HOST_CLAIM]: (payload: EmptyPayload, ack: AckCallback) => void;
 }
 
 export interface ServerToClientEvents {

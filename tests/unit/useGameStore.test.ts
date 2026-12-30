@@ -137,6 +137,7 @@ describe('useGameStore ephemeral state hygiene', () => {
     const store = useGameStore.getState();
     store.setAudioVolume(0.4);
     store.setChimeEnabled(false);
+    store.setAudioMode('FUNNY');
     store.setSnapshot(makeSnapshot({ phase: 'KILLER_PHASE' }));
     store.setKillerGrid(SAMPLE_GRID);
     store.setSuperseded(true);
@@ -153,7 +154,7 @@ describe('useGameStore ephemeral state hygiene', () => {
     expect(next.sessionExpired).toBe(false);
     expect(next.actionError).toBeNull();
     expect(next.audioBlocked).toBe(false);
-    expect(next.audioPrefs).toEqual({ volume: 0.4, chimeEnabled: false });
+    expect(next.audioPrefs).toEqual({ volume: 0.4, chimeEnabled: false, mode: 'FUNNY' });
   });
 
   it('PERF-002: applies matching state:progress patches, ignores stale ones, and applies own progress acks', () => {

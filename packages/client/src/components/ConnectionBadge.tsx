@@ -10,6 +10,7 @@ export function ConnectionBadge({ state }: ConnectionBadgeProps) {
     return null;
   }
 
+  const isOffline = state === 'offline';
   const label =
     state === 'connecting'
       ? 'Connecting'
@@ -18,17 +19,23 @@ export function ConnectionBadge({ state }: ConnectionBadgeProps) {
         : 'Offline';
 
   return (
-    <div
-      role="status"
-      aria-live="polite"
-      className="pointer-events-none absolute top-1 left-1/2 z-50 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-[#3a362f] bg-surface px-3 py-1.5 text-[12px] font-medium text-ochre"
-    >
-      {state === 'offline' ? (
-        <WifiOff className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-      ) : (
-        <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" strokeWidth={1.75} aria-hidden="true" />
-      )}
-      <span>{label}</span>
+    <div className="pointer-events-none relative z-50 flex shrink-0 justify-center px-3 pt-2 pb-1">
+      <div
+        role="status"
+        aria-live="polite"
+        className={`flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11.5px] font-semibold shadow-md backdrop-blur-md ${
+          isOffline
+            ? 'border-[#9e3f35]/55 bg-[#241210]/95 text-[#ef8d82]'
+            : 'border-ochre/35 bg-[#171512]/95 text-ochre'
+        }`}
+      >
+        {isOffline ? (
+          <WifiOff className="h-3 w-3 shrink-0" strokeWidth={2} aria-hidden="true" />
+        ) : (
+          <Loader2 className="h-3 w-3 shrink-0 animate-spin" strokeWidth={2} aria-hidden="true" />
+        )}
+        <span>{label}</span>
+      </div>
     </div>
   );
 }

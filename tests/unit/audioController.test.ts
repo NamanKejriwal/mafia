@@ -157,15 +157,16 @@ describe('AudioController', () => {
     expect(played[played.length - 1]?.url).toBe('/audio/chime_soft.mp3');
   });
 
-  it('plays static player_eliminated.mp3 for PLAYER_ELIMINATED_NIGHT after soft chime without TTS', async () => {
+  it('plays static player_eliminated.mp3 and announces playerName via TTS for PLAYER_ELIMINATED_NIGHT', async () => {
     const { controller, played, spoken } = createFakeAudioDeps();
     controller.setHostMode(true);
     controller.setChimeEnabled(true);
 
     controller.enqueueCue(
-      makeCue({ seq: 1, cueId: 'PLAYER_ELIMINATED_NIGHT', playerName: 'Neha' }),
+      makeCue({ seq: 1, cueId: 'PLAYER_ELIMINATED_NIGHT', playerName: 'Neha', fallbackText: 'Last night, Neha was eliminated.' }),
     );
     controller.enqueueCue(makeCue({ seq: 2, cueId: 'DAWN_WAKE' }));
+    await flushMicrotasks();
     await flushMicrotasks();
     expect(played.map((p) => p.url)).toEqual([
       '/audio/chime_soft.mp3',
@@ -173,7 +174,7 @@ describe('AudioController', () => {
       '/audio/chime_soft.mp3',
       '/audio/dawn_wake.mp3',
     ]);
-    expect(spoken).toEqual([]);
+    expect(spoken).toEqual(['Last night, Neha was eliminated.']);
   });
 });
 
@@ -464,5 +465,50 @@ describe('AudioController night ambient bed', () => {
     // Explicit resetSeq() still cancels speech for room leave / cleanup
     controller.resetSeq();
     expect(getCancelled()).toBe(2);
+  });
+
+  it('plays funny speaker test clip only during testSpeakerAudio in FUNNY mode', async () => {
+    const preloadUrl = vi.fn();
+    const played: string[] = [];
+    const controller = new AudioController({
+      playClip: vi.fn(async (url: string) => {
+        played.push(url);
+      }),
+      preloadUrl,
+      speak: vi.fn((_t, _v, onEnd) => onEnd()),
+      cancelSpeech: vi.fn(),
+    });
+
+    controller.setHostMode(true);
+    expect(preloadUrl.mock.calls.map((c) => c[0])).not.toContain('/audio/funny/speaker_test.mp3');
+
+    // Classic mode speaker check uses soft chime
+    await controller.testSpeakerAudio();
+    expect(played).toEqual(['/audio/chime_soft.mp3']);
+
+    // Switching to FUNNY mode in Host mode preloads the funny speaker test clip
+    controller.setAudioMode('FUNNY');
+    expect(preloadUrl.mock.calls.map((c) => c[0])).toContain('/audio/funny/speaker_test.mp3');
+
+    // testSpeakerAudio uses funny clip
+    await controller.testSpeakerAudio();
+    expect(played[played.length - 1]).toBe('/audio/funny/speaker_test.mp3');
+
+    // unlockAudio and in-game cues keep normal clips (no funny speaker clip leaks)
+    await controller.unlockAudio();
+    controller.setChimeEnabled(true);
+    controller.enqueueCue(makeCue({ seq: 1, cueId: 'CHIME_SOFT' }));
+    controller.enqueueCue(makeCue({ seq: 2, cueId: 'KILLERS_WAKE' }));
+    await flushMicrotasks();
+    await flushMicrotasks();
+
+    expect(played).toEqual([
+      '/audio/chime_soft.mp3',
+      '/audio/funny/speaker_test.mp3',
+      '/audio/chime_soft.mp3',
+      '/audio/chime_soft.mp3',
+      '/audio/chime_soft.mp3',
+      '/audio/killers_wake.mp3',
+    ]);
   });
 });

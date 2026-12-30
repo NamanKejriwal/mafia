@@ -19,6 +19,7 @@ import {
 import { applyStateProgress } from '../../packages/client/src/store/useGameStore.js';
 import { buildServer, type BuiltServer } from '../../packages/server/src/app.js';
 import { loadConfig } from '../../packages/server/src/config.js';
+import { setNightPhaseOrderOverrideForTesting } from '../../packages/server/src/engine/gameEngine.js';
 
 interface TestClient {
   socket: ClientSocket;
@@ -195,11 +196,13 @@ describe('Integration: full 8-player multi-match lifecycle (T5.2)', () => {
   let sockets: ClientSocket[];
 
   beforeEach(() => {
+    setNightPhaseOrderOverrideForTesting(['KILLER_PHASE', 'DOCTOR_PHASE', 'POLICE_PHASE']);
     servers = [];
     sockets = [];
   });
 
   afterEach(async () => {
+    setNightPhaseOrderOverrideForTesting(null);
     for (const sock of sockets) {
       if (sock.connected) {
         sock.disconnect();
@@ -557,7 +560,7 @@ describe('Integration: full 8-player multi-match lifecycle (T5.2)', () => {
     );
     expect(room.night!.killerSelections).toEqual({});
     expect(room.night!.killerLockedTargetId).toBeNull();
-    expect(timers.pending.get(roomCode)?.durationMs).toBe(4_000);
+    expect(timers.pending.get(roomCode)?.durationMs).toBe(6_000);
     timers.triggerPhaseExpiry(roomCode);
     await Promise.all(
       clients.map((c) => waitForSnapshot(c, (s) => s.phase === 'DOCTOR_PHASE', 'DOCTOR_PHASE')),

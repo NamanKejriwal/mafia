@@ -21,6 +21,20 @@ export { clearSession, loadSession, saveSession };
 
 const ACK_TIMEOUT_MS = 10_000;
 
+const RETRYABLE_EVENTS = new Set<keyof ClientToServerEvents>([
+  CLIENT_EVENTS.ROLE_ACK,
+  CLIENT_EVENTS.NIGHT_KILLER_SELECT,
+  CLIENT_EVENTS.NIGHT_DOCTOR_CONFIRM,
+  CLIENT_EVENTS.NIGHT_POLICE_CONFIRM,
+  CLIENT_EVENTS.DAY_VOTE_CONFIRM,
+]);
+
+interface PendingAction {
+  event: keyof ClientToServerEvents;
+  payload: unknown;
+  phaseVersion: number;
+}
+
 export type TypedClientSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
 
 type EventData<E extends keyof ClientToServerEvents> = Parameters<ClientToServerEvents[E]>[1] extends (
@@ -34,6 +48,8 @@ type EventPayload<E extends keyof ClientToServerEvents> = Parameters<ClientToSer
 let socketInstance: TypedClientSocket | null = null;
 let listenersBound = false;
 let reconnectInFlight = false;
+let awaitingReconnectSnapshot = false;
+let pendingAction: PendingAction | null = null;
 let visibilityCleanup: (() => void) | null = null;
 let lastWakePingAt = 0;
 
@@ -142,6 +158,18 @@ function getSocket(): TypedClientSocket {
       clockSync.recordSnapshotTime(snapshot.serverTimeMs);
       useGameStore.getState().setSnapshot(snapshot);
       audioController.setHostMode(snapshot.me.isHost);
+
+      if (awaitingReconnectSnapshot) {
+        awaitingReconnectSnapshot = false;
+        const queued = pendingAction;
+        pendingAction = null;
+        if (queued && queued.phaseVersion === snapshot.phaseVersion) {
+          void emitAck(
+            queued.event,
+            queued.payload as EventPayload<typeof queued.event>,
+          );
+        }
+      }
     });
 
     sock.on(SERVER_EVENTS.STATE_PROGRESS, (progress) => {
@@ -214,6 +242,8 @@ export function connectSocket(): TypedClientSocket {
 }
 
 export function disconnectSocket(): void {
+  pendingAction = null;
+  awaitingReconnectSnapshot = false;
   if (!socketInstance) return;
   socketInstance.io.opts.reconnection = false;
   socketInstance.disconnect();
@@ -229,6 +259,15 @@ export function emitAck<E extends keyof ClientToServerEvents>(
   const initialSnapshot = useGameStore.getState().snapshot;
   const phaseVersionAtSend = initialSnapshot?.phaseVersion;
   const serverTimeAtSend = initialSnapshot?.serverTimeMs;
+
+  if (!sock.connected && RETRYABLE_EVENTS.has(event) && phaseVersionAtSend !== undefined) {
+    return Promise.resolve({
+      ok: false,
+      code: 'TIME_EXPIRED',
+      message: 'You are offline — reconnecting. Tap again once connected.',
+      serverTimeMs: clockSync.getServerNow(),
+    } as AckResponse<EventData<E>>);
+  }
 
   return new Promise<AckResponse<EventData<E>>>((resolve) => {
     let settled = false;
@@ -293,8 +332,11 @@ export async function attemptAutoReconnect(): Promise<void> {
 
   reconnectInFlight = true;
   try {
+    awaitingReconnectSnapshot = pendingAction !== null;
     const res = await emitAck(CLIENT_EVENTS.ROOM_RECONNECT, session);
     if (!res.ok) {
+      awaitingReconnectSnapshot = false;
+      pendingAction = null;
       if (res.code === 'ROOM_NOT_FOUND') {
         clearSession();
         audioController.setHostMode(false);
@@ -316,17 +358,29 @@ export function attachVisibilityReconnect(): () => void {
   if (visibilityCleanup) {
     return visibilityCleanup;
   }
-  const onVisible = () => {
-    if (document.visibilityState !== 'visible') return;
+  const onVisibilityChange = () => {
     if (useGameStore.getState().superseded) return;
+    const session = loadSession();
+    if (document.hidden || document.visibilityState === 'hidden') {
+      if (session && socketInstance?.connected) {
+        void emitAck(CLIENT_EVENTS.CLIENT_PRESENCE, { away: true });
+      }
+      return;
+    }
     const sock = connectSocket();
     if (sock.connected) {
+      if (session) {
+        void emitAck(CLIENT_EVENTS.CLIENT_PRESENCE, { away: false });
+      }
       void attemptAutoReconnect();
     }
+    if (useGameStore.getState().snapshot?.me.isHost === true) {
+      void audioController.checkAudioHealth();
+    }
   };
-  document.addEventListener('visibilitychange', onVisible);
+  document.addEventListener('visibilitychange', onVisibilityChange);
   visibilityCleanup = () => {
-    document.removeEventListener('visibilitychange', onVisible);
+    document.removeEventListener('visibilitychange', onVisibilityChange);
     visibilityCleanup = null;
   };
   return visibilityCleanup;

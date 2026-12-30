@@ -3,6 +3,7 @@ import {
   CONFIG_BOUNDS,
   DAY_ANNOUNCEMENT_MS,
   DOCTOR_POST_CONFIRM_MS,
+  HOST_CLAIM_UNLOCK_MS,
   KILLER_POST_CONFIRM_MS,
   MIN_PLAYERS,
   NIGHT_1_START_MS,
@@ -17,8 +18,11 @@ import {
   type AudioCueDTO,
   type AudioCueId,
   type ErrorCode,
+  type GameConfig,
+  type GamePhase,
   type KillerSelectPayload,
   type NightRoleKey,
+  type NightRolePhase,
   type NightTimingHistory,
   type PlayerState,
   type PoliceResultDTO,
@@ -270,15 +274,64 @@ function getAllKillerIds(room: RoomState): string[] {
   return ids;
 }
 
+const NIGHT_PHASES: ReadonlySet<GamePhase> = new Set([
+  'NIGHT_START',
+  'KILLER_PHASE',
+  'DOCTOR_PHASE',
+  'POLICE_PHASE',
+  'NIGHT_SLEEP',
+  'NIGHT_RESOLUTION',
+]);
+
+let nightPhaseOrderOverride: ReadonlyArray<NightRolePhase> | null = null;
+
+export function setNightPhaseOrderOverrideForTesting(
+  order: ReadonlyArray<NightRolePhase> | null,
+): void {
+  nightPhaseOrderOverride = order ? [...order] : null;
+}
+
+function createNightPhaseQueue(config: Readonly<GameConfig>): NightRolePhase[] {
+  if (nightPhaseOrderOverride !== null) {
+    return [...nightPhaseOrderOverride];
+  }
+  const phases: NightRolePhase[] = ['KILLER_PHASE'];
+  if (config.doctorCount > 0) {
+    phases.push('DOCTOR_PHASE');
+  }
+  if (config.policeCount > 0) {
+    phases.push('POLICE_PHASE');
+  }
+  for (let i = phases.length - 1; i > 0; i -= 1) {
+    const j = randomInt(i + 1);
+    const tmp = phases[i]!;
+    phases[i] = phases[j]!;
+    phases[j] = tmp;
+  }
+  return phases;
+}
+
+function wakeCueForPhase(phase: NightRolePhase): AudioCueId {
+  switch (phase) {
+    case 'KILLER_PHASE':
+      return 'KILLERS_WAKE';
+    case 'DOCTOR_PHASE':
+      return 'DOCTOR_WAKE';
+    case 'POLICE_PHASE':
+      return 'POLICE_WAKE';
+  }
+}
+
 function clearPauseState(room: RoomState): void {
   room.isPaused = false;
   room.pausedByHostDisconnect = false;
+  room.hostDisconnectedAt = null;
   room.pausedRemainingMs = null;
   room.pausedInternalRemainingMs = null;
   room.pausedWakeBufferRemainingMs = null;
 }
 
-function createNightState(nightNumber: number): ActiveNightState {
+function createNightState(nightNumber: number, config: Readonly<GameConfig>): ActiveNightState {
   return {
     nightNumber,
     killerSelections: {},
@@ -288,6 +341,7 @@ function createNightState(nightNumber: number): ActiveNightState {
     doctorSaves: {},
     policeChecks: {},
     policeResults: {},
+    phaseQueue: createNightPhaseQueue(config),
     nextPhaseAfterSleep: null,
   };
 }
@@ -296,7 +350,7 @@ function enterNightSleep(
   room: RoomState,
   effects: EngineEffects,
   sleepCue: AudioCueId,
-  nextPhase: 'DOCTOR_PHASE' | 'POLICE_PHASE' | 'NIGHT_RESOLUTION',
+  nextPhase: NightRolePhase | 'NIGHT_RESOLUTION',
   nowMs: number,
 ): void {
   clearPauseState(room);
@@ -607,12 +661,16 @@ function advanceCurrentPhase(
     case 'ROLE_REVEAL':
       enterNightStart(room, effects, nowMs);
       return;
-    case 'NIGHT_START':
-      room.night = createNightState(room.roundNumber);
-      enterNightRolePhase(room, effects, 'KILLER_PHASE', 'KILLERS_WAKE', nowMs);
-      effects.killerGridBroadcast = true;
+    case 'NIGHT_START': {
+      room.night = createNightState(room.roundNumber, room.config);
+      const firstPhase = room.night.phaseQueue.shift() ?? 'KILLER_PHASE';
+      enterNightRolePhase(room, effects, firstPhase, wakeCueForPhase(firstPhase), nowMs);
+      if (firstPhase === 'KILLER_PHASE') {
+        effects.killerGridBroadcast = true;
+      }
       return;
-    case 'KILLER_PHASE':
+    }
+    case 'KILLER_PHASE': {
       if (fromTimeout && getLivingIdsByRole(room, 'KILLER').length > 0) {
         recordNightRoleDuration(room, 'KILLER', nowMs);
       }
@@ -624,31 +682,38 @@ function advanceCurrentPhase(
         room.night.killerLockedTargetId = null;
         room.night.killerConfirmedIds = [];
       }
-      enterNightSleep(room, effects, 'KILLERS_SLEEP', 'DOCTOR_PHASE', nowMs);
+      const nextPhase = room.night?.phaseQueue.shift() ?? 'NIGHT_RESOLUTION';
+      enterNightSleep(room, effects, 'KILLERS_SLEEP', nextPhase, nowMs);
       return;
-    case 'DOCTOR_PHASE':
+    }
+    case 'DOCTOR_PHASE': {
       if (fromTimeout && getLivingIdsByRole(room, 'DOCTOR').length > 0) {
         recordNightRoleDuration(room, 'DOCTOR', nowMs);
       }
       clearNightPhaseTiming(room);
-      enterNightSleep(room, effects, 'DOCTOR_SLEEP', 'POLICE_PHASE', nowMs);
+      const nextPhase = room.night?.phaseQueue.shift() ?? 'NIGHT_RESOLUTION';
+      enterNightSleep(room, effects, 'DOCTOR_SLEEP', nextPhase, nowMs);
       return;
-    case 'POLICE_PHASE':
+    }
+    case 'POLICE_PHASE': {
       if (fromTimeout && getLivingIdsByRole(room, 'POLICE').length > 0) {
         recordNightRoleDuration(room, 'POLICE', nowMs);
       }
       clearNightPhaseTiming(room);
-      enterNightSleep(room, effects, 'POLICE_SLEEP', 'NIGHT_RESOLUTION', nowMs);
+      const nextPhase = room.night?.phaseQueue.shift() ?? 'NIGHT_RESOLUTION';
+      enterNightSleep(room, effects, 'POLICE_SLEEP', nextPhase, nowMs);
       return;
+    }
     case 'NIGHT_SLEEP': {
       const next = room.night?.nextPhaseAfterSleep ?? 'NIGHT_RESOLUTION';
       if (room.night) {
         room.night.nextPhaseAfterSleep = null;
       }
-      if (next === 'DOCTOR_PHASE') {
-        enterNightRolePhase(room, effects, 'DOCTOR_PHASE', 'DOCTOR_WAKE', nowMs);
-      } else if (next === 'POLICE_PHASE') {
-        enterNightRolePhase(room, effects, 'POLICE_PHASE', 'POLICE_WAKE', nowMs);
+      if (next === 'KILLER_PHASE' || next === 'DOCTOR_PHASE' || next === 'POLICE_PHASE') {
+        enterNightRolePhase(room, effects, next, wakeCueForPhase(next), nowMs);
+        if (next === 'KILLER_PHASE') {
+          effects.killerGridBroadcast = true;
+        }
       } else {
         runNightResolution(room, effects, nowMs);
       }
@@ -1213,6 +1278,7 @@ export function pauseGame(
       const effects = emptyEffects();
       if (!room.pausedByHostDisconnect) {
         room.pausedByHostDisconnect = true;
+        room.hostDisconnectedAt = room.hostDisconnectedAt ?? nowMs;
         room.updatedAt = nowMs;
         effects.snapshotAll = true;
       }
@@ -1229,6 +1295,7 @@ export function pauseGame(
 
   room.isPaused = true;
   room.pausedByHostDisconnect = options?.byHostDisconnect === true;
+  room.hostDisconnectedAt = options?.byHostDisconnect === true ? nowMs : null;
   room.pausedRemainingMs =
     room.phaseEndsAt !== null ? Math.max(0, room.phaseEndsAt - nowMs) : null;
   room.pausedInternalRemainingMs =
@@ -1263,6 +1330,20 @@ export function resumeGame(room: RoomState, actorId: string, nowMs: number): Eng
   room.updatedAt = nowMs;
 
   const effects = emptyEffects();
+  if (
+    room.phase === 'ROLE_REVEAL' &&
+    room.playerOrder.every((id) => !room.players[id]?.isAlive || room.players[id]?.roleAcked)
+  ) {
+    enterNightStart(room, effects, nowMs);
+    return { ok: true, room, effects };
+  }
+  if ((room.phase === 'VOTING' || room.phase === 'VOTE_TIE_ROUND') && room.vote !== null) {
+    const livingIds = getLivingIdsByRole(room);
+    if (livingIds.length > 0 && livingIds.every((id) => hasOwn(room.vote!.votes, id))) {
+      runVoteResolution(room, effects, nowMs);
+      return { ok: true, room, effects };
+    }
+  }
   if (remainingMs !== null) {
     room.phaseEndsAt = nowMs + remainingMs;
     room.internalPhaseEndsAt =
@@ -1504,4 +1585,75 @@ export function leaveRoom(
   room.updatedAt = nowMs;
   effects.snapshotAll = true;
   return { ok: true, room, roomDeleted: false, effects };
+}
+
+export function setPlayerPresence(
+  room: RoomState,
+  actorId: string,
+  away: boolean,
+  nowMs: number,
+): EngineResult {
+  const actor = getPlayer(room, actorId);
+  if (!actor || !actor.isConnected) {
+    return fail('UNAUTHORIZED', 'Player is not connected');
+  }
+
+  const effects = emptyEffects();
+  if (Boolean(actor.isAway) === away) {
+    return { ok: true, room, effects };
+  }
+
+  actor.isAway = away;
+  room.updatedAt = nowMs;
+
+  if (!NIGHT_PHASES.has(room.phase)) {
+    effects.snapshotAll = true;
+  }
+  return { ok: true, room, effects };
+}
+
+export function claimHost(
+  room: RoomState,
+  actorId: string,
+  nowMs: number,
+): EngineResult {
+  const claimant = getPlayer(room, actorId);
+  if (!claimant || !claimant.isConnected) {
+    return fail('UNAUTHORIZED', 'Player is not connected');
+  }
+  const currentHost = room.playerOrder
+    .map((id) => room.players[id])
+    .find((p) => p?.isHost);
+  const canClaimActive =
+    isActiveGamePhase(room) && room.isPaused && room.pausedByHostDisconnect;
+  const canClaimInactive =
+    (room.phase === 'LOBBY' || room.phase === 'GAME_OVER') && !currentHost?.isConnected;
+  if (!canClaimActive && !canClaimInactive) {
+    return fail('WRONG_PHASE', 'Host cannot be claimed right now');
+  }
+  if (claimant.isHost) {
+    return fail('INVALID_TARGET', 'You are already the Host');
+  }
+  if (
+    room.hostDisconnectedAt == null ||
+    nowMs - room.hostDisconnectedAt < HOST_CLAIM_UNLOCK_MS
+  ) {
+    return fail('WRONG_PHASE', 'Host takeover is not available yet');
+  }
+
+  for (const id of room.playerOrder) {
+    const p = room.players[id];
+    if (p?.isHost) {
+      p.isHost = false;
+    }
+  }
+  claimant.isHost = true;
+  room.pausedByHostDisconnect = false;
+  room.hostDisconnectedAt = null;
+  room.phaseVersion += 1;
+  room.updatedAt = nowMs;
+
+  const effects = emptyEffects();
+  effects.snapshotAll = true;
+  return { ok: true, room, effects };
 }

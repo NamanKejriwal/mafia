@@ -18,6 +18,7 @@ import {
   CONFIG_BOUNDS,
   getSuggestedPreset,
   validateGameConfig,
+  type AudioMode,
   type ClientGameSnapshot,
   type GameMode,
   type RoomConfigUpdatePayload,
@@ -32,10 +33,10 @@ import { emitAck, formatErrorCode } from '../net/socketClient.js';
 import { useGameStore } from '../store/useGameStore.js';
 
 const timers = [
-  { key: 'wakeBufferSec', label: 'Wake buffer' },
-  { key: 'nightActionSec', label: 'Night turn' },
-  { key: 'discussionSec', label: 'Discussion' },
-  { key: 'votingSec', label: 'Voting' },
+  { key: 'wakeBufferSec', label: 'Eyes-open delay', hint: 'Pause before night screen lights up' },
+  { key: 'nightActionSec', label: 'Night choice', hint: 'Time for night roles to pick' },
+  { key: 'discussionSec', label: 'Day discussion', hint: 'Time to talk before voting' },
+  { key: 'votingSec', label: 'Voting time', hint: 'Time to cast a vote' },
 ] as const;
 type TimerKey = (typeof timers)[number]['key'];
 type TimerDrafts = Partial<Record<TimerKey, string>>;
@@ -62,8 +63,10 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
   const [changingReady, setChangingReady] = useState(false);
 
   const audioUnlocked = useGameStore((s) => s.audioUnlocked);
+  const audioPrefs = useGameStore((s) => s.audioPrefs);
   const setAudioUnlocked = useGameStore((s) => s.setAudioUnlocked);
   const setAudioBlocked = useGameStore((s) => s.setAudioBlocked);
+  const setAudioMode = useGameStore((s) => s.setAudioMode);
   const actionError = useGameStore((s) => s.actionError);
   const setActionError = useGameStore((s) => s.setActionError);
 
@@ -203,7 +206,7 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
 
   const handleTestAudio = async () => {
     setLocalError(null);
-    const ok = await audioController.unlockAudio();
+    const ok = await audioController.testSpeakerAudio();
     setAudioUnlocked(ok);
     setAudioBlocked(!ok);
     if (!ok) {
@@ -250,21 +253,21 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
     dotClass: string,
   ) => (
     <div className="flex items-center justify-between py-2.5">
-      <span className="flex items-center gap-2.5 text-[15px] font-medium text-bone">
+      <span className="flex items-center gap-2.5 text-[14px] font-medium text-bone">
         <span aria-hidden="true" className={`h-2 w-2 rounded-full ${dotClass}`} />
         {label}
       </span>
-      <div className="flex items-center gap-2.5">
+      <div className="flex items-center gap-2">
         <button
           type="button"
           aria-label={`Decrease ${label}`}
           disabled={val <= min}
           onClick={() => onChange(Math.max(min, val - 1))}
-          className="tactile-press flex h-11 w-11 cursor-pointer items-center justify-center rounded-full border border-edge bg-canvas text-bone hover:bg-hover disabled:cursor-not-allowed disabled:opacity-35"
+          className="tactile-press flex h-10 w-10 cursor-pointer items-center justify-center rounded-full border border-edge bg-surface text-bone hover:bg-hover disabled:cursor-not-allowed disabled:opacity-35"
         >
           <Minus className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
         </button>
-        <span className="font-mono tabular-nums w-6 text-center text-[16px] font-semibold text-bone">
+        <span className="font-mono tabular-nums w-6 text-center text-[15px] font-semibold text-bone">
           {val}
         </span>
         <button
@@ -272,7 +275,7 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
           aria-label={`Increase ${label}`}
           disabled={val >= max}
           onClick={() => onChange(Math.min(max, val + 1))}
-          className="tactile-press flex h-11 w-11 cursor-pointer items-center justify-center rounded-full border border-edge bg-canvas text-bone hover:bg-hover disabled:cursor-not-allowed disabled:opacity-35"
+          className="tactile-press flex h-10 w-10 cursor-pointer items-center justify-center rounded-full border border-edge bg-surface text-bone hover:bg-hover disabled:cursor-not-allowed disabled:opacity-35"
         >
           <Plus className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
         </button>
@@ -283,13 +286,96 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
   const displayedError = localError ?? actionError;
   const emptySlotCount = Math.max(0, 4 - players.length);
   const rulesInvalid = (players.length >= 4 && !validation.valid) || Boolean(invalidTimer);
-  const compactRoleLine =
-    players.length < 4 && villagers < 0
-      ? 'Auto-balances at 4 players'
-      : `${config.killerCount}K · ${config.doctorCount}D · ${config.policeCount}P · ${villagers}V`;
   const modeLabel = config.gameMode === 'CLASSIC' ? 'Classic' : 'Masked';
   const voteLabel = config.voteVisibility === 'ANONYMOUS' ? 'Anonymous' : 'Votes shown';
-  const tieLabel = config.tieBreakRule === 'RUNOFF' ? 'Runoff' : 'Full revote';
+  const tieLabel = config.tieBreakRule === 'RUNOFF' ? 'Tie-breaker' : 'Full revote';
+  const roleItems = [
+    {
+      label: config.killerCount === 1 ? 'Killer' : 'Killers',
+      count: config.killerCount,
+      dotClass: 'bg-[#d46055]',
+    },
+    {
+      label: config.doctorCount === 1 ? 'Doctor' : 'Doctors',
+      count: config.doctorCount,
+      dotClass: 'bg-[#4f9d76]',
+    },
+    {
+      label: 'Police',
+      count: config.policeCount,
+      dotClass: 'bg-[#5d8fc9]',
+    },
+    {
+      label: villagers === 1 ? 'Villager' : 'Villagers',
+      count: villagers,
+      dotClass: 'bg-stone',
+    },
+  ];
+  const rulePills = [
+    modeLabel,
+    voteLabel,
+    tieLabel,
+    `${config.discussionSec}s talk`,
+    `${config.votingSec}s vote`,
+  ];
+  const setupCardBody = (
+    <>
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[11px] font-semibold tracking-[0.1em] text-dim uppercase">
+          Game setup
+        </span>
+        {isHost ? (
+          <span
+            className={`inline-flex shrink-0 items-center gap-0.5 text-[12px] font-semibold ${
+              rulesInvalid ? 'text-[#ef8d82]' : 'text-ochre'
+            }`}
+          >
+            Edit
+            <ChevronRight className="h-4 w-4" strokeWidth={2} aria-hidden="true" />
+          </span>
+        ) : (
+          <span className="rounded-md bg-canvas/80 px-2 py-0.5 text-[11px] font-medium text-stone">
+            {modeLabel}
+          </span>
+        )}
+      </div>
+
+      {players.length < 4 && villagers < 0 ? (
+        <p className="mt-2.5 text-[13px] font-medium text-stone">
+          Roles auto-balance at 4 players
+        </p>
+      ) : (
+        <div className="mt-3 grid grid-cols-4 gap-1 sm:gap-2">
+          {roleItems.map((item) => (
+            <div key={item.label} className="min-w-0 flex flex-col items-center rounded-xl bg-canvas/55 px-0.5 py-2 text-center sm:px-1">
+              <span
+                className={`text-[18px] leading-none font-semibold tabular-nums ${
+                  rulesInvalid ? 'text-[#ef8d82]' : 'text-bone'
+                }`}
+              >
+                {item.count}
+              </span>
+              <span className="mt-1.5 inline-flex max-w-full items-center gap-1 text-[10px] leading-none font-medium text-stone sm:text-[11px]">
+                <span aria-hidden="true" className={`h-1.5 w-1.5 shrink-0 rounded-full ${item.dotClass}`} />
+                <span className="whitespace-nowrap">{item.label}</span>
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-hairline/60 pt-2.5">
+        {rulePills.map((pill) => (
+          <span
+            key={pill}
+            className="rounded-md bg-canvas/80 px-2 py-0.5 text-[11px] font-medium text-stone"
+          >
+            {pill}
+          </span>
+        ))}
+      </div>
+    </>
+  );
 
   return (
     <div className="relative flex h-full flex-col bg-canvas">
@@ -364,41 +450,23 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
           </p>
         </section>
 
-        {/* Compact Single-Row Setup Summary */}
+        {/* Game Setup Summary */}
         <section className="mb-6">
           {isHost ? (
             <button
               type="button"
               onClick={() => setRulesOpen(true)}
-              className={`tactile-press flex min-h-[52px] w-full cursor-pointer items-center justify-between gap-3 rounded-xl border px-4 py-2.5 text-left transition-colors ${
+              className={`tactile-press block w-full cursor-pointer rounded-2xl border p-3 text-left transition-colors sm:p-3.5 ${
                 rulesInvalid
                   ? 'border-[#61241e] bg-[#1a1110]'
-                  : 'border-hairline bg-surface/65 hover:border-edge hover:bg-surface'
+                  : 'border-hairline bg-surface/50 hover:border-edge hover:bg-surface/75'
               }`}
             >
-              <div className="min-w-0">
-                <p className={`text-[12px] leading-snug font-medium sm:text-[13px] ${rulesInvalid ? 'text-[#ef8d82]' : 'text-bone'}`}>
-                  <span className="font-mono whitespace-nowrap">{compactRoleLine}</span>
-                  <span className="font-sans text-dim"> · {modeLabel}</span>
-                </p>
-                <p className="mt-0.5 text-[11px] leading-snug text-stone">
-                  {voteLabel} · {tieLabel} · {config.discussionSec}s/{config.votingSec}s
-                </p>
-              </div>
-              <span className={`inline-flex shrink-0 items-center gap-0.5 text-[12px] font-semibold ${rulesInvalid ? 'text-[#ef8d82]' : 'text-ochre'}`}>
-                Rules
-                <ChevronRight className="h-4 w-4" strokeWidth={2} aria-hidden="true" />
-              </span>
+              {setupCardBody}
             </button>
           ) : (
-            <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-xl border border-hairline/80 bg-surface/40 px-3.5 py-2.5 text-center text-[12px] text-stone">
-              <span className="font-mono font-medium text-bone">{compactRoleLine}</span>
-              <span className="text-dim">·</span>
-              <span>{modeLabel}</span>
-              <span className="text-dim">·</span>
-              <span>{voteLabel}</span>
-              <span className="text-dim">·</span>
-              <span>{tieLabel}</span>
+            <div className="rounded-2xl border border-hairline/80 bg-surface/40 p-3 sm:p-3.5">
+              {setupCardBody}
             </div>
           )}
 
@@ -416,7 +484,7 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
                   }}
                   className="tactile-press min-h-[36px] shrink-0 cursor-pointer rounded-lg border border-ochre/50 bg-ochre/12 px-2.5 text-[12px] font-semibold text-ochre hover:bg-ochre/22"
                 >
-                  Use {suggested.killerCount}K·{suggested.doctorCount}D·{suggested.policeCount}P
+                  Auto-balance roles
                 </button>
               )}
             </div>
@@ -427,7 +495,8 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
         <section className="pb-4">
           <div className="mb-2 flex items-center justify-between px-1">
             <h2 className="text-[12px] font-semibold tracking-[0.1em] text-stone uppercase">
-              Players · {players.length}/{config.maxPlayers}
+              Players
+              <span className="ml-1.5 font-mono text-dim">{players.length}/{config.maxPlayers}</span>
             </h2>
             {guests.length > 0 && (
               <span
@@ -493,6 +562,11 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
                   </div>
 
                   <div className="flex shrink-0 items-center gap-1.5">
+                    {p.isConnected && p.isAway && (
+                      <span className="inline-flex items-center rounded-full border border-ochre/35 bg-[#1e1911] px-2 py-0.5 text-[11px] font-medium text-ochre">
+                        Away
+                      </span>
+                    )}
                     {!p.isHost && p.isConnected && (
                       isReadyGuest ? (
                         <span className="inline-flex items-center gap-1 rounded-full bg-[#14251c] px-2.5 py-1 text-[11px] font-semibold text-[#8ee0b2]">
@@ -581,22 +655,49 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
         {isHost ? (
           <div className="space-y-2.5">
             {!audioUnlocked && (
-              <div className="flex items-center justify-between gap-2 rounded-xl border border-ochre/35 bg-[#1a1711] px-3 py-1.5">
-                <div className="flex min-w-0 items-center gap-2">
-                  <Volume2 className="h-4 w-4 shrink-0 text-ochre" strokeWidth={1.75} aria-hidden="true" />
-                  <span className="truncate text-[12px] font-medium text-ochre">
-                    Test speaker before starting
-                  </span>
+              <div className="rounded-xl border border-ochre/35 bg-[#1a1711] px-3 py-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <Volume2 className="h-4 w-4 shrink-0 text-ochre" strokeWidth={1.75} aria-hidden="true" />
+                    <span className="truncate text-[12px] font-medium text-ochre">
+                      Test speaker before starting
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void handleTestAudio();
+                    }}
+                    className="tactile-press min-h-[38px] shrink-0 cursor-pointer rounded-lg bg-ochre px-3 text-[12px] font-semibold text-canvas hover:bg-bone"
+                  >
+                    Test audio
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    void handleTestAudio();
-                  }}
-                  className="tactile-press min-h-[38px] shrink-0 cursor-pointer rounded-lg bg-ochre px-3 text-[12px] font-semibold text-canvas hover:bg-bone"
-                >
-                  Test audio
-                </button>
+                <div className="mt-2 flex items-center justify-between gap-2 border-t border-ochre/20 pt-2">
+                  <span className="text-[11.5px] font-medium text-stone">Sound mode</span>
+                  <div className="grid grid-cols-2 gap-1 rounded-lg bg-canvas/80 p-0.5">
+                    {(
+                      [
+                        ['CLASSIC', 'Classic'],
+                        ['FUNNY', 'Funny'],
+                      ] as ReadonlyArray<readonly [AudioMode, string]>
+                    ).map(([id, lbl]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        aria-pressed={audioPrefs.mode === id}
+                        onClick={() => setAudioMode(id)}
+                        className={`tactile-press min-h-[30px] cursor-pointer rounded-md px-2.5 text-[11.5px] transition-colors ${
+                          audioPrefs.mode === id
+                            ? 'bg-bone font-semibold text-canvas shadow-sm'
+                            : 'font-medium text-stone hover:text-bone'
+                        }`}
+                      >
+                        {lbl}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </div>
             )}
 
@@ -649,217 +750,318 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
             className="absolute inset-0 bg-black/70"
           />
 
-          <div className="animate-sheet-up ledger-scroll safe-bottom relative z-10 max-h-[86dvh] overflow-y-auto rounded-t-[20px] border-t border-edge bg-surface px-5 pt-3">
-            <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-[#3f3b35]" aria-hidden="true" />
-
-            <div className="mb-3 flex items-center justify-between border-b border-hairline pb-3">
-              <div>
-                <h2 className="font-display text-[28px] leading-none tracking-[-0.02em] text-bone">
+          <div className="animate-sheet-up relative z-10 flex max-h-[min(88dvh,calc(var(--visible-height,100dvh)-16px))] flex-col rounded-t-[24px] border-t border-edge bg-surface">
+            {/* Sticky Header */}
+            <div className="shrink-0 px-5 pt-3 pb-3 border-b border-hairline/80">
+              <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-[#3f3b35]" aria-hidden="true" />
+              <div className="flex items-center justify-between gap-3">
+                <h2 className="font-display text-[24px] leading-none tracking-[-0.02em] text-bone">
                   Game rules
                 </h2>
-                <p className={`mt-1 font-mono text-[12px] ${villagers < 0 ? 'text-[#ef8d82]' : 'text-stone'}`}>
-                  {villagers < 0
-                    ? `${Math.abs(villagers)} too many special roles`
-                    : `${villagers} villager${villagers === 1 ? '' : 's'} in this setup`}
-                </p>
-              </div>
-              <button
-                type="button"
-                aria-label="Close game rules"
-                onClick={handleCloseRules}
-                className="tactile-press flex h-12 w-12 cursor-pointer items-center justify-center rounded-full text-stone hover:bg-hover hover:text-bone"
-              >
-                <X className="h-5 w-5" strokeWidth={1.75} aria-hidden="true" />
-              </button>
-            </div>
-
-            {!matchesPreset && players.length >= 4 && (
-              <div className="mb-3 flex items-center justify-between gap-2 rounded-xl border border-ochre/30 bg-[#1a1711] px-3 py-2">
-                <p className="text-[12px] text-stone">
-                  Suggested:{' '}
-                  <span className="font-mono font-semibold text-ochre">
-                    {suggested.killerCount}K · {suggested.doctorCount}D · {suggested.policeCount}P
-                  </span>
-                </p>
                 <button
                   type="button"
-                  onClick={() => {
-                    void patchConfig(suggested);
-                  }}
-                  className="tactile-press min-h-[36px] shrink-0 cursor-pointer rounded-lg border border-ochre/50 bg-ochre/12 px-3 text-[12px] font-semibold text-ochre hover:bg-ochre/22"
+                  aria-label="Close game rules"
+                  onClick={handleCloseRules}
+                  className="tactile-press flex h-10 w-10 cursor-pointer items-center justify-center rounded-full border border-hairline/80 bg-canvas/60 text-stone hover:bg-hover hover:text-bone"
                 >
-                  Apply
+                  <X className="h-4 w-4" strokeWidth={2} aria-hidden="true" />
                 </button>
               </div>
-            )}
-
-            <div className="divide-y divide-hairline">
-              {stepper(
-                'Killers',
-                config.killerCount,
-                CONFIG_BOUNDS.killerCount.min,
-                CONFIG_BOUNDS.killerCount.max,
-                (killerCount) => {
-                  void patchConfig({ killerCount });
-                },
-                'bg-[#d4564a]',
-              )}
-              {stepper(
-                'Doctors',
-                config.doctorCount,
-                CONFIG_BOUNDS.doctorCount.min,
-                CONFIG_BOUNDS.doctorCount.max,
-                (doctorCount) => {
-                  void patchConfig({ doctorCount });
-                },
-                'bg-[#4f9d76]',
-              )}
-              {stepper(
-                'Police',
-                config.policeCount,
-                CONFIG_BOUNDS.policeCount.min,
-                CONFIG_BOUNDS.policeCount.max,
-                (policeCount) => {
-                  void patchConfig({ policeCount });
-                },
-                'bg-[#e3be75]',
-              )}
             </div>
 
-            <div className="mt-4 space-y-4 border-t border-hairline pt-4">
-              <div>
-                <p className="mb-1.5 text-[12px] font-medium text-stone">Reveal on elimination</p>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {(
-                    [
-                      ['CLASSIC', 'Classic'],
-                      ['MASKED', 'Masked'],
-                    ] as ReadonlyArray<readonly [GameMode, string]>
-                  ).map(([id, lbl]) => (
+            {/* Scrollable Body */}
+            <div className="ledger-scroll min-h-0 flex-1 space-y-6 overflow-y-auto overscroll-contain px-5 py-4 [scroll-padding-block:16px]">
+              {/* Section 1: Roles */}
+              <section>
+                <div className="mb-2 flex items-center justify-between px-1">
+                  <h3 className="text-[11px] font-semibold tracking-[0.12em] text-dim uppercase">
+                    Roles
+                  </h3>
+                  {!matchesPreset && players.length >= 4 && (
                     <button
-                      key={id}
                       type="button"
-                      aria-pressed={config.gameMode === id}
                       onClick={() => {
-                        void patchConfig({ gameMode: id });
+                        void patchConfig(suggested);
                       }}
-                      className={`tactile-press min-h-[46px] cursor-pointer rounded-panel border px-2 py-2 text-center text-[13px] font-medium ${
-                        config.gameMode === id
-                          ? 'border-bone bg-bone text-canvas'
-                          : 'border-edge bg-canvas text-stone'
-                      }`}
+                      className="tactile-press cursor-pointer text-[12px] font-semibold text-ochre hover:text-bone"
                     >
-                      {lbl}
+                      Auto-balance
                     </button>
-                  ))}
+                  )}
                 </div>
-                <p aria-live="polite" className="mt-1.5 text-[12px] text-dim">
-                  {config.gameMode === 'MASKED'
-                    ? 'All roles stay hidden until game over.'
-                    : 'Only voted-out Killers are revealed.'}
-                </p>
-              </div>
 
-              <div>
-                <p className="mb-1.5 text-[12px] font-medium text-stone">Vote visibility</p>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {(
-                    [
-                      ['REVEALED', 'Show voters'],
-                      ['ANONYMOUS', 'Anonymous'],
-                    ] as ReadonlyArray<readonly [VoteVisibility, string]>
-                  ).map(([id, lbl]) => (
-                    <button
-                      key={id}
-                      type="button"
-                      aria-pressed={config.voteVisibility === id}
-                      onClick={() => {
-                        void patchConfig({ voteVisibility: id });
-                      }}
-                      className={`tactile-press min-h-[46px] cursor-pointer rounded-panel border px-2 py-2 text-center text-[13px] font-medium ${
-                        config.voteVisibility === id
-                          ? 'border-bone bg-bone text-canvas'
-                          : 'border-edge bg-canvas text-stone'
-                      }`}
-                    >
-                      {lbl}
-                    </button>
-                  ))}
-                </div>
-              </div>
+                <div className="divide-y divide-hairline/60 rounded-2xl border border-hairline/80 bg-canvas/65 px-3.5">
+                  {stepper(
+                    'Killers',
+                    config.killerCount,
+                    CONFIG_BOUNDS.killerCount.min,
+                    CONFIG_BOUNDS.killerCount.max,
+                    (killerCount) => {
+                      void patchConfig({ killerCount });
+                    },
+                    'bg-[#d46055]',
+                  )}
+                  {stepper(
+                    'Doctors',
+                    config.doctorCount,
+                    CONFIG_BOUNDS.doctorCount.min,
+                    CONFIG_BOUNDS.doctorCount.max,
+                    (doctorCount) => {
+                      void patchConfig({ doctorCount });
+                    },
+                    'bg-[#4f9d76]',
+                  )}
+                  {stepper(
+                    'Police',
+                    config.policeCount,
+                    CONFIG_BOUNDS.policeCount.min,
+                    CONFIG_BOUNDS.policeCount.max,
+                    (policeCount) => {
+                      void patchConfig({ policeCount });
+                    },
+                    'bg-[#5d8fc9]',
+                  )}
 
-              <div>
-                <p className="mb-1.5 text-[12px] font-medium text-stone">
-                  On vote tie <span className="text-dim">(Skip stays enabled)</span>
-                </p>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {(
-                    [
-                      ['RUNOFF', 'Runoff'],
-                      ['FULL_REVOTE', 'Full revote'],
-                    ] as ReadonlyArray<readonly [TieBreakRule, string]>
-                  ).map(([id, lbl]) => (
-                    <button
-                      key={id}
-                      type="button"
-                      aria-pressed={config.tieBreakRule === id}
-                      onClick={() => {
-                        void patchConfig({ tieBreakRule: id });
-                      }}
-                      className={`tactile-press min-h-[46px] cursor-pointer rounded-panel border px-2 py-2 text-center text-[13px] font-medium ${
-                        config.tieBreakRule === id
-                          ? 'border-bone bg-bone text-canvas'
-                          : 'border-edge bg-canvas text-stone'
-                      }`}
-                    >
-                      {lbl}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div
-                className="grid grid-cols-2 gap-2 pt-1"
-                onBlur={(event) => {
-                  if (!event.currentTarget.contains(event.relatedTarget)) void saveTimers();
-                }}
-              >
-                {timers.map(({ key, label }) => {
-                  const { min, max } = CONFIG_BOUNDS[key];
-                  return (
-                    <label
-                      key={key}
-                      className="rounded-panel border border-edge bg-canvas p-2.5 text-center"
-                    >
-                      <span className="block text-[11px] leading-snug text-stone">
-                        {label} ({min}–{max}s)
+                  <div className="flex items-center justify-between py-3">
+                    <div className="min-w-0">
+                      <span className="flex items-center gap-2.5 text-[14px] font-medium text-bone">
+                        <span aria-hidden="true" className="h-2 w-2 rounded-full bg-stone" />
+                        Villagers
+                        <span className="rounded bg-surface px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-dim uppercase">
+                          Auto
+                        </span>
                       </span>
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        enterKeyHint="done"
-                        data-keep-input-visible
-                        pattern="[0-9]*"
-                        aria-label={label + ' (s)'}
-                        aria-invalid={invalidTimer?.key === key}
-                        disabled={starting}
-                        value={timerDrafts[key] ?? String(config[key])}
-                        onChange={(event) => {
-                          const raw = event.target.value;
-                          setTimerDrafts((prev) => ({ ...prev, [key]: raw }));
-                        }}
-                        onKeyDown={(event) => {
-                          if (event.key === 'Enter') event.currentTarget.blur();
-                        }}
-                        className="font-mono tabular-nums mt-1 min-h-[44px] w-full rounded-md bg-surface text-center text-[16px] font-medium text-bone outline-none focus:ring-1 focus:ring-bone aria-invalid:text-[#ef8d82]"
-                      />
-                    </label>
-                  );
-                })}
-              </div>
+                      {villagers < 0 && (
+                        <p role="alert" className="mt-1 pl-[18px] text-[11px] font-medium text-[#ef8d82]">
+                          Too many special roles
+                        </p>
+                      )}
+                    </div>
+                    <span
+                      className={`font-mono tabular-nums mr-1 text-[16px] font-semibold ${
+                        villagers < 0 ? 'text-[#ef8d82]' : 'text-bone'
+                      }`}
+                    >
+                      {villagers}
+                    </span>
+                  </div>
+                </div>
+              </section>
+
+              {/* Section 2: Rules */}
+              <section>
+                <h3 className="mb-2 px-1 text-[11px] font-semibold tracking-[0.12em] text-dim uppercase">
+                  Rules
+                </h3>
+
+                <div className="divide-y divide-hairline/60 rounded-2xl border border-hairline/80 bg-canvas/65 px-3.5">
+                  <div className="py-3.5">
+                    <p className="mb-2 text-[13px] font-medium text-bone">Reveal on elimination</p>
+                    <div className="grid grid-cols-2 gap-1 rounded-xl bg-surface p-1">
+                      {(
+                        [
+                          ['CLASSIC', 'Classic'],
+                          ['MASKED', 'Masked'],
+                        ] as ReadonlyArray<readonly [GameMode, string]>
+                      ).map(([id, lbl]) => (
+                        <button
+                          key={id}
+                          type="button"
+                          aria-pressed={config.gameMode === id}
+                          onClick={() => {
+                            void patchConfig({ gameMode: id });
+                          }}
+                          className={`tactile-press min-h-[38px] cursor-pointer rounded-lg px-2 text-[13px] transition-colors ${
+                            config.gameMode === id
+                              ? 'bg-bone font-semibold text-canvas shadow-sm'
+                              : 'font-medium text-stone hover:text-bone'
+                          }`}
+                        >
+                          {lbl}
+                        </button>
+                      ))}
+                    </div>
+                    <p aria-live="polite" className="mt-1.5 text-[11.5px] text-dim">
+                      {config.gameMode === 'MASKED'
+                        ? 'All roles stay hidden until game over.'
+                        : 'Only voted-out Killers are revealed.'}
+                    </p>
+                  </div>
+
+                  <div className="py-3.5">
+                    <p className="mb-2 text-[13px] font-medium text-bone">Vote visibility</p>
+                    <div className="grid grid-cols-2 gap-1 rounded-xl bg-surface p-1">
+                      {(
+                        [
+                          ['REVEALED', 'Show voters'],
+                          ['ANONYMOUS', 'Anonymous'],
+                        ] as ReadonlyArray<readonly [VoteVisibility, string]>
+                      ).map(([id, lbl]) => (
+                        <button
+                          key={id}
+                          type="button"
+                          aria-pressed={config.voteVisibility === id}
+                          onClick={() => {
+                            void patchConfig({ voteVisibility: id });
+                          }}
+                          className={`tactile-press min-h-[38px] cursor-pointer rounded-lg px-2 text-[13px] transition-colors ${
+                            config.voteVisibility === id
+                              ? 'bg-bone font-semibold text-canvas shadow-sm'
+                              : 'font-medium text-stone hover:text-bone'
+                          }`}
+                        >
+                          {lbl}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="py-3.5">
+                    <div className="mb-2 flex items-baseline justify-between gap-2">
+                      <p className="text-[13px] font-medium text-bone">On vote tie</p>
+                      <span className="text-[11px] text-dim">Skip stays enabled</span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1 rounded-xl bg-surface p-1">
+                      {(
+                        [
+                          ['RUNOFF', 'Tie-breaker'],
+                          ['FULL_REVOTE', 'Full revote'],
+                        ] as ReadonlyArray<readonly [TieBreakRule, string]>
+                      ).map(([id, lbl]) => (
+                        <button
+                          key={id}
+                          type="button"
+                          aria-pressed={config.tieBreakRule === id}
+                          onClick={() => {
+                            void patchConfig({ tieBreakRule: id });
+                          }}
+                          className={`tactile-press min-h-[38px] cursor-pointer rounded-lg px-2 text-[13px] transition-colors ${
+                            config.tieBreakRule === id
+                              ? 'bg-bone font-semibold text-canvas shadow-sm'
+                              : 'font-medium text-stone hover:text-bone'
+                          }`}
+                        >
+                          {lbl}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </section>
+
+              {/* Section 3: Timers */}
+              <section>
+                <h3 className="mb-2 px-1 text-[11px] font-semibold tracking-[0.12em] text-dim uppercase">
+                  Timers
+                </h3>
+
+                <div
+                  className="divide-y divide-hairline/60 rounded-2xl border border-hairline/80 bg-canvas/65 px-3.5"
+                  onBlur={(event) => {
+                    if (!event.currentTarget.contains(event.relatedTarget)) void saveTimers();
+                  }}
+                >
+                  {timers.map(({ key, label, hint }) => {
+                    const { min, max } = CONFIG_BOUNDS[key];
+                    const isInvalid = invalidTimer?.key === key;
+                    return (
+                      <label
+                        key={key}
+                        className="flex items-center justify-between gap-3 py-3"
+                      >
+                        <div className="min-w-0">
+                          <span className="block text-[14px] font-medium leading-snug text-bone">
+                            {label}
+                          </span>
+                          <span
+                            className={`mt-0.5 block text-[11.5px] leading-snug ${
+                              isInvalid ? 'text-[#ef8d82]' : 'text-dim'
+                            }`}
+                          >
+                            {isInvalid ? `Enter ${min}–${max} seconds` : hint}
+                          </span>
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            enterKeyHint="done"
+                            data-keep-input-visible
+                            pattern="[0-9]*"
+                            aria-label={`${label} (seconds)`}
+                            aria-invalid={isInvalid}
+                            disabled={starting}
+                            value={timerDrafts[key] ?? String(config[key])}
+                            onChange={(event) => {
+                              const raw = event.target.value;
+                              setTimerDrafts((prev) => ({ ...prev, [key]: raw }));
+                            }}
+                            onKeyDown={(event) => {
+                              if (event.key === 'Enter') event.currentTarget.blur();
+                            }}
+                            className="font-mono tabular-nums min-h-[40px] w-[68px] rounded-lg border border-edge bg-surface text-center text-[15px] font-medium text-bone outline-none focus:border-bone focus:ring-1 focus:ring-bone aria-invalid:border-[#ef8d82] aria-invalid:text-[#ef8d82]"
+                          />
+                          <span className="text-[12px] text-dim">s</span>
+                        </div>
+                      </label>
+                    );
+                  })}
+                </div>
+              </section>
+
+              {/* Section 4: Sound */}
+              <section className="pb-1">
+                <h3 className="mb-2 px-1 text-[11px] font-semibold tracking-[0.12em] text-dim uppercase">
+                  Sound
+                </h3>
+
+                <div className="rounded-2xl border border-hairline/80 bg-canvas/65 px-3.5 py-3.5">
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <p className="text-[13px] font-medium text-bone">Sound mode</p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void handleTestAudio();
+                      }}
+                      className="tactile-press cursor-pointer text-[12px] font-semibold text-ochre hover:text-bone"
+                    >
+                      Test speaker
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1 rounded-xl bg-surface p-1">
+                    {(
+                      [
+                        ['CLASSIC', 'Classic'],
+                        ['FUNNY', 'Funny'],
+                      ] as ReadonlyArray<readonly [AudioMode, string]>
+                    ).map(([id, lbl]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        aria-pressed={audioPrefs.mode === id}
+                        onClick={() => setAudioMode(id)}
+                        className={`tactile-press min-h-[38px] cursor-pointer rounded-lg px-2 text-[13px] transition-colors ${
+                          audioPrefs.mode === id
+                            ? 'bg-bone font-semibold text-canvas shadow-sm'
+                            : 'font-medium text-stone hover:text-bone'
+                        }`}
+                      >
+                        {lbl}
+                      </button>
+                    ))}
+                  </div>
+                  <p aria-live="polite" className="mt-1.5 text-[11.5px] text-dim">
+                    {audioPrefs.mode === 'FUNNY'
+                      ? 'Funny audio plays when checking the speaker before starting.'
+                      : 'Standard Godfather sound cues.'}
+                  </p>
+                </div>
+              </section>
             </div>
 
-            <div className="mt-5">
+            {/* Sticky Footer */}
+            <div className="safe-bottom shrink-0 border-t border-hairline/80 bg-surface px-5 pt-3">
               <Button variant="bone" onClick={handleCloseRules}>
                 Done
               </Button>

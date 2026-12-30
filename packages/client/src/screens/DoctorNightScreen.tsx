@@ -1,16 +1,20 @@
 import { useCallback, useEffect, useState } from 'react';
-import { AlertCircle } from 'lucide-react';
+import { AlertCircle, Check } from 'lucide-react';
 import { CLIENT_EVENTS, type ClientGameSnapshot } from '@mafia/shared';
 import { SleepingScreen } from './SleepingScreen.js';
 import { CountdownDial } from '../components/CountdownDial.js';
 import { TimeBar } from '../components/CountdownTimer.js';
-import { PlayerCard } from '../components/PlayerCard.js';
 import { WakeBufferGate } from '../components/WakeBufferGate.js';
 import { clockSync, useCountdown } from '../net/clockSync.js';
 import { emitAck, formatErrorCode } from '../net/socketClient.js';
 
 export interface DoctorNightScreenProps {
   snapshot: ClientGameSnapshot;
+}
+
+function getInitial(name: string): string {
+  const ch = name.trim().charAt(0);
+  return ch ? ch.toUpperCase() : '?';
 }
 
 export function DoctorNightScreen({ snapshot }: DoctorNightScreenProps) {
@@ -76,19 +80,9 @@ export function DoctorNightScreen({ snapshot }: DoctorNightScreenProps) {
   return (
     <div className="night-stealth flex h-full flex-col bg-sleep">
       <TimeBar secondsLeft={secondsLeft} totalSeconds={totalActionSec} accent="sage" />
-      <div className="flex items-end justify-between gap-2 px-4 pt-3.5 pb-3 sm:px-5">
-        <div className="min-w-0 flex-1 pr-2">
-          <h2 className="font-display text-[clamp(22px,7vw,30px)] leading-none tracking-[-0.02em] text-[#a39988]">
-            Who will you save?
-          </h2>
-          <p className="mt-1 text-[12px] text-[#6b645a]">
-            You can save yourself or the same player again.
-          </p>
-        </div>
-      </div>
 
-      <div className="ledger-scroll flex min-h-0 flex-1 flex-col overflow-y-auto">
-        <section className="flex shrink-0 justify-center border-b border-[#221f1b] px-4 pb-4 pt-2">
+      <div className="ledger-scroll min-h-0 flex-1 overflow-y-auto px-4 pb-4">
+        <header className="flex flex-col items-center pt-3 pb-4 text-center">
           <CountdownDial
             secondsLeft={secondsLeft}
             totalSeconds={totalActionSec}
@@ -97,25 +91,77 @@ export function DoctorNightScreen({ snapshot }: DoctorNightScreenProps) {
             urgentThresholdSec={8}
             stealth
           />
-        </section>
-        <div className="divide-y divide-[#1a1714] border-b border-[#1a1714] opacity-90">
-          {living.map((p) => (
-            <PlayerCard
-              key={p.id}
-              name={p.displayName}
-              subtitle={p.id === me.id ? 'You' : undefined}
-              selected={selectedId === p.id}
-              tone="sage"
-              onClick={() => {
-                setSelectedId(p.id);
-                setError(null);
-              }}
-            />
-          ))}
+          <h2 className="mt-2 font-display text-[clamp(24px,7vw,30px)] leading-none tracking-[-0.02em] text-[#b5ac9c]">
+            Who will you save?
+          </h2>
+        </header>
+
+        <div
+          role="radiogroup"
+          aria-label="Choose a player to save"
+          className="divide-y divide-[#151310] overflow-hidden rounded-2xl border border-[#1d1a16] bg-[#070706]"
+        >
+          {living.map((p) => {
+            const isSelected = selectedId === p.id;
+            const isSelf = p.id === me.id;
+            return (
+              <button
+                key={p.id}
+                type="button"
+                role="radio"
+                aria-checked={isSelected}
+                onClick={() => {
+                  setSelectedId(p.id);
+                  setError(null);
+                }}
+                className={`tactile-press flex min-h-[58px] w-full cursor-pointer items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors ${
+                  isSelected ? 'bg-[#0c1711]' : 'hover:bg-[#0d0c0a]'
+                }`}
+              >
+                <div className="flex min-w-0 items-center gap-3">
+                  <span
+                    aria-hidden="true"
+                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border font-mono text-[13px] font-semibold ${
+                      isSelected
+                        ? 'border-[#336049] bg-[#12261b] text-[#8ec4a3]'
+                        : 'border-[#26231e] bg-[#0e0d0b] text-[#8b8274]'
+                    }`}
+                  >
+                    {getInitial(p.displayName)}
+                  </span>
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span
+                      className={`truncate text-[15px] font-medium ${
+                        isSelected ? 'text-[#c4dfd0]' : 'text-[#a39988]'
+                      }`}
+                    >
+                      {p.displayName}
+                    </span>
+                    {isSelf && (
+                      <span className="shrink-0 rounded-md border border-[#26231e] bg-[#11100d] px-1.5 py-0.5 text-[10px] font-medium text-[#7f776a]">
+                        You
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <span
+                  aria-hidden="true"
+                  className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition-colors ${
+                    isSelected
+                      ? 'border-[#4f9d76] bg-[#4f9d76] text-[#040906]'
+                      : 'border-[#332e27] bg-transparent'
+                  }`}
+                >
+                  {isSelected && <Check className="h-3 w-3" strokeWidth={3} />}
+                </span>
+              </button>
+            );
+          })}
         </div>
       </div>
 
-      <div className="safe-bottom border-t border-[#221f1b] bg-[#080807] px-4 pt-3 sm:px-5">
+      <footer className="safe-bottom border-t border-[#1d1a16] bg-[#050504] px-4 pt-3 sm:px-5">
         {error && (
           <p
             role="alert"
@@ -131,10 +177,10 @@ export function DoctorNightScreen({ snapshot }: DoctorNightScreenProps) {
           onClick={() => {
             void handleConfirmSave();
           }}
-          className={`tactile-press flex min-h-[52px] w-full cursor-pointer items-center justify-center rounded-panel border px-3 py-2 text-center text-[15px] leading-snug font-semibold ${
+          className={`tactile-press flex min-h-[52px] w-full cursor-pointer items-center justify-center rounded-xl border px-3 py-2 text-center text-[15px] leading-snug font-semibold ${
             selectedId
               ? 'border-[#336049] bg-[#122018] text-[#8ab89b] hover:bg-[#182b20]'
-              : 'cursor-not-allowed border-[#24201c] bg-[#0c0b0a] text-[#4d4841]'
+              : 'cursor-not-allowed border-[#1e1b17] bg-[#0b0a09] text-[#4d4841]'
           } disabled:opacity-60`}
         >
           {submitting
@@ -145,7 +191,7 @@ export function DoctorNightScreen({ snapshot }: DoctorNightScreenProps) {
                 : `Save ${chosenPlayer.displayName}`
               : 'Select a player'}
         </button>
-      </div>
+      </footer>
     </div>
   );
 }
