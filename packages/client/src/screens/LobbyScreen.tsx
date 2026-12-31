@@ -1032,6 +1032,7 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
                       </span>
                       <span
                         id={`timer-hint-${key}`}
+                        role={isInvalid ? 'alert' : undefined}
                         className={`mt-0.5 block text-[12px] leading-snug ${
                           isInvalid ? 'text-danger-ink' : 'text-dim'
                         }`}

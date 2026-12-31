@@ -24,19 +24,19 @@
   /* Primary Accent & Police */
   --color-ochre: #ead2a7;
   --color-ochre-surface: #211c13;
-  --color-ochre-border: #6b5938;
+  --color-ochre-border: #877149;
 
   /* Killer & Danger */
   --color-vermilion: #9e3f35;
   --color-danger-ink: #f2a99c;
   --color-danger-surface: #261210;
-  --color-danger-border: #7a342e;
+  --color-danger-border: #ab4c43;
 
   /* Doctor, Ready & Success */
   --color-sage: #3b7257;
   --color-success-ink: #9ad8b4;
   --color-success-surface: #122119;
-  --color-success-border: #2f5c45;
+  --color-success-border: #407d5e;
 
   /* Concentric corner radius tiers */
   --radius-card: 16px;
