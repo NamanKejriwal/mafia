@@ -3,8 +3,11 @@ import gsap from 'gsap';
 import { useGSAP } from '@gsap/react';
 import { AlertCircle, AlertTriangle, Check } from 'lucide-react';
 import { CLIENT_EVENTS, type ClientGameSnapshot } from '@mafia/shared';
+import { getNextRovingIndex } from '../components/a11y.js';
+import { Button } from '../components/Button.js';
 import { CountdownDial } from '../components/CountdownDial.js';
 import { CountdownTimer, TimeBar } from '../components/CountdownTimer.js';
+import { prefersReducedMotion, shouldPlayMotionOnce } from '../components/motion.js';
 import { WakeBufferGate } from '../components/WakeBufferGate.js';
 import { clockSync, useCountdown } from '../net/clockSync.js';
 import { emitAck, formatErrorCode } from '../net/socketClient.js';
@@ -16,41 +19,16 @@ export interface PoliceNightScreenProps {
   snapshot: ClientGameSnapshot;
 }
 
-const DARK_EMBERS = [
-  { x: 18, y: 78, size: 3 },
-  { x: 30, y: 86, size: 2 },
-  { x: 48, y: 82, size: 3 },
-  { x: 64, y: 88, size: 2 },
-  { x: 78, y: 76, size: 3 },
-  { x: 86, y: 84, size: 2 },
-  { x: 24, y: 68, size: 2 },
-  { x: 72, y: 66, size: 2 },
-];
-
-const COLD_SPECKS = [
-  { x: 22, y: 20, size: 2 },
-  { x: 44, y: 28, size: 2 },
-  { x: 68, y: 22, size: 2 },
-  { x: 82, y: 34, size: 2 },
-  { x: 34, y: 40, size: 2 },
-];
-
-function prefersReducedMotion(): boolean {
-  return (
-    typeof window !== 'undefined' &&
-    window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-  );
-}
-
 function getInitial(name: string): string {
   const ch = name.trim().charAt(0);
   return ch ? ch.toUpperCase() : '?';
 }
 
 export function PoliceNightScreen({ snapshot }: PoliceNightScreenProps) {
-  const { me, players, config, roundNumber, phase, wakeBufferEndsAt, phaseEndsAt, isPaused } = snapshot;
+  const { roomCode, me, players, config, roundNumber, phase, wakeBufferEndsAt, phaseEndsAt, isPaused } = snapshot;
   const policeResult = useGameStore((s) => s.policeResult);
   const resultScopeRef = useRef<HTMLDivElement>(null);
+  const radioRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   const [unlockedEarly, setUnlockedEarly] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -63,127 +41,75 @@ export function PoliceNightScreen({ snapshot }: PoliceNightScreenProps) {
     setError(null);
   }, [roundNumber, phase]);
 
-  // Low-glare, silent GSAP reveal: thrilling crimson stealth hit vs. dull slate cold lead
+  // Distinct, silent, GPU-only verdict reveal (<=580ms, deduplicated across reconnects)
   useGSAP(
     () => {
       if (!policeResult || prefersReducedMotion()) return;
+      const key = `police:${roomCode}:${policeResult.nightNumber}:${policeResult.targetId}:${policeResult.isKiller}`;
+      if (!shouldPlayMotionOnce(key)) return;
+
+      const tl = gsap.timeline();
+      tl.fromTo(
+        '.pol-target',
+        { clipPath: 'inset(0 0 100% 0)', y: 6 },
+        { clipPath: 'inset(0 0 0% 0)', y: 0, duration: 0.22, ease: 'power3.out' },
+        0,
+      );
 
       if (policeResult.isKiller) {
-        const tl = gsap.timeline();
         tl.fromTo(
-          '.pol-scanline',
-          { yPercent: -100, opacity: 0.9 },
-          { yPercent: 520, opacity: 0, duration: 0.55, ease: 'power1.inOut' },
-          0,
+          '.pol-bracket',
+          { scale: 1.24, opacity: 0 },
+          { scale: 1, opacity: 1, duration: 0.24, ease: 'power3.out' },
+          0.04,
         )
           .fromTo(
-            '.pol-bracket-tl',
-            { x: -16, y: -16, opacity: 0 },
-            { x: 0, y: 0, opacity: 1, duration: 0.36, ease: 'power4.out' },
-            0.08,
+            '.pol-verdict',
+            { scale: 1.55, rotation: -5, opacity: 0 },
+            { scale: 1, rotation: -1.5, opacity: 1, duration: 0.28, ease: 'back.out(1.9)' },
+            0.14,
           )
           .fromTo(
-            '.pol-bracket-tr',
-            { x: 16, y: -16, opacity: 0 },
-            { x: 0, y: 0, opacity: 1, duration: 0.36, ease: 'power4.out' },
-            0.08,
-          )
-          .fromTo(
-            '.pol-bracket-bl',
-            { x: -16, y: 16, opacity: 0 },
-            { x: 0, y: 0, opacity: 1, duration: 0.36, ease: 'power4.out' },
-            0.08,
-          )
-          .fromTo(
-            '.pol-bracket-br',
-            { x: 16, y: 16, opacity: 0 },
-            { x: 0, y: 0, opacity: 1, duration: 0.36, ease: 'power4.out' },
-            0.08,
-          )
-          .fromTo(
-            '.pol-target-name',
-            { scale: 1.08, opacity: 0 },
-            { scale: 1, opacity: 1, duration: 0.32, ease: 'power3.out' },
-            0.12,
-          )
-          .fromTo(
-            '.pol-stamp-killer',
-            { scale: 1.9, rotation: -9, opacity: 0 },
-            { scale: 1, rotation: -2, opacity: 1, duration: 0.34, ease: 'back.out(1.7)' },
-            0.34,
+            '.pol-ring',
+            { scale: 0.55, opacity: 0.72 },
+            { scale: 1.9, opacity: 0, duration: 0.48, ease: 'power2.out' },
+            0.16,
           )
           .to(
-            '.pol-dossier',
-            { x: 4, duration: 0.045, yoyo: true, repeat: 5, ease: 'sine.inOut' },
-            0.46,
+            '.pol-card',
+            { x: 3, duration: 0.045, yoyo: true, repeat: 3, ease: 'sine.inOut' },
+            0.16,
           )
-          .to('.pol-dossier', { x: 0, duration: 0.06 }, 0.72)
-          .fromTo(
-            '.pol-shock-ring',
-            { scale: 0.35, opacity: 0.65 },
-            { scale: 2.1, opacity: 0, duration: 0.9, stagger: 0.14, ease: 'power2.out' },
-            0.44,
-          )
-          .fromTo(
-            '.pol-ember',
-            { y: 0, scale: 0.6, opacity: 0 },
-            {
-              y: -58,
-              scale: 1,
-              opacity: 0.75,
-              duration: 1.5,
-              stagger: { amount: 0.5, from: 'random' },
-              ease: 'power1.out',
-            },
-            0.48,
-          )
+          .to('.pol-card', { x: 0, duration: 0.04 }, 0.34)
           .fromTo(
             '.pol-sub',
             { y: 6, opacity: 0 },
-            { y: 0, opacity: 1, duration: 0.28, ease: 'power2.out' },
-            0.52,
+            { y: 0, opacity: 1, duration: 0.22, ease: 'power2.out' },
+            0.28,
           );
       } else {
-        const tl = gsap.timeline();
         tl.fromTo(
-          '.pol-scanline-cold',
-          { yPercent: -100, opacity: 0.4 },
-          { yPercent: 210, opacity: 0, duration: 0.85, ease: 'power1.out' },
-          0,
-        )
-          .fromTo(
-            '.pol-target-name',
-            { opacity: 0 },
-            { opacity: 1, duration: 0.45, ease: 'power2.out' },
-            0.1,
-          )
-          .fromTo(
-            '.pol-stamp-clear',
-            { y: -6, opacity: 0 },
-            { y: 0, opacity: 0.92, duration: 0.5, ease: 'power2.out' },
-            0.32,
-          )
-          .fromTo(
-            '.pol-cold-speck',
-            { y: -8, opacity: 0 },
-            {
-              y: 36,
-              opacity: 0.3,
-              duration: 1.4,
-              stagger: 0.12,
-              ease: 'none',
-            },
-            0.25,
-          )
-          .fromTo(
-            '.pol-sub',
-            { opacity: 0 },
-            { opacity: 1, duration: 0.4, ease: 'power1.out' },
-            0.55,
-          );
+          '.pol-verdict',
+          { y: -6, opacity: 0 },
+          { y: 0, opacity: 1, duration: 0.28, ease: 'power2.out' },
+          0.12,
+        ).fromTo(
+          '.pol-sub',
+          { opacity: 0 },
+          { opacity: 1, duration: 0.22, ease: 'power1.out' },
+          0.22,
+        );
       }
     },
-    { scope: resultScopeRef, dependencies: [policeResult?.nightNumber, policeResult?.targetId, policeResult?.isKiller] },
+    {
+      scope: resultScopeRef,
+      dependencies: [
+        roomCode,
+        policeResult?.nightNumber,
+        policeResult?.targetId,
+        policeResult?.isKiller,
+      ],
+    },
   );
 
   const handleGateReady = useCallback(() => {
@@ -228,127 +154,82 @@ export function PoliceNightScreen({ snapshot }: PoliceNightScreenProps) {
   if (policeResult) {
     const isHit = policeResult.isKiller;
     return (
-      <div
-        ref={resultScopeRef}
-        className="night-stealth relative flex h-full flex-col overflow-hidden bg-sleep"
-      >
-        <TimeBar secondsLeft={secondsLeft} totalSeconds={totalActionSec} accent="ochre" />
+      <div ref={resultScopeRef} className="night-stealth flex h-full flex-col bg-sleep">
+        <TimeBar
+          secondsLeft={secondsLeft}
+          totalSeconds={totalActionSec}
+          accent={isHit ? 'vermilion' : 'ochre'}
+        />
 
-        <div className="flex items-center justify-between border-b border-[#221f1b] px-5 py-3">
-          <span className="text-[11px] font-semibold tracking-[0.14em] text-[#6b645a] uppercase">
-            {isHit ? 'Match found' : 'Cold lead'}
+        <header className="flex shrink-0 items-center justify-between border-b border-night-border px-4 py-3">
+          <span className="text-[12px] font-semibold tracking-[0.08em] text-night-muted uppercase">
+            {isHit ? 'Match found' : 'Cleared'}
           </span>
-          <CountdownTimer secondsLeft={secondsLeft} size="sm" isPaused={isPaused} />
-        </div>
+          <CountdownTimer
+            secondsLeft={secondsLeft}
+            size="sm"
+            urgentThresholdSec={2}
+            isPaused={isPaused}
+          />
+        </header>
 
-        <div className="ledger-scroll flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-4 py-4 text-center sm:px-6">
+        <div className="ledger-scroll flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-6 py-6 text-center">
+          <div className="my-auto flex w-full flex-col items-center">
           <div
-            className={`pol-dossier relative my-auto w-full max-w-[306px] overflow-hidden rounded-[12px] border px-4 py-7 sm:px-6 sm:py-10 ${
+            className={`pol-card relative w-full max-w-[320px] rounded-[16px] border px-6 py-8 ${
               isHit
-                ? 'border-[#5c231e] bg-[#0a0404]'
-                : 'border-[#252725] bg-[#060706]'
+                ? 'border-danger-border bg-danger-surface shadow-card-killer'
+                : 'border-night-border bg-night-surface'
             }`}
           >
-            {isHit ? (
-              <div
-                aria-hidden="true"
-                className="pol-scanline pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-[#9b342b] shadow-[0_0_18px_2px_rgba(155,52,43,0.65)]"
-              />
-            ) : (
-              <div
-                aria-hidden="true"
-                className="pol-scanline-cold pointer-events-none absolute inset-x-0 top-0 h-[1px] bg-[#5e6661]"
-              />
-            )}
-
-            <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
-              {isHit
-                ? DARK_EMBERS.map((pt, i) => (
-                    <span
-                      key={i}
-                      className="pol-ember absolute rounded-full bg-[#b8463b]"
-                      style={{
-                        left: `${pt.x}%`,
-                        top: `${pt.y}%`,
-                        width: `${pt.size}px`,
-                        height: `${pt.size}px`,
-                        boxShadow: '0 0 6px rgba(184,70,59,0.75)',
-                        opacity: 0,
-                      }}
-                    />
-                  ))
-                : COLD_SPECKS.map((pt, i) => (
-                    <span
-                      key={i}
-                      className="pol-cold-speck absolute rounded-full bg-[#5b625d]"
-                      style={{
-                        left: `${pt.x}%`,
-                        top: `${pt.y}%`,
-                        width: `${pt.size}px`,
-                        height: `${pt.size}px`,
-                        opacity: 0,
-                      }}
-                    />
-                  ))}
-            </div>
-
             {isHit && (
-              <>
-                <span aria-hidden="true" className="pol-bracket-tl absolute top-3 left-3 h-5 w-5 border-t-2 border-l-2 border-[#8c342c]" />
-                <span aria-hidden="true" className="pol-bracket-tr absolute top-3 right-3 h-5 w-5 border-t-2 border-r-2 border-[#8c342c]" />
-                <span aria-hidden="true" className="pol-bracket-bl absolute bottom-3 left-3 h-5 w-5 border-b-2 border-l-2 border-[#8c342c]" />
-                <span aria-hidden="true" className="pol-bracket-br absolute right-3 bottom-3 h-5 w-5 border-r-2 border-b-2 border-[#8c342c]" />
-              </>
+              <div aria-hidden="true" className="pol-bracket pointer-events-none absolute -inset-2">
+                <span className="absolute top-0 left-0 h-4 w-4 border-t-2 border-l-2 border-vermilion" />
+                <span className="absolute top-0 right-0 h-4 w-4 border-t-2 border-r-2 border-vermilion" />
+                <span className="absolute bottom-0 left-0 h-4 w-4 border-b-2 border-l-2 border-vermilion" />
+                <span className="absolute right-0 bottom-0 h-4 w-4 border-r-2 border-b-2 border-vermilion" />
+              </div>
             )}
-
-            <h2
-              className={`pol-target-name relative font-display [overflow-wrap:anywhere] text-[clamp(28px,9vw,40px)] leading-none tracking-[-0.02em] ${
-                isHit ? 'text-[#c2afa0]' : 'text-[#848784]'
+            <h1
+              className={`pol-target font-display text-balance break-words text-[clamp(28px,8.5vw,38px)] leading-tight font-semibold ${
+                isHit ? 'text-bone' : 'text-night-ink'
               }`}
             >
               {policeResult.targetName}
-            </h2>
+            </h1>
 
             <div className="relative mt-6 flex items-center justify-center">
               {isHit && (
-                <>
-                  <span
-                    aria-hidden="true"
-                    className="pol-shock-ring pointer-events-none absolute h-12 w-28 rounded-full border border-[#8c342c]"
-                    style={{ opacity: 0 }}
-                  />
-                  <span
-                    aria-hidden="true"
-                    className="pol-shock-ring pointer-events-none absolute h-12 w-28 rounded-full border border-[#6e2721]"
-                    style={{ opacity: 0 }}
-                  />
-                </>
+                <span
+                  aria-hidden="true"
+                  className="pol-ring pointer-events-none absolute h-12 w-32 rounded-full border border-vermilion opacity-0"
+                />
               )}
-
               <div
-                className={`relative inline-flex items-center gap-2 rounded-panel border px-5 py-2 text-[14px] font-bold tracking-[0.08em] uppercase ${
+                className={`pol-verdict relative z-10 inline-flex items-center gap-2 rounded-panel border px-4 py-2 text-[15px] font-bold tracking-[0.04em] uppercase ${
                   isHit
-                    ? 'pol-stamp-killer border-[#8f352d] bg-[#240e0c] text-[#cf847a] shadow-[0_0_24px_-6px_rgba(143,53,45,0.65)]'
-                    : 'pol-stamp-clear border-[#323634] bg-[#0f1110] text-[#757c77]'
+                    ? 'border-vermilion bg-sleep text-danger-ink'
+                    : 'border-night-border bg-sleep text-stone'
                 }`}
               >
                 {isHit ? (
-                  <AlertTriangle className="h-4 w-4 shrink-0" strokeWidth={2.25} aria-hidden="true" />
+                  <AlertTriangle className="h-4 w-4 shrink-0" strokeWidth={2.2} aria-hidden="true" />
                 ) : (
-                  <Check className="h-4 w-4 shrink-0" strokeWidth={2.25} aria-hidden="true" />
+                  <Check className="h-4 w-4 shrink-0" strokeWidth={2.2} aria-hidden="true" />
                 )}
                 <span>{isHit ? 'Killer' : 'Not a Killer'}</span>
               </div>
             </div>
 
-            <p className={`pol-sub relative mt-5 text-[12px] ${isHit ? 'text-[#8f746f]' : 'text-[#525653]'}`}>
-              {isHit ? 'Mafia team confirmed' : 'Nothing found — move on'}
+            <p className="pol-sub mt-4 text-[13px] text-night-muted">
+              {isHit ? 'Mafia team confirmed.' : 'Not on the Mafia team.'}
             </p>
           </div>
 
-          <p className="mt-5 text-[11px] text-[#5e574e]">
-            Saved in your private “My role” log during the day.
+          <p className="mt-6 text-[12px] text-night-muted">
+            Saved in your private My role log during the day.
           </p>
+          </div>
         </div>
       </div>
     );
@@ -358,11 +239,19 @@ export function PoliceNightScreen({ snapshot }: PoliceNightScreenProps) {
     return (
       <div className="night-stealth flex h-full flex-col bg-sleep">
         <TimeBar secondsLeft={secondsLeft} totalSeconds={totalActionSec} accent="ochre" />
-        <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
+        <div className="ledger-scroll flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-6 py-6 text-center">
+          <div className="my-auto flex flex-col items-center">
           <CountdownTimer secondsLeft={secondsLeft} size="sm" isPaused={isPaused} />
-          <h2 className="font-display mt-3 text-[clamp(26px,8vw,34px)] leading-none text-[#a39988]">
+          <div
+            aria-hidden="true"
+            className="mt-5 h-[2px] w-[140px] overflow-hidden rounded-full bg-night-border"
+          >
+            <div className="pol-scan-line h-full w-14 rounded-full bg-ochre" />
+          </div>
+          <h1 className="font-display mt-4 text-balance text-[clamp(26px,8vw,32px)] leading-tight text-night-ink">
             Waiting for your result
-          </h2>
+          </h1>
+          </div>
         </div>
       </div>
     );
@@ -370,58 +259,73 @@ export function PoliceNightScreen({ snapshot }: PoliceNightScreenProps) {
 
   return (
     <div className="night-stealth flex h-full flex-col bg-sleep">
-      <TimeBar secondsLeft={secondsLeft} totalSeconds={totalActionSec} accent="ochre" />
-
       <div className="ledger-scroll min-h-0 flex-1 overflow-y-auto px-4 pb-4">
-        <header className="flex flex-col items-center pt-3 pb-4 text-center">
+        <header className="flex flex-col items-center pt-4 pb-6 text-center">
           <CountdownDial
             secondsLeft={secondsLeft}
             totalSeconds={totalActionSec}
             phaseLabel={`Night ${roundNumber}`}
+            urgentLabel="Final seconds"
             isPaused={isPaused}
             urgentThresholdSec={8}
             stealth
           />
-          <h2 className="mt-2 font-display text-[clamp(24px,7vw,30px)] leading-none tracking-[-0.02em] text-[#b5ac9c]">
+          <h1 className="mt-4 font-display text-balance text-[clamp(24px,7vw,30px)] leading-tight font-semibold text-night-ink">
             Check a player
-          </h2>
+          </h1>
         </header>
 
         <div
           role="radiogroup"
           aria-label="Choose a player to investigate"
-          className="divide-y divide-[#151310] overflow-hidden rounded-2xl border border-[#1d1a16] bg-[#070706]"
+          className="divide-y divide-night-border overflow-hidden rounded-[16px] border border-night-border bg-night-surface"
         >
-          {eligible.map((p) => {
+          {eligible.map((p, idx) => {
             const isSelected = selectedId === p.id;
+            const hasSelection = eligible.some((el) => el.id === selectedId);
             return (
               <button
                 key={p.id}
+                ref={(el) => {
+                  radioRefs.current[idx] = el;
+                }}
                 type="button"
                 role="radio"
                 aria-checked={isSelected}
+                tabIndex={isSelected || (!hasSelection && idx === 0) ? 0 : -1}
+                onKeyDown={(e) => {
+                  const nextIdx = getNextRovingIndex(idx, eligible.length, e.key, 'vertical');
+                  if (nextIdx === null) return;
+                  e.preventDefault();
+                  const nextTarget = eligible[nextIdx];
+                  if (nextTarget) {
+                    radioRefs.current[nextIdx]?.focus();
+                    setSelectedId(nextTarget.id);
+                    setError(null);
+                  }
+                }}
                 onClick={() => {
                   setSelectedId(p.id);
                   setError(null);
                 }}
-                className={`tactile-press flex min-h-[58px] w-full cursor-pointer items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors ${
-                  isSelected ? 'bg-[#16130c]' : 'hover:bg-[#0d0c0a]'
+                className={`tactile-press flex min-h-[58px] w-full cursor-pointer items-center justify-between gap-3 px-4 py-3 text-left transition-colors ${
+                  isSelected ? 'bg-ochre-surface' : 'hover:bg-night-hover'
                 }`}
               >
-                <div className="flex min-w-0 items-center gap-3">
+                <div className="flex min-w-0 flex-1 items-center gap-3">
                   <span
                     aria-hidden="true"
-                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border font-mono text-[13px] font-semibold ${
+                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border text-[13px] font-semibold ${
                       isSelected
-                        ? 'border-[#6e5d3a] bg-[#211b10] text-[#d4bd8d]'
-                        : 'border-[#26231e] bg-[#0e0d0b] text-[#8b8274]'
+                        ? 'border-ochre-border bg-sleep text-ochre'
+                        : 'border-night-border bg-sleep text-night-muted'
                     }`}
                   >
                     {getInitial(p.displayName)}
                   </span>
                   <span
-                    className={`truncate text-[15px] font-medium ${
-                      isSelected ? 'text-[#dfd0b1]' : 'text-[#a39988]'
+                    className={`break-words text-[15px] leading-snug font-medium ${
+                      isSelected ? 'text-ochre' : 'text-night-ink'
                     }`}
                   >
                     {p.displayName}
@@ -432,50 +336,48 @@ export function PoliceNightScreen({ snapshot }: PoliceNightScreenProps) {
                   aria-hidden="true"
                   className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition-colors ${
                     isSelected
-                      ? 'border-[#c9a96e] bg-[#c9a96e] text-[#0c0a06]'
-                      : 'border-[#332e27] bg-transparent'
+                      ? 'border-ochre bg-ochre text-sleep'
+                      : 'border-night-disabled bg-transparent'
                   }`}
                 >
-                  {isSelected && <Check className="h-3 w-3" strokeWidth={3} />}
+                  {isSelected && <Check className="check-spring h-3 w-3" strokeWidth={3} />}
                 </span>
               </button>
             );
           })}
         </div>
 
-        <p className="mt-3 text-center text-[11px] text-[#5e574e]">
+        <p className="mt-4 text-center text-[12px] text-night-muted">
           You cannot investigate yourself.
         </p>
       </div>
 
-      <footer className="safe-bottom border-t border-[#1d1a16] bg-[#050504] px-4 pt-3 sm:px-5">
+      <footer className="safe-bottom shrink-0 border-t border-night-border bg-night-surface px-4 pt-3">
         {error && (
           <p
             role="alert"
-            className="mb-2.5 flex items-center gap-1.5 text-[13px] font-medium text-[#c98b83]"
+            className="animate-shake-x mb-2 flex items-start gap-1.5 text-[13px] font-medium text-danger-ink"
           >
-            <AlertCircle className="h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-            <span>{error}</span>
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+            <span className="min-w-0 break-words">{error}</span>
           </p>
         )}
-        <button
-          type="button"
-          disabled={!selectedId || submitting}
+        {chosenPlayer && (
+          <p className="mb-2 break-words text-center text-[13px] text-night-ink">
+            Checking: <span className="font-semibold text-ochre">{chosenPlayer.displayName}</span>{' '}
+            <span className="text-night-muted">— final once confirmed</span>
+          </p>
+        )}
+        <Button
+          variant={chosenPlayer ? 'stealth-ochre' : 'stealth'}
+          disabled={!selectedId}
+          loading={submitting}
           onClick={() => {
             void handleInvestigate();
           }}
-          className={`tactile-press flex min-h-[52px] w-full cursor-pointer items-center justify-center rounded-xl border px-3 py-2 text-center text-[15px] leading-snug font-semibold ${
-            selectedId
-              ? 'border-[#6e5d3a] bg-[#1a160e] text-[#bfb089] hover:bg-[#241e13]'
-              : 'cursor-not-allowed border-[#1e1b17] bg-[#0b0a09] text-[#4d4841]'
-          } disabled:opacity-60`}
         >
-          {submitting
-            ? 'Checking…'
-            : chosenPlayer
-              ? `Investigate ${chosenPlayer.displayName}`
-              : 'Select a player'}
-        </button>
+          {chosenPlayer ? 'Investigate' : 'Select a player'}
+        </Button>
       </footer>
     </div>
   );

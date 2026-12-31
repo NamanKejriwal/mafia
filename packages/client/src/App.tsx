@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AlertCircle, Copy, DoorClosed, Pause, VolumeX, WifiOff } from 'lucide-react';
+import { AlertCircle, Copy, DoorClosed, Loader2, Pause, VolumeX, WifiOff } from 'lucide-react';
 import { CLIENT_EVENTS, HOST_CLAIM_UNLOCK_MS } from '@mafia/shared';
 import {
   deriveAppShellState,
@@ -8,9 +8,18 @@ import {
 } from './appShellState.js';
 import { audioController } from './audio/audioController.js';
 import { wakeLockManager } from './audio/wakeLock.js';
+import {
+  FOCUSABLE_SELECTOR,
+  formatPhaseAnnouncement,
+} from './components/a11y.js';
 import { Button } from './components/Button.js';
 import { ConnectionBadge } from './components/ConnectionBadge.js';
 import { HostControlsDrawer } from './components/HostControlsDrawer.js';
+import {
+  prefersReducedMotion,
+  resetMotionHistory,
+  shouldPlayMotionOnce,
+} from './components/motion.js';
 import { RolePeekDrawer } from './components/RolePeekDrawer.js';
 import { useVisibleViewport } from './components/useVisibleViewport.js';
 import { clockSync } from './net/clockSync.js';
@@ -21,6 +30,7 @@ import {
   disconnectSocket,
   emitAck,
   formatErrorCode,
+  loadSession,
 } from './net/socketClient.js';
 import { DayAnnouncementScreen } from './screens/DayAnnouncementScreen.js';
 import { DiscussionScreen } from './screens/DiscussionScreen.js';
@@ -59,8 +69,16 @@ export function App() {
   const [resuming, setResuming] = useState(false);
   const [claimingHost, setClaimingHost] = useState(false);
   const [hostClaimUnlocked, setHostClaimUnlocked] = useState(false);
+  const [dawnCurtainKey, setDawnCurtainKey] = useState<string | null>(null);
   const viewportRef = useVisibleViewport();
+  const phaseContainerRef = useRef<HTMLDivElement>(null);
+  const pausedOverlayRef = useRef<HTMLDivElement>(null);
+  const supersededOverlayRef = useRef<HTMLDivElement>(null);
+  const expiredOverlayRef = useRef<HTMLDivElement>(null);
   const lastRoomCodeRef = useRef<string | null>(null);
+  const prevPhaseRef = useRef<string | null>(null);
+  const lastAnnouncedKeyRef = useRef<string>('');
+  const [phaseAnnouncement, setPhaseAnnouncement] = useState<string>('');
 
   useEffect(() => {
     audioController.setOnAudioBlocked((blocked) => {
@@ -91,7 +109,10 @@ export function App() {
   useEffect(() => {
     if (roomCode !== lastRoomCodeRef.current) {
       audioController.resetSeq();
+      resetMotionHistory();
       lastRoomCodeRef.current = roomCode;
+      prevPhaseRef.current = null;
+      setDawnCurtainKey(null);
     }
     audioController.setHostMode(isHost);
 
@@ -102,6 +123,30 @@ export function App() {
     }
   }, [isHost, roomCode, phase]);
 
+  // Night -> Day dawn horizon wipe (non-blocking, deduplicated, zero delay into night stealth)
+  const roundNumber = snapshot?.roundNumber ?? 0;
+  useEffect(() => {
+    const prev = prevPhaseRef.current;
+    prevPhaseRef.current = phase;
+    if (
+      prev !== null &&
+      isNightPhase(prev as Parameters<typeof isNightPhase>[0]) &&
+      phase === 'DAY_ANNOUNCEMENT' &&
+      roomCode &&
+      !prefersReducedMotion()
+    ) {
+      const key = `dawn-curtain:${roomCode}:${roundNumber}`;
+      if (shouldPlayMotionOnce(key)) {
+        setDawnCurtainKey(key);
+        const timer = window.setTimeout(() => {
+          setDawnCurtainKey((curr) => (curr === key ? null : curr));
+        }, 480);
+        return () => window.clearTimeout(timer);
+      }
+    }
+    return undefined;
+  }, [phase, roomCode, roundNumber]);
+
   // Host-only subtle ambient audio during night phases (never on non-Host phones)
   const isPaused = snapshot?.isPaused === true;
   useEffect(() => {
@@ -109,6 +154,35 @@ export function App() {
       isHost && audioUnlocked && !isPaused && phase !== null && isNightPhase(phase),
     );
   }, [isHost, audioUnlocked, isPaused, phase]);
+
+  // Host-only public phase audio stingers (never on private/night phases, deduplicated per event)
+  const phaseVersion = snapshot?.phaseVersion ?? 0;
+  useEffect(() => {
+    if (!isHost || !audioUnlocked || isPaused || !roomCode || !phase) return;
+    const key = `${roomCode}:${phase}:${phaseVersion}`;
+    if (phase === 'VOTING' || phase === 'VOTE_TIE_ROUND') {
+      audioController.playStinger('VOTE_OPEN', key);
+    } else if (phase === 'VOTE_TIE_DEFENSE') {
+      audioController.playStinger('VOTE_TIE', key);
+    } else if (phase === 'VOTE_RESOLUTION' && snapshot) {
+      const outcome =
+        [...snapshot.publicHistory]
+          .reverse()
+          .find((entry) => entry.kind === 'DAY_VOTE' && entry.number === roundNumber) ??
+        [...snapshot.publicHistory].reverse().find((entry) => entry.kind === 'DAY_VOTE') ??
+        null;
+      if (outcome?.eliminatedPlayerId) {
+        if (snapshot.config.gameMode === 'CLASSIC' && outcome.revealedRole === 'KILLER') {
+          audioController.playStinger('KILLER_CAUGHT', key);
+        } else {
+          // Identical somber tone for Classic non-Killer & Masked mode (zero role leak)
+          audioController.playStinger('VOTE_ELIMINATED', key);
+        }
+      } else {
+        audioController.playStinger('VOTE_NONE', key);
+      }
+    }
+  }, [isHost, audioUnlocked, isPaused, roomCode, phase, phaseVersion, roundNumber, snapshot]);
 
   // Proactively prompt Host to unlock speaker audio on mid-game refresh (SRS-ERR-007)
   useEffect(() => {
@@ -145,6 +219,7 @@ export function App() {
     }
     audioController.setNightAmbient(false);
     audioController.resetSeq();
+    resetMotionHistory();
     clockSync.reset();
     resetSession();
     setHostMenuOpen(false);
@@ -226,7 +301,183 @@ export function App() {
     setAudioBlocked(!ok);
   };
 
+  const hasStoredSession = snapshot === null && loadSession() !== null;
+  const showReconnectSkeleton =
+    snapshot === null &&
+    !superseded &&
+    !sessionExpired &&
+    hasStoredSession &&
+    (connectionState === 'connecting' || connectionState === 'reconnecting');
+
+  const elimination = snapshot ? getElimination(snapshot) : null;
+  const hostName = snapshot?.players.find((p) => p.isHost)?.displayName ?? 'the host';
+  const {
+    isOnSleepingScreen,
+    showPausedOverlay,
+    privatePhase,
+    hidePrivatePhase,
+    showAudioRecoveryBanner,
+    showActionErrorBanner,
+    showPausedActionError,
+    showConnectionBadge,
+  } = deriveAppShellState({
+    snapshot,
+    killerGrid,
+    elimination,
+    superseded,
+    sessionExpired,
+    hostMenuOpen,
+    audioBlocked,
+    actionError,
+  });
+
+  // Match browser/PWA status bar color seamlessly to the active screen surface
+  const isBlackSurface =
+    !showPausedOverlay &&
+    !superseded &&
+    !sessionExpired &&
+    (snapshot === null
+      ? !showReconnectSkeleton
+      : isOnSleepingScreen || (phase !== null && isNightPhase(phase)));
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) {
+      meta.setAttribute('content', isBlackSurface ? '#000000' : '#12110f');
+    }
+  }, [isBlackSurface]);
+
+  const isPublicPhaseTransition =
+    snapshot !== null &&
+    phase !== null &&
+    !isNightPhase(phase) &&
+    !isOnSleepingScreen;
+  const phaseTransitionKey = isPublicPhaseTransition
+    ? `${roomCode ?? 'none'}:${phase}:${phaseVersion}`
+    : 'stealth';
+
+  const isActiveNightActor = Boolean(
+    snapshot &&
+      snapshot.me.isAlive &&
+      ((phase === 'KILLER_PHASE' && snapshot.me.role === 'KILLER') ||
+        (phase === 'DOCTOR_PHASE' && snapshot.me.role === 'DOCTOR') ||
+        (phase === 'POLICE_PHASE' && snapshot.me.role === 'POLICE')),
+  );
+
+  // A11Y-01: Polite, spoiler-safe phase announcement + focus handoff on real phase changes
+  useEffect(() => {
+    const key = snapshot
+      ? `${roomCode ?? 'none'}:${phase}:${roundNumber}:${isActiveNightActor ? 'act' : 'sleep'}`
+      : 'landing';
+    if (key === lastAnnouncedKeyRef.current) return;
+    const isInitial = lastAnnouncedKeyRef.current === '';
+    lastAnnouncedKeyRef.current = key;
+    if (isInitial) return;
+
+    const msg = formatPhaseAnnouncement(
+      phase,
+      roundNumber,
+      Boolean(elimination),
+      isActiveNightActor,
+    );
+    setPhaseAnnouncement(msg);
+    if (!showPausedOverlay && !superseded && !sessionExpired && !hostMenuOpen && !rolePeekOpen) {
+      phaseContainerRef.current?.focus({ preventScroll: true });
+    }
+  }, [
+    snapshot,
+    roomCode,
+    phase,
+    roundNumber,
+    isActiveNightActor,
+    elimination,
+    showPausedOverlay,
+    superseded,
+    sessionExpired,
+    hostMenuOpen,
+    rolePeekOpen,
+  ]);
+
+  // A11Y-02: Focus move, Tab trap, and focus restore for full-screen overlays
+  const activeOverlayRef = showPausedOverlay
+    ? pausedOverlayRef
+    : superseded
+      ? supersededOverlayRef
+      : sessionExpired
+        ? expiredOverlayRef
+        : null;
+  const activeOverlayKey = showPausedOverlay
+    ? 'paused'
+    : superseded
+      ? 'superseded'
+      : sessionExpired
+        ? 'expired'
+        : null;
+
+  useEffect(() => {
+    const container = activeOverlayRef?.current;
+    if (!activeOverlayKey || !container) return undefined;
+    const prev = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const firstFocusable = container.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
+    (firstFocusable ?? container).focus({ preventScroll: true });
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Tab') return;
+      const focusables = [...container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)].filter(
+        (el) => el.offsetParent !== null || el === document.activeElement,
+      );
+      if (focusables.length === 0) {
+        e.preventDefault();
+        container.focus();
+        return;
+      }
+      const first = focusables[0]!;
+      const last = focusables[focusables.length - 1]!;
+      const active = document.activeElement as HTMLElement | null;
+      if (e.shiftKey) {
+        if (!active || !container.contains(active) || active === first) {
+          e.preventDefault();
+          last.focus();
+        }
+      } else if (!active || !container.contains(active) || active === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      if (prev?.isConnected) {
+        prev.focus({ preventScroll: true });
+      }
+    };
+  }, [activeOverlayKey, activeOverlayRef]);
+
   const renderPhase = () => {
+    if (showReconnectSkeleton) {
+      return (
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex h-full flex-col items-center justify-center bg-canvas px-6 text-center"
+        >
+          <Loader2
+            className="h-6 w-6 animate-spin text-ochre"
+            strokeWidth={1.75}
+            aria-hidden="true"
+          />
+          <p className="mt-4 text-[15px] font-medium text-bone">Rejoining your room</p>
+          <p className="mt-1 text-[12px] text-dim">Restoring your current game state…</p>
+          <div aria-hidden="true" className="mt-8 w-full max-w-[260px] space-y-2">
+            <div className="h-3 w-full rounded-full bg-surface" />
+            <div className="mx-auto h-3 w-3/4 rounded-full bg-surface" />
+          </div>
+        </div>
+      );
+    }
+
     if (!snapshot) {
       return <LandingScreen />;
     }
@@ -321,49 +572,36 @@ export function App() {
     }
   };
 
-  const elimination = snapshot ? getElimination(snapshot) : null;
-  const hostName = snapshot?.players.find((p) => p.isHost)?.displayName ?? 'the host';
-  const {
-    isOnSleepingScreen,
-    showPausedOverlay,
-    privatePhase,
-    hidePrivatePhase,
-    showAudioRecoveryBanner,
-    showActionErrorBanner,
-    showPausedActionError,
-    showConnectionBadge,
-  } = deriveAppShellState({
-    snapshot,
-    killerGrid,
-    elimination,
-    superseded,
-    sessionExpired,
-    hostMenuOpen,
-    audioBlocked,
-    actionError,
-  });
-
   return (
-    <div className="flex min-h-dvh w-full justify-center bg-[#0c0c0b]">
+    <div
+      className={`flex min-h-svh w-full justify-center ${
+        isBlackSurface ? 'bg-sleep' : 'bg-canvas'
+      }`}
+    >
       <main
         ref={viewportRef}
-        className={`safe-top relative flex h-[var(--visible-height,100dvh)] w-full max-w-[430px] flex-col overflow-hidden ${
-          (isOnSleepingScreen || (phase !== null && isNightPhase(phase))) &&
-          !showPausedOverlay &&
-          !superseded &&
-          !sessionExpired
-            ? 'bg-sleep'
-            : 'bg-canvas'
+        className={`safe-top safe-x relative flex h-[var(--visible-height,100svh)] w-full max-w-[430px] flex-col overflow-hidden ${
+          isBlackSurface ? 'bg-sleep' : 'bg-canvas'
         }`}
       >
+        {/* A11Y-01: Visually hidden polite phase-change announcer */}
+        <div
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+          className="sr-only"
+        >
+          {phaseAnnouncement}
+        </div>
+
         {/* Host audio-blocked recovery banner */}
         {showAudioRecoveryBanner && (
           <div
             role="alert"
-            className="mx-3 mt-2 mb-1 flex shrink-0 flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-ochre/45 bg-[#1a1610] px-3.5 py-2.5 shadow-md"
+            className="mx-4 mt-2 mb-1 flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-panel border border-ochre-border bg-ochre-surface px-4 py-2"
           >
-            <p className="flex min-w-0 items-center gap-2 text-[13.5px] font-semibold text-bone">
-              <VolumeX className="h-4 w-4 shrink-0 text-ochre" strokeWidth={1.85} aria-hidden="true" />
+            <p className="flex min-w-0 items-center gap-2 text-[13px] font-semibold text-bone">
+              <VolumeX className="h-4 w-4 shrink-0 text-ochre" strokeWidth={1.75} aria-hidden="true" />
               <span className="truncate">Speaker audio paused</span>
             </p>
             <button
@@ -371,7 +609,7 @@ export function App() {
               onClick={() => {
                 void handleResumeAudio();
               }}
-              className="tactile-press min-h-[40px] shrink-0 cursor-pointer rounded-full bg-ochre px-3.5 text-[12.5px] font-semibold text-[#12110f]"
+              className="tactile-press min-h-[44px] shrink-0 cursor-pointer rounded-[8px] bg-ochre px-4 text-[13px] font-semibold whitespace-nowrap text-canvas"
             >
               Resume audio
             </button>
@@ -382,40 +620,60 @@ export function App() {
         {showActionErrorBanner && (
           <div
             role="alert"
-            className="mx-3 my-1 flex shrink-0 flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-[#9e3f35]/55 bg-[#241210] px-3.5 py-2.5 text-[13px] font-medium text-[#ef8d82]"
+            className="animate-shake-x mx-4 my-1 flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-panel border border-danger-border bg-danger-surface px-4 py-2 text-[13px] font-medium text-danger-ink"
           >
             <span className="flex min-w-0 flex-1 items-center gap-2">
-              <AlertCircle className="h-4 w-4 shrink-0" strokeWidth={1.85} aria-hidden="true" />
-              <span className="min-w-0 flex-1">{actionError}</span>
+              <AlertCircle className="h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              <span className="min-w-0 flex-1 break-words">{actionError}</span>
             </span>
             <button
               type="button"
               aria-label="Dismiss error"
               onClick={() => setActionError(null)}
-              className="tactile-press min-h-[38px] shrink-0 cursor-pointer rounded-full border border-[#9e3f35]/60 bg-black/35 px-3 text-[12px] font-semibold text-bone"
+              className="tactile-press min-h-[44px] shrink-0 cursor-pointer rounded-[8px] border border-danger-border bg-sleep/40 px-3 text-[13px] font-semibold whitespace-nowrap text-bone"
             >
               Dismiss
             </button>
           </div>
         )}
 
-        <div className="relative flex min-h-0 flex-1 flex-col" inert={showPausedOverlay || superseded || sessionExpired || hostMenuOpen || rolePeekOpen}>
-          {showConnectionBadge && (
+        <div
+          className="relative flex min-h-0 flex-1 flex-col"
+          inert={showPausedOverlay || superseded || sessionExpired || hostMenuOpen || rolePeekOpen}
+        >
+          {showConnectionBadge && !showReconnectSkeleton && (
             <ConnectionBadge state={connectionState} />
           )}
 
-          <div className={hidePrivatePhase ? 'hidden' : 'min-h-0 flex-1'}>
-            {snapshot && elimination ? (
-              <SpectatorScreen
-                key={snapshot.me.id}
-                snapshot={snapshot}
-                elimination={elimination}
-                onOpenHostMenu={() => setHostMenuOpen(true)}
-              >
-                {renderPhase()}
-              </SpectatorScreen>
-            ) : renderPhase()}
+          <div className={hidePrivatePhase ? 'hidden' : 'flex min-h-0 flex-1 flex-col'}>
+            <div
+              ref={phaseContainerRef}
+              tabIndex={-1}
+              key={phaseTransitionKey}
+              className={`flex min-h-0 flex-1 flex-col ${isPublicPhaseTransition ? 'phase-enter' : ''}`}
+            >
+              {snapshot && elimination ? (
+                <SpectatorScreen
+                  key={snapshot.me.id}
+                  snapshot={snapshot}
+                  elimination={elimination}
+                  onOpenHostMenu={() => setHostMenuOpen(true)}
+                >
+                  {renderPhase()}
+                </SpectatorScreen>
+              ) : (
+                renderPhase()
+              )}
+            </div>
           </div>
+
+          {dawnCurtainKey && (
+            <div
+              key={dawnCurtainKey}
+              aria-hidden="true"
+              className="dawn-curtain pointer-events-none absolute inset-0 z-30"
+            />
+          )}
 
           {/* Minimal low-glare emergency Host touch target on SleepingScreen */}
           {isHost && isOnSleepingScreen && !showPausedOverlay && !superseded && !sessionExpired && (
@@ -423,114 +681,92 @@ export function App() {
               type="button"
               aria-label="Host controls"
               onClick={() => setHostMenuOpen(true)}
-              className="absolute top-2 right-2 z-30 min-h-[48px] min-w-[48px] cursor-pointer px-3 text-[11px] font-medium text-[#93908a]"
+              className="tactile-press absolute top-2 right-2 z-30 min-h-[44px] min-w-[48px] cursor-pointer rounded-panel px-3 text-[12px] font-medium text-night-muted hover:text-night-ink"
             >
               Host
             </button>
           )}
-
         </div>
 
         {/* Paused Overlay (manual vs Host disconnect > 10s per U-03) */}
         {showPausedOverlay && snapshot && (
           <div
+            ref={pausedOverlayRef}
+            tabIndex={-1}
             role="dialog"
             aria-modal="true"
             aria-label="Game paused"
-            className={`safe-top safe-bottom absolute inset-0 z-40 flex flex-col justify-between gap-6 overflow-hidden px-5 pt-8 sm:px-6 ${privatePhase ? 'bg-sleep' : 'bg-[#0c0b0a]'}`}
+            className={`overlay-enter safe-top safe-bottom safe-x absolute inset-0 z-40 flex flex-col justify-between gap-6 overflow-hidden px-6 pt-8 ${
+              privatePhase ? 'bg-sleep' : 'bg-canvas'
+            }`}
           >
-            {!privatePhase && (
-              <>
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-x-0 top-0 h-[360px]"
-                  style={{
-                    background: snapshot.pausedByHostDisconnect
-                      ? 'radial-gradient(ellipse 85% 60% at 50% 34%, rgba(212, 59, 44, 0.16) 0%, transparent 72%)'
-                      : 'radial-gradient(ellipse 85% 60% at 50% 34%, rgba(234, 200, 138, 0.15) 0%, transparent 72%)',
-                  }}
-                />
-                <div
-                  aria-hidden="true"
-                  className="mafia-grain pointer-events-none absolute inset-0 opacity-[0.04]"
-                />
-              </>
-            )}
-
-            <div className="relative z-10 flex flex-1 flex-col items-center justify-center overflow-y-auto py-4 text-center">
-              <div className="relative flex items-center justify-center">
-                <span
-                  aria-hidden="true"
-                  className={`pointer-events-none absolute h-24 w-24 rounded-full border ${
-                    privatePhase
-                      ? 'border-[#2b2722]'
-                      : snapshot.pausedByHostDisconnect
-                        ? 'border-[#9e3f35]/40 shadow-[0_0_40px_-8px_rgba(212,59,44,0.4)]'
-                        : 'border-ochre/30 shadow-[0_0_40px_-8px_rgba(234,200,138,0.3)]'
-                  }`}
-                />
-                <div
-                  className={`relative z-10 flex h-16 w-16 items-center justify-center rounded-2xl border ${
-                    privatePhase
-                      ? 'border-[#2b2722] bg-[#0b0a09] text-[#a39988]'
-                      : snapshot.pausedByHostDisconnect
-                        ? 'border-[#9e3f35]/55 bg-[#241210] text-[#ef8d82]'
-                        : 'border-ochre/35 bg-[#1e1a12] text-ochre'
-                  }`}
-                >
-                  {snapshot.pausedByHostDisconnect ? (
-                    <WifiOff className="h-7 w-7" strokeWidth={1.75} aria-hidden="true" />
-                  ) : (
-                    <Pause className="h-7 w-7" strokeWidth={1.75} aria-hidden="true" />
-                  )}
-                </div>
+            <div className="ledger-scroll flex min-h-0 flex-1 flex-col items-center overflow-y-auto py-4 text-center">
+              <div className="my-auto flex flex-col items-center">
+              <div
+                className={`flex h-16 w-16 items-center justify-center rounded-[16px] border ${
+                  privatePhase
+                    ? 'border-night-border bg-night-surface text-night-ink'
+                    : snapshot.pausedByHostDisconnect
+                      ? 'border-danger-border bg-danger-surface text-danger-ink'
+                      : 'border-ochre-border bg-ochre-surface text-ochre'
+                }`}
+              >
+                {snapshot.pausedByHostDisconnect ? (
+                  <WifiOff className="h-7 w-7" strokeWidth={1.75} aria-hidden="true" />
+                ) : (
+                  <Pause className="h-7 w-7" strokeWidth={1.75} aria-hidden="true" />
+                )}
               </div>
 
               <h2
-                className={`mt-6 font-cinzel break-words text-[clamp(28px,9vw,38px)] leading-[1.08] font-semibold tracking-[0.05em] ${
-                  privatePhase ? 'text-[#a39988]' : 'text-bone'
+                className={`mt-6 font-display text-balance text-[clamp(28px,8.5vw,36px)] leading-[1.1] font-semibold ${
+                  privatePhase ? 'text-night-ink' : 'text-bone'
                 }`}
               >
                 {snapshot.pausedByHostDisconnect ? 'Host disconnected' : 'Game paused'}
               </h2>
               <p
-                className={`mt-3.5 max-w-[280px] text-[14.5px] leading-relaxed ${
-                  privatePhase ? 'text-[#6b645a]' : 'text-stone'
+                className={`mt-4 max-w-[280px] text-[15px] leading-relaxed ${
+                  privatePhase ? 'text-night-muted' : 'text-stone'
                 }`}
               >
                 {snapshot.pausedByHostDisconnect ? (
                   <>
                     Waiting for{' '}
-                    <span className={privatePhase ? 'font-medium text-[#a39988]' : 'font-medium text-bone'}>
+                    <span className={privatePhase ? 'font-medium text-night-ink' : 'font-medium text-bone'}>
                       {hostName}
                     </span>{' '}
                     to reconnect. The clock is stopped so no cues are missed.
                   </>
                 ) : isNightPhase(snapshot.phase) ? (
-                  isHost ? 'Resume when everyone is ready.' : 'Keep your eyes closed and wait for the next cue.'
+                  isHost
+                    ? 'Resume when everyone is ready.'
+                    : 'Keep your eyes closed and wait for the next cue.'
+                ) : isHost ? (
+                  'The clock is stopped. Resume when everyone is ready.'
                 ) : (
-                  isHost ? 'The clock is stopped. Resume when everyone is ready.' :
                   'The clock is stopped. Waiting for the host to resume.'
                 )}
               </p>
+              </div>
             </div>
 
             {(showPausedActionError || isHost || (!isHost && snapshot.pausedByHostDisconnect && hostClaimUnlocked)) && (
-              <div className="relative z-10 space-y-2.5 pb-1">
+              <div className="space-y-2 pb-1">
                 {showPausedActionError && (
                   <div
                     role="alert"
-                    className="flex items-center justify-between gap-2.5 rounded-2xl border border-[#9e3f35]/55 bg-[#241210] px-3.5 py-2.5 text-[13px] font-medium text-[#ef8d82]"
+                    className="animate-shake-x flex items-center justify-between gap-2 rounded-panel border border-danger-border bg-danger-surface px-4 py-2 text-[13px] font-medium text-danger-ink"
                   >
                     <span className="flex min-w-0 flex-1 items-center gap-2">
-                      <AlertCircle className="h-4 w-4 shrink-0" strokeWidth={1.85} aria-hidden="true" />
-                      <span className="min-w-0 flex-1">{actionError}</span>
+                      <AlertCircle className="h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                      <span className="min-w-0 flex-1 break-words">{actionError}</span>
                     </span>
                     <button
                       type="button"
                       aria-label="Dismiss error"
                       onClick={() => setActionError(null)}
-                      className="tactile-press min-h-[38px] shrink-0 cursor-pointer rounded-full border border-[#9e3f35]/60 bg-black/35 px-3 text-[12px] font-semibold text-bone"
+                      className="tactile-press min-h-[44px] shrink-0 cursor-pointer rounded-[8px] border border-danger-border bg-sleep/40 px-3 text-[13px] font-semibold whitespace-nowrap text-bone"
                     >
                       Dismiss
                     </button>
@@ -571,43 +807,28 @@ export function App() {
         {/* Duplicate Tab Superseded Overlay */}
         {superseded && (
           <div
+            ref={supersededOverlayRef}
+            tabIndex={-1}
             role="dialog"
             aria-modal="true"
             aria-label="Opened in another tab"
-            className="safe-top safe-bottom absolute inset-0 z-50 flex flex-col justify-between gap-6 overflow-hidden bg-[#0c0b0a] px-5 pt-8 sm:px-6"
+            className="overlay-enter safe-top safe-bottom safe-x absolute inset-0 z-50 flex flex-col justify-between gap-6 overflow-hidden bg-canvas px-6 pt-8"
           >
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-x-0 top-0 h-[360px]"
-              style={{
-                background:
-                  'radial-gradient(ellipse 85% 60% at 50% 34%, rgba(234, 200, 138, 0.12) 0%, transparent 72%)',
-              }}
-            />
-            <div
-              aria-hidden="true"
-              className="mafia-grain pointer-events-none absolute inset-0 opacity-[0.04]"
-            />
-
-            <div className="relative z-10 flex flex-1 flex-col items-center justify-center overflow-y-auto py-4 text-center">
-              <div className="relative flex items-center justify-center">
-                <span
-                  aria-hidden="true"
-                  className="pointer-events-none absolute h-24 w-24 rounded-full border border-hairline/90 shadow-[0_0_40px_-8px_rgba(244,239,228,0.18)]"
-                />
-                <div className="relative z-10 flex h-16 w-16 items-center justify-center rounded-2xl border border-hairline bg-surface/70 text-bone">
-                  <Copy className="h-7 w-7" strokeWidth={1.7} aria-hidden="true" />
-                </div>
+            <div className="ledger-scroll flex min-h-0 flex-1 flex-col items-center overflow-y-auto py-4 text-center">
+              <div className="my-auto flex flex-col items-center">
+              <div className="flex h-16 w-16 items-center justify-center rounded-[16px] border border-hairline bg-surface text-bone">
+                <Copy className="h-7 w-7" strokeWidth={1.75} aria-hidden="true" />
               </div>
-              <h2 className="mt-6 max-w-[320px] font-cinzel break-words text-[clamp(26px,8.5vw,34px)] leading-[1.1] font-semibold tracking-[0.04em] text-bone">
+              <h2 className="mt-6 max-w-[320px] font-display text-balance text-[clamp(26px,8vw,34px)] leading-[1.12] font-semibold text-bone">
                 Continue in your other tab
               </h2>
-              <p className="mt-3.5 max-w-[270px] text-[14.5px] leading-relaxed text-stone">
+              <p className="mt-4 max-w-[280px] text-[15px] leading-relaxed text-stone">
                 This tab stopped receiving updates when you opened the room in another tab.
               </p>
+              </div>
             </div>
 
-            <div className="relative z-10 pb-1">
+            <div className="pb-1">
               <Button
                 variant="outline"
                 onClick={() => handleBackHome({ clearStoredSession: false })}
@@ -621,43 +842,28 @@ export function App() {
         {/* Session Expired Overlay */}
         {sessionExpired && !superseded && (
           <div
+            ref={expiredOverlayRef}
+            tabIndex={-1}
             role="dialog"
             aria-modal="true"
             aria-label="Session expired"
-            className="safe-top safe-bottom absolute inset-0 z-50 flex flex-col justify-between gap-6 overflow-hidden bg-[#0c0b0a] px-5 pt-8 sm:px-6"
+            className="overlay-enter safe-top safe-bottom safe-x absolute inset-0 z-50 flex flex-col justify-between gap-6 overflow-hidden bg-canvas px-6 pt-8"
           >
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-x-0 top-0 h-[360px]"
-              style={{
-                background:
-                  'radial-gradient(ellipse 85% 60% at 50% 34%, rgba(212, 59, 44, 0.16) 0%, transparent 72%)',
-              }}
-            />
-            <div
-              aria-hidden="true"
-              className="mafia-grain pointer-events-none absolute inset-0 opacity-[0.04]"
-            />
-
-            <div className="relative z-10 flex flex-1 flex-col items-center justify-center overflow-y-auto py-4 text-center">
-              <div className="relative flex items-center justify-center">
-                <span
-                  aria-hidden="true"
-                  className="pointer-events-none absolute h-24 w-24 rounded-full border border-[#9e3f35]/45 shadow-[0_0_40px_-8px_rgba(212,59,44,0.38)]"
-                />
-                <div className="relative z-10 flex h-16 w-16 items-center justify-center rounded-2xl border border-[#9e3f35]/55 bg-[#241210] text-[#ef8d82]">
-                  <DoorClosed className="h-7 w-7" strokeWidth={1.7} aria-hidden="true" />
-                </div>
+            <div className="ledger-scroll flex min-h-0 flex-1 flex-col items-center overflow-y-auto py-4 text-center">
+              <div className="my-auto flex flex-col items-center">
+              <div className="flex h-16 w-16 items-center justify-center rounded-[16px] border border-danger-border bg-danger-surface text-danger-ink">
+                <DoorClosed className="h-7 w-7" strokeWidth={1.75} aria-hidden="true" />
               </div>
-              <h2 className="mt-6 max-w-[320px] font-cinzel break-words text-[clamp(26px,8.5vw,34px)] leading-[1.1] font-semibold tracking-[0.04em] text-bone">
+              <h2 className="mt-6 max-w-[320px] font-display text-balance text-[clamp(26px,8vw,34px)] leading-[1.12] font-semibold text-bone">
                 This room has closed
               </h2>
-              <p className="mt-3.5 max-w-[270px] text-[14.5px] leading-relaxed text-stone">
+              <p className="mt-4 max-w-[280px] text-[15px] leading-relaxed text-stone">
                 Ask the host for a new room code, then join that room.
               </p>
+              </div>
             </div>
 
-            <div className="relative z-10 pb-1">
+            <div className="pb-1">
               <Button
                 variant="bone"
                 onClick={() => handleBackHome({ clearStoredSession: true })}

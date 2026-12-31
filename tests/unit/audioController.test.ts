@@ -511,4 +511,44 @@ describe('AudioController night ambient bed', () => {
       '/audio/killers_wake.mp3',
     ]);
   });
+
+  it('plays Host-only procedural stingers once per eventKey and honors unlock/chime guards', async () => {
+    const playStinger = vi.fn();
+    const controller = new AudioController({
+      playClip: vi.fn(async () => {}),
+      preloadUrl: vi.fn(),
+      speak: vi.fn((_t, _v, onEnd) => onEnd()),
+      cancelSpeech: vi.fn(),
+      playStinger,
+    });
+
+    // Non-host or locked never plays
+    expect(controller.playStinger('VOTE_OPEN', 'MK7P4:VOTING:1')).toBe(false);
+    controller.setHostMode(true);
+    expect(controller.playStinger('VOTE_OPEN', 'MK7P4:VOTING:1')).toBe(false);
+    expect(playStinger).not.toHaveBeenCalled();
+
+    // Unlock audio -> plays once per eventKey
+    await controller.unlockAudio();
+    controller.setVolume(0.6);
+    expect(controller.playStinger('VOTE_OPEN', 'MK7P4:VOTING:1')).toBe(true);
+    expect(controller.playStinger('VOTE_OPEN', 'MK7P4:VOTING:1')).toBe(false);
+    expect(playStinger).toHaveBeenCalledTimes(1);
+    expect(playStinger).toHaveBeenCalledWith('VOTE_OPEN', 0.6);
+
+    // New eventKey plays again
+    expect(controller.playStinger('KILLER_CAUGHT', 'MK7P4:VOTE_RESOLUTION:2')).toBe(true);
+    expect(playStinger).toHaveBeenCalledTimes(2);
+
+    // Muted chimes blocks stinger
+    controller.setChimeEnabled(false);
+    expect(controller.playStinger('VOTE_TIE', 'MK7P4:VOTE_TIE_DEFENSE:3')).toBe(false);
+    expect(playStinger).toHaveBeenCalledTimes(2);
+
+    // resetSeq allows replaying key for a new room/match
+    controller.setChimeEnabled(true);
+    controller.resetSeq();
+    expect(controller.playStinger('KILLER_CAUGHT', 'MK7P4:VOTE_RESOLUTION:2')).toBe(true);
+    expect(playStinger).toHaveBeenCalledTimes(3);
+  });
 });

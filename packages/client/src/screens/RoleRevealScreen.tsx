@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import { AlertCircle, Check, Settings2 } from 'lucide-react';
 import { CLIENT_EVENTS, type ClientGameSnapshot, type Role } from '@mafia/shared';
+import { nextRoleRevealKeyboardState } from '../components/a11y.js';
 import { Button } from '../components/Button.js';
 import { RoleCardStage } from '../components/RoleCardStage.js';
 import { emitAck, formatErrorCode } from '../net/socketClient.js';
@@ -35,7 +36,19 @@ export function RoleRevealScreen({ snapshot, onOpenHostMenu }: RoleRevealScreenP
   };
 
   useEffect(() => {
+    const hideRole = () => {
+      cancelHold();
+    };
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        hideRole();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('blur', hideRole);
     return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('blur', hideRole);
       clearHoldTimer();
       if (hintTimerRef.current !== null) {
         window.clearTimeout(hintTimerRef.current);
@@ -52,6 +65,7 @@ export function RoleRevealScreen({ snapshot, onOpenHostMenu }: RoleRevealScreenP
 
   const readyCount = players.filter((p) => p.roleAcked).length;
   const totalCount = players.filter((p) => p.isAlive).length;
+  const isConfirmed = me.hasSubmittedCurrentAction;
 
   const startHold = (e: PointerEvent<HTMLDivElement>) => {
     if (!e.isPrimary) {
@@ -110,124 +124,128 @@ export function RoleRevealScreen({ snapshot, onOpenHostMenu }: RoleRevealScreenP
     }
   };
 
-  if (me.hasSubmittedCurrentAction) {
-    return (
-      <div className="flex h-full flex-col bg-canvas">
-        {me.isHost && (
-          <div className="flex justify-end border-b border-hairline px-5 py-1.5">
-            <button
-              type="button"
-              onClick={onOpenHostMenu}
-              className="tactile-press inline-flex min-h-[48px] cursor-pointer items-center gap-1.5 rounded-panel border border-edge px-3 text-[12px] font-semibold text-bone"
-            >
-              <Settings2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-              Host
-            </button>
-          </div>
-        )}
-        <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
-          <div className="animate-stamp-settle mx-auto mb-5 flex h-12 w-12 items-center justify-center rounded-full border border-sage/60 bg-sage/20 text-success-ink">
-            <Check className="h-5 w-5" strokeWidth={2.5} aria-hidden="true" />
-          </div>
-          <h2 className="font-display text-[clamp(30px,9.5vw,42px)] leading-none tracking-[-0.02em] text-bone">
-            {readyCount === totalCount ? 'Everyone is ready' : 'Role confirmed'}
-          </h2>
-          <p className="mt-3 font-mono tabular-nums text-[13px] text-stone">
-            {readyCount === totalCount ? 'Night begins now' : `${readyCount} / ${totalCount} ready`}
-          </p>
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div className="ledger-scroll flex h-full flex-col justify-between gap-2 overflow-y-auto bg-canvas">
-      <div className="flex items-center justify-between px-5 pt-3">
-        <div className="w-16" />
+      {/* Consistent top header with circular Host icon button */}
+      <header className="flex shrink-0 items-center justify-end px-4 py-2">
         {me.isHost ? (
           <button
             type="button"
+            aria-label="Host controls"
             onClick={onOpenHostMenu}
-            className="tactile-press inline-flex min-h-[48px] cursor-pointer items-center gap-1.5 rounded-panel border border-edge px-3 text-[12px] font-semibold text-bone"
+            className="tactile-press flex h-11 w-11 cursor-pointer items-center justify-center rounded-full border border-hairline bg-surface text-stone hover:border-edge hover:text-bone"
           >
-            <Settings2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-            Host
+            <Settings2 className="h-5 w-5" strokeWidth={1.75} aria-hidden="true" />
           </button>
         ) : (
-          <div className="h-12" />
+          <div className="h-11 w-11" aria-hidden="true" />
         )}
-      </div>
+      </header>
 
-      <div className="px-4 text-center sm:px-6">
-        <h1 className="font-display text-[clamp(28px,9vw,40px)] leading-none tracking-[-0.02em] text-bone">
-          Your secret role
+      <div className="flex flex-1 flex-col items-center justify-center gap-4 px-4 text-center">
+        <h1 className="font-display text-balance text-[clamp(28px,8.5vw,38px)] leading-tight font-semibold text-bone">
+          {isConfirmed
+            ? readyCount === totalCount
+              ? 'Everyone is ready'
+              : 'Role confirmed'
+            : 'Your secret role'}
         </h1>
-      </div>
 
-      <div className="flex flex-col items-center gap-3 px-4 sm:px-6">
-        <RoleCardStage
-          role={role}
-          holding={holding}
-          charging={charging}
-          tapHint={tapHint}
-          minimal
-          onHoldStart={startHold}
-          onHoldEnd={endHold}
-          onHoldCancel={cancelHold}
-          onKeyDown={(e) => {
-            if (e.key === ' ' || e.key === 'Enter') {
-              e.preventDefault();
-              setHolding(true);
-              setHasPeeked(true);
-            }
-          }}
-          onKeyUp={(e) => {
-            if (e.key === ' ' || e.key === 'Enter') {
-              e.preventDefault();
-              setHolding(false);
-            }
-          }}
-          footerSlot={
-            role === 'KILLER' && fellowKillerNames.length > 0 ? (
-              <span className="text-[11px] font-medium text-[#e0b8b2]">
-                With {fellowKillerNames.join(', ')}
-              </span>
-            ) : undefined
-          }
-        />
+        {isConfirmed ? (
+          <div className="animate-fade-up flex w-full max-w-[300px] flex-col items-center justify-center rounded-[20px] border border-success-border bg-surface px-6 py-10">
+            <div className="animate-stamp-settle mb-4 flex h-12 w-12 items-center justify-center rounded-full border border-success-border bg-success-surface text-success-ink">
+              <Check className="check-spring h-5 w-5" strokeWidth={2.5} aria-hidden="true" />
+            </div>
+            <p
+              key={`${readyCount}-${totalCount}`}
+              className="tactile-pop font-mono tabular-nums text-[15px] font-medium text-stone"
+            >
+              {readyCount === totalCount ? 'Night begins now' : `${readyCount} / ${totalCount} ready`}
+            </p>
+            <div aria-hidden="true" className="mt-5 h-1.5 w-full overflow-hidden rounded-full bg-canvas">
+              <div
+                className="h-full w-full origin-left rounded-full bg-sage transition-transform duration-300"
+                style={{
+                  transform: `scaleX(${totalCount > 0 ? Math.max(0, Math.min(1, readyCount / totalCount)) : 0})`,
+                }}
+              />
+            </div>
+          </div>
+        ) : (
+          <>
+            <RoleCardStage
+              role={role}
+              holding={holding}
+              charging={charging}
+              tapHint={tapHint}
+              minimal
+              onHoldStart={startHold}
+              onHoldEnd={endHold}
+              onHoldCancel={cancelHold}
+              onKeyDown={(e) => {
+                const { nextHolding, handled } = nextRoleRevealKeyboardState(
+                  holding,
+                  e.key,
+                  e.repeat,
+                );
+                if (!handled) return;
+                e.preventDefault();
+                setHolding(nextHolding);
+                if (nextHolding) setHasPeeked(true);
+              }}
+              ariaLabel="Press and hold, or press Space or Enter to toggle your secret role"
+              srDetail={
+                role === 'KILLER' && fellowKillerNames.length > 0
+                  ? `With ${fellowKillerNames.join(', ')}`
+                  : undefined
+              }
+              footerSlot={
+                role === 'KILLER' && fellowKillerNames.length > 0 ? (
+                  <span className="break-words text-[13px] font-medium text-danger-ink">
+                    With {fellowKillerNames.join(', ')}
+                  </span>
+                ) : undefined
+              }
+            />
 
-        <p
-          className={`min-h-[16px] text-[12px] font-medium ${
-            tapHint ? 'text-ochre' : 'text-dim'
-          }`}
-        >
-          {tapHint
-            ? 'Keep holding to reveal your card.'
-            : hasPeeked
-              ? 'Hold anytime before confirming.'
-              : ''}
-        </p>
+            <p
+              className={`min-h-[20px] text-[13px] font-medium ${
+                tapHint ? 'text-ochre' : 'text-dim'
+              }`}
+            >
+              {tapHint
+                ? 'Keep holding to reveal your card.'
+                : hasPeeked
+                  ? 'Hold anytime before confirming.'
+                  : 'Hold the card above to unlock.'}
+            </p>
 
-        {error && (
-          <p role="alert" className="flex items-center gap-2 text-[13px] font-medium text-[#ef8d82]">
-            <AlertCircle className="h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-            <span>{error}</span>
-          </p>
+            {error && (
+              <p role="alert" className="flex items-center gap-2 text-[13px] font-medium text-danger-ink">
+                <AlertCircle className="h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                <span className="break-words">{error}</span>
+              </p>
+            )}
+          </>
         )}
       </div>
 
-      <div className="safe-bottom px-4 pt-2 sm:px-6">
-        <Button
-          variant="bone"
-          disabled={!hasPeeked}
-          loading={submitting}
-          onClick={() => {
-            void handleConfirm();
-          }}
-        >
-          I’ve seen my role
-        </Button>
-      </div>
+      <footer className="safe-bottom shrink-0 px-4 pt-2">
+        {!isConfirmed ? (
+          <Button
+            variant="bone"
+            disabled={!hasPeeked}
+            loading={submitting}
+            onClick={() => {
+              void handleConfirm();
+            }}
+          >
+            I’ve seen my role
+          </Button>
+        ) : (
+          <div className="min-h-[52px]" aria-hidden="true" />
+        )}
+      </footer>
     </div>
   );
 }

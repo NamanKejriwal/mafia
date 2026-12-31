@@ -5,6 +5,7 @@ import { AlertCircle, EyeOff, Settings2, Skull, Sunrise } from 'lucide-react';
 import { CLIENT_EVENTS, DAY_ANNOUNCEMENT_MS, type ClientGameSnapshot } from '@mafia/shared';
 import { Button } from '../components/Button.js';
 import { TimeBar } from '../components/CountdownTimer.js';
+import { prefersReducedMotion, shouldPlayMotionOnce } from '../components/motion.js';
 import { useCountdown } from '../net/clockSync.js';
 import { emitAck, formatErrorCode } from '../net/socketClient.js';
 
@@ -16,41 +17,12 @@ export interface DayAnnouncementScreenProps {
   onOpenRolePeek?: (() => void) | undefined;
 }
 
-const CRIMSON_EMBERS = [
-  { x: 16, y: 74, size: 3 },
-  { x: 28, y: 82, size: 2 },
-  { x: 40, y: 78, size: 3 },
-  { x: 54, y: 85, size: 2 },
-  { x: 66, y: 76, size: 3 },
-  { x: 78, y: 84, size: 2 },
-  { x: 24, y: 66, size: 2 },
-  { x: 74, y: 68, size: 2 },
-] as const;
-
-const DAWN_MOTES = [
-  { x: 18, y: 76, size: 3 },
-  { x: 30, y: 84, size: 2 },
-  { x: 44, y: 72, size: 2 },
-  { x: 58, y: 80, size: 3 },
-  { x: 70, y: 70, size: 2 },
-  { x: 82, y: 82, size: 2 },
-  { x: 36, y: 62, size: 2 },
-  { x: 64, y: 64, size: 3 },
-] as const;
-
-function prefersReducedMotion(): boolean {
-  return (
-    typeof window !== 'undefined' &&
-    window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-  );
-}
-
 export function DayAnnouncementScreen({
   snapshot,
   onOpenHostMenu,
   onOpenRolePeek,
 }: DayAnnouncementScreenProps) {
-  const { publicHistory, players, roundNumber, me, phaseEndsAt, isPaused } = snapshot;
+  const { roomCode, publicHistory, players, roundNumber, me, phaseEndsAt, isPaused } = snapshot;
   const { secondsLeft } = useCountdown(phaseEndsAt, isPaused);
   const scopeRef = useRef<HTMLDivElement>(null);
 
@@ -85,194 +57,110 @@ export function DayAnnouncementScreen({
   useGSAP(
     () => {
       if (prefersReducedMotion()) return;
+      const key = `dawn:${roomCode}:${roundNumber}:${victimName ?? 'none'}`;
+      if (!shouldPlayMotionOnce(key)) return;
+
+      const tl = gsap.timeline();
+      tl.fromTo(
+        '.da-chrome',
+        { opacity: 0.5 },
+        { opacity: 1, duration: 0.42, ease: 'power2.out' },
+        0.18,
+      );
 
       if (hasVictim) {
-        const tl = gsap.timeline();
         tl.fromTo(
-          '.da-bg',
-          { scale: 0.72, opacity: 0 },
-          { scale: 1, opacity: 1, duration: 0.8, ease: 'power2.out' },
+          '.da-rule',
+          { scaleX: 0 },
+          { scaleX: 1, duration: 0.28, ease: 'power3.out' },
           0,
         )
           .fromTo(
-            '.da-slash',
-            { scaleX: 0, opacity: 0.9 },
-            { scaleX: 1.15, opacity: 0, duration: 0.42, ease: 'power3.out' },
-            0.05,
+            '.da-icon',
+            { scale: 1.45, opacity: 0 },
+            { scale: 1, opacity: 1, duration: 0.26, ease: 'back.out(1.9)' },
+            0.1,
           )
           .fromTo(
-            '.da-stamp',
-            { scale: 2.05, rotation: -8, opacity: 0 },
-            { scale: 1, rotation: -2, opacity: 1, duration: 0.36, ease: 'back.out(1.6)' },
+            '.da-ring',
+            { scale: 0.55, opacity: 0.78 },
+            { scale: 2.15, opacity: 0, duration: 0.56, ease: 'power2.out' },
+            0.12,
+          )
+          .fromTo(
+            '.da-eyebrow',
+            { y: 6, opacity: 0 },
+            { y: 0, opacity: 1, duration: 0.22, ease: 'power2.out' },
+            0.14,
+          )
+          .fromTo(
+            '.da-title',
+            { clipPath: 'inset(0 0 100% 0)', y: 8 },
+            { clipPath: 'inset(0 0 0% 0)', y: 0, duration: 0.34, ease: 'power3.out' },
             0.18,
           )
           .to(
             '.da-stage',
-            { x: 3, duration: 0.045, yoyo: true, repeat: 3, ease: 'sine.inOut' },
+            { x: 3.5, duration: 0.045, yoyo: true, repeat: 3, ease: 'sine.inOut' },
             0.22,
           )
           .to('.da-stage', { x: 0, duration: 0.05 }, 0.4)
           .fromTo(
-            '.da-ring',
-            { scale: 0.4, opacity: 0.65 },
-            { scale: 2.4, opacity: 0, duration: 0.78, ease: 'power2.out' },
-            0.22,
+            '.da-copy',
+            { y: 6, opacity: 0 },
+            { y: 0, opacity: 1, duration: 0.28, ease: 'power2.out' },
+            0.38,
+          );
+      } else {
+        tl.fromTo(
+          '.da-rule',
+          { scaleX: 0 },
+          { scaleX: 1, duration: 0.36, ease: 'power3.out' },
+          0.04,
+        )
+          .fromTo(
+            '.da-icon',
+            { y: 18, scale: 0.88, opacity: 0 },
+            { y: 0, scale: 1, opacity: 1, duration: 0.42, ease: 'power3.out' },
+            0.08,
+          )
+          .fromTo(
+            '.da-eyebrow',
+            { y: 6, opacity: 0 },
+            { y: 0, opacity: 1, duration: 0.26, ease: 'power2.out' },
+            0.14,
           )
           .fromTo(
             '.da-title',
-            { y: 18, opacity: 0 },
-            { y: 0, opacity: 1, duration: 0.45, ease: 'power3.out' },
-            0.34,
-          )
-          .fromTo(
-            '.da-rule',
-            { scaleX: 0, opacity: 0 },
-            { scaleX: 1, opacity: 1, duration: 0.45, ease: 'power2.out' },
-            0.42,
-          )
-          .fromTo(
-            '.da-copy',
-            { y: 8, opacity: 0 },
-            { y: 0, opacity: 1, duration: 0.35, ease: 'power2.out' },
-            0.52,
-          )
-          .fromTo(
-            '.da-ember',
-            { y: 0, opacity: 0 },
-            {
-              keyframes: [
-                { opacity: 0.55, y: -22, duration: 0.75, ease: 'power1.out' },
-                { opacity: 0, y: -54, duration: 1.05, ease: 'power1.in' },
-              ],
-              stagger: { amount: 0.55, from: 'random' },
-            },
-            0.26,
-          );
-      } else {
-        const tl = gsap.timeline();
-        tl.fromTo(
-          '.da-bg',
-          { yPercent: 28, opacity: 0 },
-          { yPercent: 0, opacity: 1, duration: 0.95, ease: 'power2.out' },
-          0,
-        )
-          .fromTo(
-            '.da-stamp',
-            { y: 12, scale: 0.9, opacity: 0 },
-            { y: 0, scale: 1, opacity: 1, duration: 0.42, ease: 'power3.out' },
+            { clipPath: 'inset(0 0 100% 0)', y: 8 },
+            { clipPath: 'inset(0 0 0% 0)', y: 0, duration: 0.36, ease: 'power3.out' },
             0.18,
           )
           .fromTo(
-            '.da-title',
-            { y: 16, opacity: 0 },
-            { y: 0, opacity: 1, duration: 0.5, ease: 'power3.out' },
-            0.32,
-          )
-          .fromTo(
-            '.da-rule',
-            { scaleX: 0, opacity: 0 },
-            { scaleX: 1, opacity: 1, duration: 0.5, ease: 'power2.out' },
-            0.42,
-          )
-          .fromTo(
             '.da-copy',
-            { y: 8, opacity: 0 },
-            { y: 0, opacity: 1, duration: 0.4, ease: 'power2.out' },
-            0.52,
-          )
-          .fromTo(
-            '.da-mote',
-            { y: 0, opacity: 0 },
-            {
-              keyframes: [
-                { opacity: 0.45, y: -18, duration: 0.9, ease: 'power1.out' },
-                { opacity: 0, y: -46, duration: 1.2, ease: 'power1.in' },
-              ],
-              stagger: { amount: 0.65, from: 'random' },
-            },
-            0.22,
+            { y: 6, opacity: 0 },
+            { y: 0, opacity: 1, duration: 0.28, ease: 'power2.out' },
+            0.36,
           );
       }
     },
-    { scope: scopeRef, dependencies: [hasVictim, victimName, roundNumber] },
+    { scope: scopeRef, dependencies: [roomCode, roundNumber, hasVictim, victimName] },
   );
 
   return (
-    <div
-      ref={scopeRef}
-      className="relative flex h-full flex-col justify-between overflow-hidden bg-[#090808]"
-    >
-      {/* Full-bleed theatrical lighting */}
-      <div
-        aria-hidden="true"
-        className="da-bg pointer-events-none absolute inset-0 origin-center"
-        style={{
-          background: hasVictim
-            ? 'radial-gradient(ellipse 90% 62% at 50% 45%, rgba(190, 52, 42, 0.28) 0%, rgba(28, 10, 9, 0.55) 45%, #070606 82%)'
-            : 'radial-gradient(ellipse 105% 65% at 50% 82%, rgba(234, 200, 138, 0.22) 0%, rgba(36, 28, 17, 0.45) 46%, #090807 82%)',
-        }}
-      />
-
-      {/* Diagonal crimson light slash on elimination */}
-      {hasVictim && (
-        <div
-          aria-hidden="true"
-          className="da-slash pointer-events-none absolute top-1/2 left-[-15%] h-[2px] w-[130%] -translate-y-12 -rotate-12 bg-gradient-to-r from-transparent via-[#e05a4d] to-transparent opacity-0 shadow-[0_0_24px_rgba(224,90,77,0.8)]"
-        />
-      )}
-
-      {/* Ambient embers / dawn motes */}
-      <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
-        {hasVictim
-          ? CRIMSON_EMBERS.map((pt, idx) => (
-              <span
-                key={idx}
-                className="da-ember absolute rounded-full bg-[#e06a5c]"
-                style={{
-                  left: `${pt.x}%`,
-                  top: `${pt.y}%`,
-                  width: `${pt.size}px`,
-                  height: `${pt.size}px`,
-                  opacity: 0,
-                  boxShadow: '0 0 8px rgba(224,106,92,0.75)',
-                }}
-              />
-            ))
-          : DAWN_MOTES.map((pt, idx) => (
-              <span
-                key={idx}
-                className="da-mote absolute rounded-full bg-ochre"
-                style={{
-                  left: `${pt.x}%`,
-                  top: `${pt.y}%`,
-                  width: `${pt.size}px`,
-                  height: `${pt.size}px`,
-                  opacity: 0,
-                  boxShadow: '0 0 8px rgba(234,210,167,0.6)',
-                }}
-              />
-            ))}
-      </div>
-
-      {/* Subtle cinema film grain */}
-      <div
-        aria-hidden="true"
-        className="mafia-grain pointer-events-none absolute inset-0 opacity-[0.045]"
-      />
-
+    <div ref={scopeRef} className="flex h-full flex-col justify-between bg-canvas">
       <TimeBar
         secondsLeft={secondsLeft}
         totalSeconds={DAY_ANNOUNCEMENT_MS / 1000}
         accent={hasVictim ? 'vermilion' : 'ochre'}
       />
 
-      {/* Minimal Top Bar with Live Stakes */}
-      <header className="relative z-10 flex shrink-0 items-center justify-between gap-2 px-5 py-3">
-        <div className="flex items-center gap-2">
-          <span className="text-[12px] font-semibold tracking-[0.16em] text-stone uppercase">
+      <header className="da-chrome flex shrink-0 items-center justify-between gap-2 px-4 py-2">
+        <div className="flex items-baseline gap-2">
+          <span className="text-[12px] font-semibold tracking-[0.1em] text-stone uppercase">
             Day {roundNumber}
           </span>
-          <span className="rounded-full border border-hairline/90 bg-black/40 px-2.5 py-0.5 font-mono text-[11px] font-medium tabular-nums text-stone">
+          <span className="tabular-nums text-[12px] text-dim">
             {aliveCount} alive
           </span>
         </div>
@@ -282,9 +170,9 @@ export function DayAnnouncementScreen({
             <button
               type="button"
               onClick={onOpenRolePeek}
-              className="tactile-press inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-full border border-hairline/90 bg-black/40 px-3 text-[12px] font-medium text-stone backdrop-blur-sm hover:border-edge hover:text-bone"
+              className="tactile-press inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-full border border-hairline bg-surface px-3 text-[13px] font-medium whitespace-nowrap text-stone hover:border-edge hover:text-bone"
             >
-              <EyeOff className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+              <EyeOff className="h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
               My role
             </button>
           )}
@@ -293,80 +181,78 @@ export function DayAnnouncementScreen({
               type="button"
               aria-label="Host controls"
               onClick={onOpenHostMenu}
-              className="tactile-press flex h-10 w-10 cursor-pointer items-center justify-center rounded-full border border-hairline/90 bg-black/40 text-stone backdrop-blur-sm hover:border-edge hover:text-bone"
+              className="tactile-press flex h-11 w-11 cursor-pointer items-center justify-center rounded-full border border-hairline bg-surface text-stone hover:border-edge hover:text-bone"
             >
-              <Settings2 className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+              <Settings2 className="h-5 w-5" strokeWidth={1.75} aria-hidden="true" />
             </button>
           )}
         </div>
       </header>
 
-      {/* Theatrical Full-Bleed Reveal */}
-      <main className="da-stage relative z-10 flex min-h-0 flex-1 items-center justify-center px-6 py-4 text-center">
-        {hasVictim && victimName ? (
-          <section role="status" className="relative w-full max-w-[340px]">
-            <div className="relative inline-flex items-center justify-center">
+      <div className="ledger-scroll flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-6 py-4 text-center">
+        <section role="status" className="da-stage my-auto w-full max-w-[340px]">
+          <div className="relative mx-auto mb-5 flex h-14 w-14 items-center justify-center">
+            {hasVictim && (
               <span
                 aria-hidden="true"
-                className="da-ring pointer-events-none absolute h-12 w-36 rounded-full border border-[#b84b40]"
-                style={{ opacity: 0 }}
+                className="da-ring pointer-events-none absolute inset-0 rounded-full border border-vermilion opacity-0"
               />
-              <div className="da-stamp relative inline-flex -rotate-2 items-center gap-1.5 rounded-md border border-[#9e3f35] bg-[#2a110e] px-3.5 py-1 text-[11px] font-bold tracking-[0.2em] text-[#f09a8f] uppercase shadow-[0_0_28px_-4px_rgba(212,59,44,0.6)]">
-                <Skull className="h-3.5 w-3.5" strokeWidth={2.2} aria-hidden="true" />
-                <span>Found dead</span>
-              </div>
-            </div>
-
-            <h1 className="da-title mt-6 font-cinzel text-[clamp(36px,12vw,54px)] leading-[1.02] font-semibold tracking-[0.06em] text-bone [overflow-wrap:anywhere] drop-shadow-[0_10px_30px_rgba(0,0,0,0.85)]">
-              {victimName}
-            </h1>
-
+            )}
             <div
-              aria-hidden="true"
-              className="da-rule mx-auto my-5 h-[1px] w-20 origin-center bg-gradient-to-r from-transparent via-[#b84b40] to-transparent"
-            />
-
-            <p className="da-copy text-[13.5px] leading-relaxed text-stone">
-              Killed in the dark. Exact role stays hidden.
-            </p>
-          </section>
-        ) : (
-          <section role="status" className="w-full max-w-[340px]">
-            <div className="da-stamp inline-flex items-center gap-1.5 rounded-md border border-ochre/45 bg-[#211a0f] px-3.5 py-1 text-[11px] font-bold tracking-[0.2em] text-ochre uppercase shadow-[0_0_28px_-4px_rgba(234,210,167,0.35)]">
-              <Sunrise className="h-3.5 w-3.5" strokeWidth={2.1} aria-hidden="true" />
-              <span>Dawn breaks</span>
+              className={`da-icon relative z-10 flex h-14 w-14 items-center justify-center rounded-[16px] border ${
+                hasVictim
+                  ? 'border-danger-border bg-danger-surface text-danger-ink shadow-card-killer'
+                  : 'border-ochre-border bg-ochre-surface text-ochre shadow-card-police'
+              }`}
+            >
+              {hasVictim ? (
+                <Skull className="h-7 w-7" strokeWidth={1.75} aria-hidden="true" />
+              ) : (
+                <Sunrise className="h-7 w-7" strokeWidth={1.75} aria-hidden="true" />
+              )}
             </div>
+          </div>
 
-            <h1 className="da-title mt-6 font-cinzel text-[clamp(32px,10.5vw,44px)] leading-[1.08] font-semibold tracking-[0.05em] text-bone drop-shadow-[0_10px_30px_rgba(0,0,0,0.85)]">
-              No one died
-            </h1>
+          <p
+            className={`da-eyebrow text-[12px] font-semibold tracking-[0.12em] uppercase ${
+              hasVictim ? 'text-danger-ink' : 'text-ochre'
+            }`}
+          >
+            {hasVictim ? 'Found dead last night' : 'Dawn breaks'}
+          </p>
 
-            <div
-              aria-hidden="true"
-              className="da-rule mx-auto my-5 h-[1px] w-20 origin-center bg-gradient-to-r from-transparent via-ochre/70 to-transparent"
-            />
+          <h1 className="da-title mt-3 font-display text-balance break-words text-[clamp(34px,11vw,48px)] leading-[1.06] font-semibold text-bone">
+            {hasVictim && victimName ? victimName : 'No one died'}
+          </h1>
 
-            <p className="da-copy text-[13.5px] leading-relaxed text-stone">
-              A lucky save — or a silent night.
-            </p>
-          </section>
-        )}
-      </main>
+          <div
+            aria-hidden="true"
+            className={`da-rule mx-auto my-6 h-[1px] w-16 origin-center ${
+              hasVictim ? 'bg-vermilion' : 'bg-ochre-border'
+            }`}
+          />
 
-      {/* Calm Footer */}
-      <footer className="safe-bottom relative z-10 shrink-0 px-5 pt-2">
+          <p className="da-copy text-[15px] leading-relaxed text-stone">
+            {hasVictim
+              ? 'Killed during the night — exact role stays hidden.'
+              : 'Nobody was eliminated overnight.'}
+          </p>
+        </section>
+      </div>
+
+      <footer className="da-chrome safe-bottom shrink-0 border-t border-hairline bg-canvas px-4 pt-3">
         {error && (
           <p
             role="alert"
-            className="mb-2.5 flex items-center justify-center gap-1.5 text-[13px] font-medium text-[#ef8d82]"
+            className="animate-shake-x mb-2 flex items-center gap-2 text-[13px] font-medium text-danger-ink"
           >
             <AlertCircle className="h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-            <span>{error}</span>
+            <span className="min-w-0 break-words">{error}</span>
           </p>
         )}
 
         {me.isHost ? (
-          <div className="space-y-2.5">
+          <div className="space-y-2">
             <Button
               variant="bone"
               loading={advancing}
@@ -376,16 +262,14 @@ export function DayAnnouncementScreen({
             >
               Start discussion
             </Button>
-            <p className="text-center font-mono text-[12px] tabular-nums text-dim">
-              Auto-starts in {secondsLeft}s
+            <p className="tabular-nums text-center text-[12px] text-dim">
+              Starts automatically in {secondsLeft}s
             </p>
           </div>
         ) : (
-          <div className="flex justify-center pb-1">
-            <span className="inline-flex rounded-full border border-hairline/90 bg-black/45 px-4 py-2 font-mono text-[12px] tabular-nums text-stone backdrop-blur-sm">
-              Discussion in {secondsLeft}s
-            </span>
-          </div>
+          <p className="tabular-nums py-2 text-center text-[13px] text-stone">
+            Discussion begins in {secondsLeft}s
+          </p>
         )}
       </footer>
     </div>

@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertCircle, Check } from 'lucide-react';
 import { CLIENT_EVENTS, type ClientGameSnapshot } from '@mafia/shared';
 import { SleepingScreen } from './SleepingScreen.js';
+import { getNextRovingIndex } from '../components/a11y.js';
+import { Button } from '../components/Button.js';
 import { CountdownDial } from '../components/CountdownDial.js';
-import { TimeBar } from '../components/CountdownTimer.js';
 import { WakeBufferGate } from '../components/WakeBufferGate.js';
 import { clockSync, useCountdown } from '../net/clockSync.js';
 import { emitAck, formatErrorCode } from '../net/socketClient.js';
@@ -25,6 +26,7 @@ export function DoctorNightScreen({ snapshot }: DoctorNightScreenProps) {
   const [confirmedLocally, setConfirmedLocally] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const radioRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   useEffect(() => {
     setUnlockedEarly(false);
@@ -79,68 +81,90 @@ export function DoctorNightScreen({ snapshot }: DoctorNightScreenProps) {
 
   return (
     <div className="night-stealth flex h-full flex-col bg-sleep">
-      <TimeBar secondsLeft={secondsLeft} totalSeconds={totalActionSec} accent="sage" />
-
       <div className="ledger-scroll min-h-0 flex-1 overflow-y-auto px-4 pb-4">
-        <header className="flex flex-col items-center pt-3 pb-4 text-center">
+        <header className="flex flex-col items-center pt-4 pb-6 text-center">
           <CountdownDial
             secondsLeft={secondsLeft}
             totalSeconds={totalActionSec}
             phaseLabel={`Night ${roundNumber}`}
+            urgentLabel="Final seconds"
             isPaused={isPaused}
             urgentThresholdSec={8}
             stealth
           />
-          <h2 className="mt-2 font-display text-[clamp(24px,7vw,30px)] leading-none tracking-[-0.02em] text-[#b5ac9c]">
+          <h1 className="mt-4 font-display text-balance text-[clamp(24px,7vw,30px)] leading-tight font-semibold text-night-ink">
             Who will you save?
-          </h2>
+          </h1>
         </header>
 
         <div
           role="radiogroup"
           aria-label="Choose a player to save"
-          className="divide-y divide-[#151310] overflow-hidden rounded-2xl border border-[#1d1a16] bg-[#070706]"
+          className="divide-y divide-night-border overflow-hidden rounded-[16px] border border-night-border bg-night-surface"
         >
-          {living.map((p) => {
+          {living.map((p, idx) => {
             const isSelected = selectedId === p.id;
+            const hasSelection = living.some((el) => el.id === selectedId);
             const isSelf = p.id === me.id;
             return (
               <button
                 key={p.id}
+                ref={(el) => {
+                  radioRefs.current[idx] = el;
+                }}
                 type="button"
                 role="radio"
                 aria-checked={isSelected}
+                tabIndex={isSelected || (!hasSelection && idx === 0) ? 0 : -1}
+                onKeyDown={(e) => {
+                  const nextIdx = getNextRovingIndex(idx, living.length, e.key, 'vertical');
+                  if (nextIdx === null) return;
+                  e.preventDefault();
+                  const nextTarget = living[nextIdx];
+                  if (nextTarget) {
+                    radioRefs.current[nextIdx]?.focus();
+                    setSelectedId(nextTarget.id);
+                    setError(null);
+                  }
+                }}
                 onClick={() => {
                   setSelectedId(p.id);
                   setError(null);
                 }}
-                className={`tactile-press flex min-h-[58px] w-full cursor-pointer items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors ${
-                  isSelected ? 'bg-[#0c1711]' : 'hover:bg-[#0d0c0a]'
+                className={`tactile-press flex min-h-[58px] w-full cursor-pointer items-center justify-between gap-3 px-4 py-3 text-left transition-colors ${
+                  isSelected ? 'bg-success-surface' : 'hover:bg-night-hover'
                 }`}
               >
-                <div className="flex min-w-0 items-center gap-3">
-                  <span
-                    aria-hidden="true"
-                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border font-mono text-[13px] font-semibold ${
-                      isSelected
-                        ? 'border-[#336049] bg-[#12261b] text-[#8ec4a3]'
-                        : 'border-[#26231e] bg-[#0e0d0b] text-[#8b8274]'
-                    }`}
-                  >
-                    {getInitial(p.displayName)}
-                  </span>
-                  <div className="flex min-w-0 items-center gap-2">
+                <div className="flex min-w-0 flex-1 items-center gap-3">
+                  <span className="relative flex h-9 w-9 shrink-0 items-center justify-center">
+                    {isSelected && (
+                      <span
+                        key={p.id}
+                        aria-hidden="true"
+                        className="doc-ring-once pointer-events-none absolute inset-0 rounded-full border border-success-ink"
+                      />
+                    )}
                     <span
-                      className={`truncate text-[15px] font-medium ${
-                        isSelected ? 'text-[#c4dfd0]' : 'text-[#a39988]'
+                      aria-hidden="true"
+                      className={`relative flex h-9 w-9 items-center justify-center rounded-full border text-[13px] font-semibold ${
+                        isSelected
+                          ? 'border-success-border bg-sleep text-success-ink'
+                          : 'border-night-border bg-sleep text-night-muted'
+                      }`}
+                    >
+                      {getInitial(p.displayName)}
+                    </span>
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <span
+                      className={`break-words text-[15px] leading-snug font-medium ${
+                        isSelected ? 'text-success-ink' : 'text-night-ink'
                       }`}
                     >
                       {p.displayName}
                     </span>
                     {isSelf && (
-                      <span className="shrink-0 rounded-md border border-[#26231e] bg-[#11100d] px-1.5 py-0.5 text-[10px] font-medium text-[#7f776a]">
-                        You
-                      </span>
+                      <span className="ml-2 text-[12px] text-night-muted">(you)</span>
                     )}
                   </div>
                 </div>
@@ -149,11 +173,11 @@ export function DoctorNightScreen({ snapshot }: DoctorNightScreenProps) {
                   aria-hidden="true"
                   className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition-colors ${
                     isSelected
-                      ? 'border-[#4f9d76] bg-[#4f9d76] text-[#040906]'
-                      : 'border-[#332e27] bg-transparent'
+                      ? 'border-sage bg-sage text-sleep'
+                      : 'border-night-disabled bg-transparent'
                   }`}
                 >
-                  {isSelected && <Check className="h-3 w-3" strokeWidth={3} />}
+                  {isSelected && <Check className="check-spring h-3 w-3" strokeWidth={3} />}
                 </span>
               </button>
             );
@@ -161,36 +185,39 @@ export function DoctorNightScreen({ snapshot }: DoctorNightScreenProps) {
         </div>
       </div>
 
-      <footer className="safe-bottom border-t border-[#1d1a16] bg-[#050504] px-4 pt-3 sm:px-5">
+      <footer className="safe-bottom shrink-0 border-t border-night-border bg-night-surface px-4 pt-3">
         {error && (
           <p
             role="alert"
-            className="mb-2.5 flex items-center gap-1.5 text-[13px] font-medium text-[#c98b83]"
+            className="animate-shake-x mb-2 flex items-start gap-1.5 text-[13px] font-medium text-danger-ink"
           >
-            <AlertCircle className="h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-            <span>{error}</span>
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+            <span className="min-w-0 break-words">{error}</span>
           </p>
         )}
-        <button
-          type="button"
-          disabled={!selectedId || submitting}
+        {chosenPlayer && (
+          <p className="mb-2 break-words text-center text-[13px] text-night-ink">
+            Protecting:{' '}
+            <span className="font-semibold text-success-ink">
+              {chosenPlayer.id === me.id ? 'yourself' : chosenPlayer.displayName}
+            </span>{' '}
+            <span className="text-night-muted">— final once confirmed</span>
+          </p>
+        )}
+        <Button
+          variant={chosenPlayer ? 'stealth-sage' : 'stealth'}
+          disabled={!selectedId}
+          loading={submitting}
           onClick={() => {
             void handleConfirmSave();
           }}
-          className={`tactile-press flex min-h-[52px] w-full cursor-pointer items-center justify-center rounded-xl border px-3 py-2 text-center text-[15px] leading-snug font-semibold ${
-            selectedId
-              ? 'border-[#336049] bg-[#122018] text-[#8ab89b] hover:bg-[#182b20]'
-              : 'cursor-not-allowed border-[#1e1b17] bg-[#0b0a09] text-[#4d4841]'
-          } disabled:opacity-60`}
         >
-          {submitting
-            ? 'Saving…'
-            : chosenPlayer
-              ? chosenPlayer.id === me.id
-                ? 'Save yourself'
-                : `Save ${chosenPlayer.displayName}`
-              : 'Select a player'}
-        </button>
+          {chosenPlayer
+            ? chosenPlayer.id === me.id
+              ? 'Save yourself'
+              : 'Save player'
+            : 'Select a player'}
+        </Button>
       </footer>
     </div>
   );

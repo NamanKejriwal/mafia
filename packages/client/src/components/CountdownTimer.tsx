@@ -31,6 +31,7 @@ export interface CountdownTimerProps {
   secondsLeft: number;
   size?: 'sm' | 'md' | 'xl';
   urgentThresholdSec?: number;
+  urgentLabel?: string;
   isPaused?: boolean;
   label?: string;
 }
@@ -38,7 +39,7 @@ export interface CountdownTimerProps {
 const SIZE_CLASSES: Record<NonNullable<CountdownTimerProps['size']>, string> = {
   sm: 'text-[15px] font-medium',
   md: 'text-[20px] font-medium',
-  xl: 'text-[clamp(44px,15vw,68px)] leading-none font-medium tracking-[-0.03em]',
+  xl: 'text-[clamp(40px,12vw,54px)] leading-none font-medium tracking-[-0.03em]',
 };
 
 export function formatClock(secondsLeft: number): string {
@@ -52,20 +53,26 @@ export function CountdownTimer({
   secondsLeft,
   size = 'md',
   urgentThresholdSec,
+  urgentLabel,
   isPaused = false,
   label = 'Time remaining',
 }: CountdownTimerProps) {
   const isUrgent = urgentThresholdSec !== undefined && secondsLeft <= urgentThresholdSec;
 
   return (
-    <span
-      role="timer"
-      aria-label={label}
-      className={`font-mono tabular-nums transition-colors duration-150 ${SIZE_CLASSES[size]} ${
-        isPaused ? 'text-stone' : isUrgent ? 'text-danger-ink' : 'text-bone'
-      }`}
-    >
-      {formatClock(secondsLeft)}
+    <span className="inline-flex items-baseline gap-2">
+      <span
+        role="timer"
+        aria-label={label}
+        className={`font-mono tabular-nums transition-colors duration-150 ${SIZE_CLASSES[size]} ${
+          isPaused ? 'text-stone' : isUrgent ? 'text-danger-ink' : 'text-bone'
+        }`}
+      >
+        {formatClock(secondsLeft)}
+      </span>
+      {isUrgent && !isPaused && urgentLabel && (
+        <span className="text-[12px] font-semibold text-danger-ink">{urgentLabel}</span>
+      )}
     </span>
   );
 }

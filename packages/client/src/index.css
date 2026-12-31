@@ -1,30 +1,55 @@
 @import "tailwindcss";
 
 @theme {
+  /* Single warm-neutral hue ramp */
   --color-sleep: #000000;
-  --color-night-ink: #a39988;
-  --color-night-muted: #6b645a;
-  --color-night-border: #2b2722;
-  --color-canvas: #141412;
-  --color-surface: #201f1b;
-  --color-hover: #29261f;
-  --color-hairline: #37342e;
-  --color-edge: #4b463b;
-  --color-control: #82786a;
+  --color-canvas: #12110f;
+  --color-surface: #1b1916;
+  --color-hover: #24211d;
+  --color-hairline: #2e2a25;
+  --color-edge: #423d35;
+  --color-control: #7d7468;
   --color-bone: #f4efe4;
-  --color-stone: #c1b9aa;
-  --color-dim: #a49c8e;
-  --color-vermilion: #8b3f38;
-  --color-danger-ink: #f2a99c;
-  --color-sage: #3b7257;
-  --color-success-ink: #a5d0b6;
-  --color-ochre: #ead2a7;
-  --radius-panel: 8px;
+  --color-stone: #c2bab0;
+  --color-dim: #9e968b;
 
-  --font-display: Georgia, "Times New Roman", serif;
+  /* Stealth night inks (low-glare OLED black, calibrated for AA readability) */
+  --color-night-surface: #0b0a09;
+  --color-night-hover: #141210;
+  --color-night-border: #26231e;
+  --color-night-ink: #b3aa9c;
+  --color-night-muted: #857d72;
+  --color-night-disabled: #6b645a;
+
+  /* Primary Accent & Police */
+  --color-ochre: #ead2a7;
+  --color-ochre-surface: #211c13;
+  --color-ochre-border: #6b5938;
+
+  /* Killer & Danger */
+  --color-vermilion: #9e3f35;
+  --color-danger-ink: #f2a99c;
+  --color-danger-surface: #261210;
+  --color-danger-border: #7a342e;
+
+  /* Doctor, Ready & Success */
+  --color-sage: #3b7257;
+  --color-success-ink: #9ad8b4;
+  --color-success-surface: #122119;
+  --color-success-border: #2f5c45;
+
+  /* Concentric corner radius tiers */
+  --radius-card: 16px;
+  --radius-panel: 12px;
+  --radius-inner: 8px;
+  --radius-sheet: 24px;
+
+  /* Single offline-safe display serif + system sans + mono */
+  --font-display: "Iowan Old Style", Georgia, "Times New Roman", serif;
   --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
 
+  /* Shared easing curves */
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
 }
@@ -33,22 +58,22 @@
   html,
   body,
   #root {
-    min-height: 100dvh;
+    min-height: 100svh;
     font-family: var(--font-sans);
-    background-color: #0c0c0b;
+    background-color: var(--color-canvas);
     color: var(--color-bone);
     caret-color: var(--color-bone);
     overflow-x: hidden;
   }
 
   ::selection {
-    background-color: rgba(212, 59, 44, 0.32);
+    background-color: rgba(158, 63, 53, 0.38);
     color: var(--color-bone);
   }
 
   button {
-    min-width: 48px;
-    min-height: 48px;
+    min-width: 44px;
+    min-height: 44px;
   }
 
   button,
@@ -72,8 +97,16 @@
   color: var(--color-night-ink);
 }
 
+.font-cinzel {
+  font-family: var(--font-display);
+}
+
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+.text-balance {
+  text-wrap: balance;
 }
 
 .safe-top {
@@ -86,7 +119,7 @@
 }
 
 .safe-bottom {
-  padding-bottom: max(1.25rem, env(safe-area-inset-bottom));
+  padding-bottom: max(1rem, env(safe-area-inset-bottom));
 }
 
 .tactile-press {
@@ -101,7 +134,7 @@
   transform: scale(0.97);
 }
 
-/* Hold-to-reveal curtain: 320ms open, instant 0ms snap-mask on release */
+/* Hold-to-reveal curtain: 260ms open, instant 0ms snap-mask on release */
 .reveal-curtain-closed {
   clip-path: inset(100% 0 0 0);
   transition: none !important;
@@ -112,7 +145,41 @@
   transition: clip-path 260ms var(--ease-out);
 }
 
-/* 3D Luxury Playing Card Stage */
+/* Masked entrance for dramatic reveals (dawn, verdict, police check, spectator) */
+@keyframes mask-wipe-in {
+  from {
+    clip-path: inset(0 0 100% 0);
+    transform: translateY(6px);
+  }
+  to {
+    clip-path: inset(0 0 0 0);
+    transform: translateY(0);
+  }
+}
+
+.mask-wipe-in {
+  animation: mask-wipe-in 260ms var(--ease-out) both;
+}
+
+/* Subtle blur-crossfade morph for state icon swaps */
+@keyframes icon-morph {
+  from {
+    opacity: 0;
+    filter: blur(2px);
+    transform: scale(0.85);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0);
+    transform: scale(1);
+  }
+}
+
+.icon-morph {
+  animation: icon-morph 160ms var(--ease-out) both;
+}
+
+/* 3D Role Playing Card Stage (subtle specular tilt, zero background clutter) */
 .card-stage {
   perspective: 1100px;
 }
@@ -128,103 +195,34 @@
 .card-glare {
   pointer-events: none;
   background: radial-gradient(
-    240px circle at var(--gx) var(--gy),
-    rgba(244, 232, 198, 0.24),
-    rgba(234, 210, 167, 0.08) 42%,
-    transparent 70%
+    220px circle at var(--gx) var(--gy),
+    rgba(244, 239, 228, 0.14),
+    rgba(244, 239, 228, 0) 68%
   );
   opacity: var(--glare-o);
-  transition: opacity 220ms ease;
-}
-
-.foil-sweep {
-  pointer-events: none;
-  background: linear-gradient(
-    115deg,
-    transparent 20%,
-    rgba(255, 240, 200, 0.06) 38%,
-    rgba(255, 245, 215, 0.36) 50%,
-    rgba(234, 210, 167, 0.08) 62%,
-    transparent 80%
-  );
-  transform: translateX(-125%) skewX(-16deg);
-  will-change: transform, opacity;
-}
-
-.name-shimmer {
-  background: linear-gradient(
-    100deg,
-    #f4efe4 0%,
-    #f4efe4 32%,
-    #fff4cf 48%,
-    #ead2a7 56%,
-    #f4efe4 72%,
-    #f4efe4 100%
-  );
-  background-size: 240% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  animation: shimmer-text 2.8s var(--ease-out) 0.35s 2;
-}
-
-@keyframes shimmer-text {
-  from {
-    background-position: 120% 0;
-  }
-  to {
-    background-position: -120% 0;
-  }
-}
-
-@keyframes seal-breathe {
-  0%,
-  100% {
-    transform: scale(1);
-    opacity: 0.45;
-  }
-  50% {
-    transform: scale(1.12);
-    opacity: 0.9;
-  }
-}
-
-@keyframes sun-spin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-.animate-seal-breathe {
-  animation: seal-breathe 2.6s ease-in-out infinite;
-}
-
-.animate-sun-spin {
-  animation: sun-spin 22s linear infinite;
+  transition: opacity 200ms ease;
 }
 
 .ornate-frame-bg {
+  background-color: var(--color-surface);
   background-image:
-    radial-gradient(circle at 50% 42%, rgba(234, 210, 167, 0.09), transparent 62%),
     repeating-linear-gradient(
       45deg,
-      rgba(234, 210, 167, 0.025) 0px,
-      rgba(234, 210, 167, 0.025) 1px,
-      transparent 1px,
-      transparent 14px
+      rgba(234, 210, 167, 0.03) 0px,
+      rgba(234, 210, 167, 0.03) 1px,
+      rgba(234, 210, 167, 0) 1px,
+      rgba(234, 210, 167, 0) 16px
     ),
     repeating-linear-gradient(
       -45deg,
-      rgba(234, 210, 167, 0.025) 0px,
-      rgba(234, 210, 167, 0.025) 1px,
-      transparent 1px,
-      transparent 14px
+      rgba(234, 210, 167, 0.03) 0px,
+      rgba(234, 210, 167, 0.03) 1px,
+      rgba(234, 210, 167, 0) 1px,
+      rgba(234, 210, 167, 0) 16px
     );
 }
 
+/* Unified motion keyframes (all finite, transform/opacity/clip-path only) */
 @keyframes fade-up {
   from {
     opacity: 0;
@@ -258,7 +256,7 @@
 @keyframes stamp-settle {
   from {
     opacity: 0;
-    transform: scale(1.2);
+    transform: scale(1.12);
   }
   to {
     opacity: 1;
@@ -275,19 +273,63 @@
   }
 }
 
-@keyframes rail-in {
+@keyframes sheet-backdrop-in {
   from {
     opacity: 0;
-    transform: scaleY(0.84);
   }
   to {
     opacity: 1;
-    transform: scaleY(1);
+  }
+}
+
+@keyframes modal-origin-in {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes landing-enter {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Finite Game Over celebration burst (CSS transform + opacity only, stops cleanly at ~1s) */
+@keyframes go-crest-draw {
+  from {
+    stroke-dashoffset: 240;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes go-burst-piece {
+  0% {
+    opacity: 1;
+    transform: translate(0, 0) scale(0.6) rotate(0deg);
+  }
+  70% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(var(--bx), var(--by)) scale(1) rotate(var(--br));
   }
 }
 
 .animate-fade-up {
-  animation: fade-up 240ms var(--ease-out) both;
+  animation: fade-up 220ms var(--ease-out) backwards;
 }
 
 .animate-shake-x {
@@ -299,11 +341,164 @@
 }
 
 .animate-sheet-up {
-  animation: sheet-up 300ms var(--ease-drawer) both;
+  animation: sheet-up 260ms var(--ease-drawer) backwards;
 }
 
-.animate-rail-in {
-  animation: rail-in 180ms var(--ease-out) both;
+.sheet-backdrop-in {
+  animation: sheet-backdrop-in 180ms ease both;
+}
+
+.animate-modal-in {
+  animation: modal-origin-in 200ms var(--ease-out) backwards;
+}
+
+/* Gameplay micro-feedback: crisp check pop, consensus beat, overlay settle */
+@keyframes check-spring {
+  0% {
+    transform: scale(0.6);
+  }
+  60% {
+    transform: scale(1.12);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes consensus-pulse {
+  0% {
+    transform: scale(0.985);
+  }
+  45% {
+    transform: scale(1.018);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes overlay-enter {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.check-spring {
+  animation: check-spring 220ms var(--ease-out) both;
+}
+
+.consensus-pulse {
+  animation: consensus-pulse 300ms var(--ease-out) both;
+}
+
+.overlay-enter {
+  animation: overlay-enter 220ms var(--ease-out) both;
+}
+
+.landing-enter {
+  animation: landing-enter 320ms var(--ease-out) both;
+}
+
+/* Public day phase handoff (never applied to night/sleeping screens) */
+@keyframes phase-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.phase-enter {
+  animation: phase-enter 240ms var(--ease-out) backwards;
+}
+
+/* Night-to-Day horizon wipe overlay (non-blocking, GPU transform only) */
+@keyframes dawn-curtain-wipe {
+  0% {
+    transform: translateY(0%);
+    opacity: 1;
+  }
+  85% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(-102%);
+    opacity: 0;
+  }
+}
+
+.dawn-curtain {
+  background-color: var(--color-sleep);
+  border-bottom: 1px solid var(--color-ochre);
+  animation: dawn-curtain-wipe 460ms var(--ease-drawer) both;
+}
+
+/* Calm horizontal scan line for Police awaiting verdict */
+@keyframes pol-scan-sweep {
+  0%,
+  100% {
+    transform: translateX(-60%);
+    opacity: 0.4;
+  }
+  50% {
+    transform: translateX(160%);
+    opacity: 0.9;
+  }
+}
+
+.pol-scan-line {
+  animation: pol-scan-sweep 1100ms ease-in-out infinite;
+}
+
+/* Brief tactile pop for live counters & confirmations */
+@keyframes tactile-pop {
+  0% {
+    transform: scale(1);
+  }
+  45% {
+    transform: scale(1.06);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.tactile-pop {
+  animation: tactile-pop 220ms var(--ease-out) both;
+}
+
+/* Finite protective ring for Doctor target selection */
+@keyframes doc-ring-once {
+  0% {
+    transform: scale(0.85);
+    opacity: 0.6;
+  }
+  100% {
+    transform: scale(1.38);
+    opacity: 0;
+  }
+}
+
+.doc-ring-once {
+  animation: doc-ring-once 420ms var(--ease-out) both;
+}
+
+.go-crest-stroke {
+  stroke-dasharray: 240;
+  stroke-dashoffset: 240;
+  animation: go-crest-draw 560ms var(--ease-out) 60ms forwards;
+}
+
+.go-burst-piece {
+  animation: go-burst-piece 900ms var(--ease-out) both;
 }
 
 .ledger-scroll::-webkit-scrollbar {
@@ -315,13 +510,13 @@
 }
 
 .ledger-scroll::-webkit-scrollbar-thumb {
-  background: #2f2c27;
+  background: var(--color-hairline);
   border-radius: 9999px;
 }
 
 @media (hover: hover) and (pointer: fine) {
   .hover-surface:hover:not(:disabled) {
-    background-color: #1f1d1a;
+    background-color: var(--color-hover);
   }
 }
 
@@ -329,6 +524,23 @@ input[type="number"]::-webkit-inner-spin-button,
 input[type="number"]::-webkit-outer-spin-button {
   -webkit-appearance: none;
   margin: 0;
+}
+
+/* Hue-skinned shadows on colored/dark surfaces */
+.shadow-surface {
+  box-shadow: 0 16px 40px rgba(18, 17, 15, 0.55);
+}
+
+.shadow-card-killer {
+  box-shadow: 0 16px 36px rgba(48, 12, 10, 0.65);
+}
+
+.shadow-card-doctor {
+  box-shadow: 0 16px 36px rgba(8, 30, 19, 0.65);
+}
+
+.shadow-card-police {
+  box-shadow: 0 16px 36px rgba(34, 26, 12, 0.65);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -339,263 +551,41 @@ input[type="number"]::-webkit-outer-spin-button {
   .animate-shake-x,
   .animate-stamp-settle,
   .animate-sheet-up,
-  .animate-rail-in,
-  .animate-seal-breathe,
-  .animate-sun-spin,
-  .name-shimmer {
-    animation: none !important;
-  }
-  .name-shimmer {
-    color: var(--color-bone);
-    background: none;
-  }
+  .sheet-backdrop-in,
+  .animate-modal-in,
+  .landing-enter,
+  .phase-enter,
+  .dawn-curtain,
+  .pol-scan-line,
+  .tactile-pop,
+  .doc-ring-once,
+  .mask-wipe-in,
+  .icon-morph,
+  .check-spring,
+  .consensus-pulse,
+  .overlay-enter,
+  .go-crest-stroke,
+  .go-burst-piece,
   .animate-spin {
     animation: none !important;
+  }
+  .dawn-curtain,
+  .doc-ring-once {
+    display: none;
+  }
+  .pol-scan-line {
+    transform: translateX(50%);
+    opacity: 0.65;
+  }
+  .go-crest-stroke {
+    stroke-dashoffset: 0;
+  }
+  .go-burst-piece {
+    display: none;
   }
   .game-progress,
   .reveal-curtain-open,
   .card-glare {
     transition: none !important;
-  }
-}
-
-/* ================================================================
-   Interrogation Spotlight Landing Screen (Cinzel)
-   ================================================================ */
-.font-cinzel {
-  font-family: "Cinzel", Georgia, "Times New Roman", serif;
-}
-
-.mafia-grain {
-  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 120 120' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.88' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-}
-
-.mafia-bg-reveal {
-  background: radial-gradient(
-    circle at 50% 34%,
-    rgba(212, 59, 44, 0.22) 0%,
-    rgba(11, 10, 9, 0.94) 56%,
-    #070606 100%
-  );
-}
-
-.mafia-spotlight-beam {
-  --sx: 50%;
-  --sy: 34%;
-  --sr: 215px;
-  background: radial-gradient(
-    circle var(--sr) at var(--sx) var(--sy),
-    rgba(255, 240, 205, 0.16) 0%,
-    rgba(214, 183, 121, 0.06) 38%,
-    rgba(0, 0, 0, 0.96) 72%,
-    #000 100%
-  );
-}
-
-.mafia-shutter-flash {
-  background: radial-gradient(
-    circle at 50% 40%,
-    rgba(255, 244, 222, 0.42),
-    transparent 58%
-  );
-}
-
-.mafia-cinzel-i {
-  color: #e86b5c;
-  text-shadow:
-    0 0 20px rgba(212, 59, 44, 0.72),
-    0 0 6px rgba(212, 59, 44, 0.55);
-}
-
-@keyframes mafia-logo-pullback {
-  from {
-    transform: translateY(48px) scale(1.78);
-  }
-  to {
-    transform: translateY(0) scale(1);
-  }
-}
-
-@keyframes mafia-breathe-glow {
-  0%,
-  100% {
-    filter: drop-shadow(0 18px 34px rgba(0, 0, 0, 0.78))
-      drop-shadow(0 0 18px rgba(212, 59, 44, 0.22));
-  }
-  50% {
-    filter: drop-shadow(0 22px 42px rgba(0, 0, 0, 0.86))
-      drop-shadow(0 0 30px rgba(212, 59, 44, 0.42));
-  }
-}
-
-@keyframes mafia-shutter-flash {
-  0% {
-    opacity: 0;
-  }
-  30% {
-    opacity: 1;
-  }
-  100% {
-    opacity: 0;
-  }
-}
-
-@keyframes mafia-bg-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
-@keyframes mafia-letter-rise {
-  from {
-    opacity: 0;
-    transform: translateY(112%);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-@keyframes mafia-landing-fade-up {
-  from {
-    opacity: 0;
-    transform: translateY(12px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-.landing-play .mafia-hero-logo {
-  animation:
-    mafia-logo-pullback 980ms cubic-bezier(0.16, 1, 0.3, 1) 1420ms both,
-    mafia-breathe-glow 4.6s ease-in-out 2450ms infinite;
-}
-
-.landing-settled .mafia-hero-logo {
-  transform: translateY(0) scale(1);
-  animation: mafia-breathe-glow 4.6s ease-in-out infinite;
-}
-
-.landing-play .mafia-shutter-flash {
-  animation: mafia-shutter-flash 460ms ease 1360ms both;
-}
-
-.landing-settled .mafia-shutter-flash {
-  opacity: 0;
-}
-
-.landing-play .mafia-bg-reveal {
-  animation: mafia-bg-in 900ms ease 1460ms both;
-}
-
-.landing-settled .mafia-bg-reveal {
-  opacity: 1;
-}
-
-.landing-play .mafia-letter {
-  animation: mafia-letter-rise 640ms cubic-bezier(0.16, 1, 0.3, 1) both;
-}
-
-.landing-settled .mafia-letter {
-  opacity: 1;
-  transform: translateY(0);
-}
-
-.landing-play .mafia-tagline {
-  animation: mafia-landing-fade-up 620ms cubic-bezier(0.22, 1, 0.36, 1) 1960ms both;
-}
-
-.landing-settled .mafia-tagline {
-  opacity: 1;
-  transform: translateY(0);
-}
-
-.landing-play .mafia-cta-dock {
-  animation: mafia-landing-fade-up 680ms cubic-bezier(0.22, 1, 0.36, 1) 2100ms both;
-}
-
-.landing-settled .mafia-cta-dock {
-  opacity: 1;
-  transform: translateY(0);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .landing-play .mafia-hero-logo,
-  .landing-settled .mafia-hero-logo,
-  .landing-play .mafia-shutter-flash,
-  .landing-play .mafia-bg-reveal,
-  .landing-play .mafia-letter,
-  .landing-play .mafia-tagline,
-  .landing-play .mafia-cta-dock {
-    animation: none !important;
-  }
-  .landing-play .mafia-hero-logo {
-    transform: translateY(0) scale(1);
-    filter: drop-shadow(0 18px 34px rgba(0, 0, 0, 0.78));
-  }
-  .landing-play .mafia-shutter-flash {
-    opacity: 0;
-  }
-  .landing-play .mafia-bg-reveal,
-  .landing-play .mafia-letter,
-  .landing-play .mafia-tagline,
-  .landing-play .mafia-cta-dock {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-/* ================================================================
-   Night Killer Teammate Switch Arrival Pulse
-   ================================================================ */
-@keyframes killer-arrival-pulse {
-  0% {
-    opacity: 0;
-  }
-  28% {
-    opacity: 1;
-  }
-  100% {
-    opacity: 0;
-  }
-}
-
-.killer-arrival-flash::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: radial-gradient(
-    circle at 72% 50%,
-    rgba(199, 168, 117, 0.24),
-    transparent 68%
-  );
-  pointer-events: none;
-  animation: killer-arrival-pulse 760ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
-}
-
-.killer-consensus-flash::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: radial-gradient(
-    circle at 50% 50%,
-    rgba(79, 157, 118, 0.28),
-    transparent 72%
-  );
-  pointer-events: none;
-  animation: killer-arrival-pulse 880ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .killer-arrival-flash::after,
-  .killer-consensus-flash::after {
-    animation: none !important;
-    opacity: 0;
   }
 }

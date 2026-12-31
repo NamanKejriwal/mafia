@@ -36,6 +36,13 @@ export function awaitMediaElementPlayback(
   });
 }
 
+export type AudioStingerKind =
+  | 'VOTE_OPEN'
+  | 'VOTE_TIE'
+  | 'KILLER_CAUGHT'
+  | 'VOTE_ELIMINATED'
+  | 'VOTE_NONE';
+
 export interface AudioControllerDeps {
   playClip(url: string, volume: number): Promise<void>;
   preloadUrl(url: string): void;
@@ -45,6 +52,7 @@ export interface AudioControllerDeps {
   checkContextHealth?(): Promise<boolean>;
   setNightAmbient?(active: boolean, volume: number): void;
   setAmbientDucked?(ducked: boolean): void;
+  playStinger?(kind: AudioStingerKind, volume: number): void;
 }
 
 function isNotAllowedError(err: unknown): boolean {
@@ -423,6 +431,77 @@ function createBrowserAudioDeps(): AudioControllerDeps {
         );
       }
     },
+
+    playStinger: (kind, volume) => {
+      // Strictly reuse already-unlocked AudioContext (zero autoplay prompts or errors)
+      const ctx = sharedCtx;
+      if (!ctx || ctx.state !== 'running') return;
+      const clampedVol = Math.max(0, Math.min(1, volume));
+      if (clampedVol <= 0) return;
+
+      const scheduleTone = (
+        freq: number,
+        startOffset: number,
+        duration: number,
+        type: OscillatorType,
+        gainPeak: number,
+        endFreq?: number,
+      ) => {
+        try {
+          const t0 = ctx.currentTime + startOffset;
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = type;
+          osc.frequency.setValueAtTime(freq, t0);
+          if (endFreq !== undefined) {
+            osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), t0 + duration);
+          }
+          gain.gain.setValueAtTime(0.0001, t0);
+          gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, gainPeak * clampedVol), t0 + 0.015);
+          gain.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(t0);
+          osc.stop(t0 + duration + 0.02);
+          osc.onended = () => {
+            try {
+              osc.disconnect();
+              gain.disconnect();
+            } catch {
+              // Ignore disconnect errors
+            }
+          };
+        } catch {
+          // Never interrupt gameplay for optional stinger synthesis errors
+        }
+      };
+
+      switch (kind) {
+        case 'VOTE_OPEN':
+          scheduleTone(440, 0, 0.14, 'triangle', 0.09);
+          scheduleTone(587.33, 0.08, 0.22, 'triangle', 0.08);
+          break;
+        case 'VOTE_TIE':
+          // Tense low minor-second bell interval
+          scheduleTone(293.66, 0, 0.38, 'triangle', 0.09);
+          scheduleTone(311.13, 0.02, 0.38, 'sine', 0.07);
+          break;
+        case 'KILLER_CAUGHT':
+          // Warm resolved triad chime
+          scheduleTone(293.66, 0, 0.24, 'triangle', 0.09);
+          scheduleTone(440, 0.09, 0.28, 'triangle', 0.09);
+          scheduleTone(587.33, 0.18, 0.42, 'sine', 0.1);
+          break;
+        case 'VOTE_ELIMINATED':
+          // Deep somber gavel thud (used for Classic miss & Masked mode — zero role leak)
+          scheduleTone(146.83, 0, 0.36, 'triangle', 0.14, 73.42);
+          scheduleTone(110, 0.06, 0.42, 'sine', 0.08, 82.41);
+          break;
+        case 'VOTE_NONE':
+          scheduleTone(392, 0, 0.28, 'sine', 0.08);
+          break;
+      }
+    },
   };
 }
 
@@ -435,6 +514,7 @@ export class AudioController {
   private unlocked = false;
   private ambientActive = false;
   private highestSeenSeq = 0;
+  private lastStingerKey: string | null = null;
   private queue: AudioCueDTO[] = [];
   private processing = false;
   private preloaded = false;
@@ -592,7 +672,28 @@ export class AudioController {
 
   resetSeq(): void {
     this.highestSeenSeq = 0;
+    this.lastStingerKey = null;
     this.clearQueue();
+  }
+
+  /**
+   * Plays a short, finite Host-only procedural stinger for public phase events.
+   * Strictly gated by isHost + unlocked + chimeEnabled and deduplicated by eventKey.
+   */
+  playStinger(kind: AudioStingerKind, eventKey: string): boolean {
+    if (!this.isHost || !this.unlocked || !this.chimeEnabled) {
+      return false;
+    }
+    if (!eventKey || this.lastStingerKey === eventKey) {
+      return false;
+    }
+    this.lastStingerKey = eventKey;
+    try {
+      this.deps.playStinger?.(kind, this.volume);
+    } catch {
+      return false;
+    }
+    return true;
   }
 
   private async drainQueue(): Promise<void> {

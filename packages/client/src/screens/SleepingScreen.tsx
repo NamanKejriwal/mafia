@@ -1,11 +1,11 @@
 /**
- * S04 SleepingScreen — True OLED black #000000 canvas with ultra-dim text.
+ * S04 SleepingScreen — True OLED black #000000 canvas with low-glare static text.
  * ZERO animations, transitions, icons, timers, role colors, sounds, or haptics (SRS-CON-008, SRS-NFR-015).
  * Identical across Villagers, inactive roles, locked actors, and dead players.
  */
 export function SleepingScreen() {
   return (
-    <div className="relative flex h-full items-center justify-center overflow-hidden bg-sleep px-7 pb-[8svh] text-center select-none">
+    <div className="relative flex h-full items-center justify-center overflow-hidden bg-sleep px-6 pb-[8svh] text-center select-none">
       {/* Ultra-dim static grayscale silhouettes. No phase-dependent detail or light changes. */}
       <svg
         aria-hidden="true"
@@ -18,11 +18,11 @@ export function SleepingScreen() {
         <path fill="#000000" d="M0 198h25v-8h14v8h15v40h26v-9h37v24h39v-12h40v28h33v-10h16v-16h33v-10h12v-10h18v20h40v-33h29v-17h23v107H0Z" />
       </svg>
       <div className="relative">
-        <h1 className="font-display text-[clamp(46px,14vw,62px)] leading-[0.98] tracking-[-0.025em] text-[#3d3b38]">
-          City is <em className="block">sleeping.</em>
+        <h1 className="font-display text-balance text-[clamp(36px,11vw,52px)] leading-[1.06] font-semibold tracking-[-0.02em] text-[#6e685f]">
+          City is sleeping.
         </h1>
-        <p className="mx-auto mt-6 max-w-[24ch] text-[15px] leading-relaxed text-[#33312e]">
-          Keep your eyes closed. Wait for the next cue.
+        <p className="mx-auto mt-4 max-w-[26ch] text-[15px] leading-relaxed text-[#7d7468]">
+          Keep your eyes closed and wait for the next cue.
         </p>
       </div>
     </div>

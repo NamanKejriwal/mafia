@@ -10,12 +10,14 @@ import {
   RotateCcw,
   Vote,
   Volume2,
-  X,
+  WifiOff,
 } from 'lucide-react';
 import { CLIENT_EVENTS, type AudioMode, type GamePhase, type PublicPlayerDTO } from '@mafia/shared';
 import { audioController } from '../audio/audioController.js';
 import { emitAck, formatErrorCode } from '../net/socketClient.js';
 import { useGameStore } from '../store/useGameStore.js';
+import { BottomSheet } from './BottomSheet.js';
+import { Button } from './Button.js';
 
 export interface HostControlsDrawerProps {
   open: boolean;
@@ -27,7 +29,7 @@ export interface HostControlsDrawerProps {
 }
 
 /**
- * Compact bottom sheet strictly for the Playing Host.
+ * Bottom sheet strictly for the Playing Host.
  * Zero secret role, target, save, investigation, or vote props permitted.
  */
 export function HostControlsDrawer({
@@ -63,10 +65,6 @@ export function HostControlsDrawer({
       setActionError(null);
     }
   }, [open, setActionError]);
-
-  if (!open) {
-    return null;
-  }
 
   const isActiveGame = phase !== 'LOBBY' && phase !== 'GAME_OVER';
   const canKick = phase === 'LOBBY' || isPaused;
@@ -117,345 +115,325 @@ export function HostControlsDrawer({
   };
 
   return (
-    <div
-      className="absolute inset-0 z-50 flex flex-col justify-end"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Host controls"
+    <BottomSheet
+      open={open}
+      onClose={onClose}
+      ariaLabel="Host controls"
+      title="Host controls"
+      closeLabel="Close Host controls"
+      bodyClassName="space-y-6"
     >
-      <div
-        onClick={onClose}
-        aria-hidden="true"
-        className="absolute inset-0 bg-black/75 backdrop-blur-[3px]"
-      />
+      {actionError && (
+        <p
+          role="alert"
+          className="animate-shake-x flex items-center gap-2 rounded-panel border border-danger-border bg-danger-surface px-4 py-3 text-[13px] font-medium text-danger-ink"
+        >
+          <AlertCircle className="h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+          <span className="min-w-0 flex-1 break-words">{actionError}</span>
+        </p>
+      )}
 
-      <div className="animate-sheet-up relative z-10 flex max-h-[86dvh] flex-col overflow-hidden rounded-t-[24px] border-t border-hairline/90 bg-[#12110f] shadow-[0_-24px_64px_rgba(0,0,0,0.65)]">
-        {/* Sticky Header */}
-        <header className="shrink-0 border-b border-hairline/75 bg-[#12110f] px-4 pt-2.5 pb-3.5 sm:px-5">
-          <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-hairline" aria-hidden="true" />
-          <div className="flex items-center justify-between gap-3">
-            <h2 className="font-cinzel text-[20px] leading-none font-semibold tracking-[0.04em] text-bone">
-              Host controls
-            </h2>
+      {/* Speaker Audio Section (grouped by spacing, zero nested cards) */}
+      <section aria-label="Speaker audio" className="space-y-4">
+        <h3 className="text-[12px] font-semibold tracking-[0.08em] text-dim uppercase">
+          Speaker audio
+        </h3>
+
+        <div className="space-y-2">
+          <div className="flex items-center justify-between text-[15px]">
+            <span className="flex items-center gap-2 font-medium text-bone">
+              <Volume2 className="h-4 w-4 text-stone" strokeWidth={1.75} aria-hidden="true" />
+              Volume
+            </span>
+            <span className="font-mono tabular-nums text-[12px] font-semibold text-ochre">
+              {Math.round(audioPrefs.volume * 100)}%
+            </span>
+          </div>
+          <div className="flex items-center gap-3">
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.05}
+              value={audioPrefs.volume}
+              onChange={(e) => setAudioVolume(Number(e.target.value))}
+              aria-label="Speaker volume"
+              className="h-11 min-w-[120px] flex-1 cursor-pointer accent-[#ead2a7]"
+            />
             <button
               type="button"
-              aria-label="Close Host controls"
-              onClick={onClose}
-              className="tactile-press flex h-10 w-10 min-h-[40px] min-w-[40px] cursor-pointer items-center justify-center rounded-full border border-hairline/80 bg-black/40 text-stone hover:border-edge hover:text-bone"
+              onClick={() => {
+                void handleTestAudio();
+              }}
+              className={`tactile-press min-h-[44px] shrink-0 cursor-pointer rounded-panel border px-4 text-[13px] font-semibold whitespace-nowrap ${
+                audioBlocked
+                  ? 'border-ochre bg-ochre text-canvas'
+                  : 'border-edge bg-canvas text-bone hover:bg-hover'
+              }`}
             >
-              <X className="h-4 w-4" strokeWidth={1.85} aria-hidden="true" />
+              {audioBlocked ? 'Resume audio' : 'Test audio'}
             </button>
           </div>
-        </header>
-
-        {/* Scrollable Body */}
-        <div className="ledger-scroll safe-bottom min-h-0 flex-1 space-y-5 overflow-y-auto px-4 pt-4 pb-6 sm:px-5">
-          {actionError && (
-            <p
-              role="alert"
-              className="flex items-center gap-2 rounded-2xl border border-[#9e3f35]/55 bg-[#2a1310]/80 px-3.5 py-3 text-[13px] font-medium text-[#ef8d82]"
-            >
-              <AlertCircle className="h-4 w-4 shrink-0" strokeWidth={1.8} aria-hidden="true" />
-              <span>{actionError}</span>
-            </p>
-          )}
-
-          {/* Speaker Audio Card */}
-          <section aria-label="Speaker audio">
-            <h3 className="mb-2 px-1 text-[11px] font-semibold tracking-[0.14em] text-dim uppercase">
-              Speaker audio
-            </h3>
-            <div className="divide-y divide-hairline/60 overflow-hidden rounded-2xl border border-hairline/80 bg-surface/50">
-              {/* Volume + Test */}
-              <div className="px-4 py-3.5">
-                <div className="mb-2 flex items-center justify-between text-[13.5px]">
-                  <span className="flex items-center gap-2 font-medium text-bone">
-                    <Volume2 className="h-4 w-4 text-stone" strokeWidth={1.75} aria-hidden="true" />
-                    Speaker volume
-                  </span>
-                  <span className="font-mono text-[12px] font-semibold tabular-nums text-ochre">
-                    {Math.round(audioPrefs.volume * 100)}%
-                  </span>
-                </div>
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <input
-                    type="range"
-                    min={0}
-                    max={1}
-                    step={0.05}
-                    value={audioPrefs.volume}
-                    onChange={(e) => setAudioVolume(Number(e.target.value))}
-                    aria-label="Speaker volume"
-                    className="h-10 min-w-[120px] flex-1 cursor-pointer accent-[#ead2a7]"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void handleTestAudio();
-                    }}
-                    className={`tactile-press min-h-[38px] shrink-0 cursor-pointer rounded-full border px-3.5 text-[12px] font-semibold transition-colors ${
-                      audioBlocked
-                        ? 'border-ochre bg-ochre text-[#12110f]'
-                        : 'border-hairline/90 bg-black/45 text-bone hover:border-edge'
-                    }`}
-                  >
-                    {audioBlocked ? 'Resume audio' : 'Test speaker audio'}
-                  </button>
-                </div>
-              </div>
-
-              {/* Sound Mode */}
-              <div className="flex items-center justify-between gap-3 px-4 py-3">
-                <span className="text-[13.5px] font-medium text-bone">Sound mode</span>
-                <div className="grid grid-cols-2 gap-1 rounded-full border border-hairline/85 bg-black/50 p-1">
-                  {(
-                    [
-                      ['CLASSIC', 'Classic'],
-                      ['FUNNY', 'Funny'],
-                    ] as ReadonlyArray<readonly [AudioMode, string]>
-                  ).map(([id, lbl]) => (
-                    <button
-                      key={id}
-                      type="button"
-                      aria-pressed={audioPrefs.mode === id}
-                      onClick={() => setAudioMode(id)}
-                      className={`tactile-press min-h-[32px] min-w-[68px] cursor-pointer rounded-full px-3 text-[12px] transition-colors ${
-                        audioPrefs.mode === id
-                          ? 'bg-bone font-semibold text-[#12110f]'
-                          : 'font-medium text-stone hover:text-bone'
-                      }`}
-                    >
-                      {lbl}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Transition Chimes Switch */}
-              <button
-                type="button"
-                role="switch"
-                aria-checked={audioPrefs.chimeEnabled}
-                onClick={() => setChimeEnabled(!audioPrefs.chimeEnabled)}
-                className="tactile-press flex min-h-[54px] w-full cursor-pointer items-center justify-between gap-3 px-4 py-3 text-left"
-              >
-                <span className="flex items-center gap-2.5 text-[13.5px] font-medium text-bone">
-                  {audioPrefs.chimeEnabled ? (
-                    <Bell className="h-4 w-4 text-[#86efac]" strokeWidth={1.75} aria-hidden="true" />
-                  ) : (
-                    <BellOff className="h-4 w-4 text-dim" strokeWidth={1.75} aria-hidden="true" />
-                  )}
-                  Transition chimes
-                </span>
-                <span
-                  aria-hidden="true"
-                  className={`relative flex h-7 w-12 shrink-0 items-center rounded-full border p-0.5 transition-colors ${
-                    audioPrefs.chimeEnabled
-                      ? 'border-[#3b7257]/80 bg-[#1a4731]'
-                      : 'border-hairline bg-black/55'
-                  }`}
-                >
-                  <span
-                    className={`h-5 w-5 rounded-full transition-transform ${
-                      audioPrefs.chimeEnabled
-                        ? 'translate-x-5 bg-[#86efac]'
-                        : 'translate-x-0 bg-stone/75'
-                    }`}
-                  />
-                </span>
-              </button>
-            </div>
-          </section>
-
-          {/* Game Flow Section */}
-          {isActiveGame && (
-            <section aria-label="Game flow">
-              <h3 className="mb-2 px-1 text-[11px] font-semibold tracking-[0.14em] text-dim uppercase">
-                Game flow
-              </h3>
-              <div className="space-y-2.5">
-                <button
-                  type="button"
-                  disabled={busyKey !== null}
-                  onClick={() => {
-                    void runAction(
-                      'pause',
-                      () =>
-                        emitAck(
-                          isPaused ? CLIENT_EVENTS.HOST_RESUME : CLIENT_EVENTS.HOST_PAUSE,
-                          {},
-                        ),
-                      true,
-                    );
-                  }}
-                  className={`tactile-press flex min-h-[48px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl text-[14px] font-semibold transition-colors disabled:opacity-45 ${
-                    isPaused
-                      ? 'bg-[#2c6649] text-bone hover:bg-[#357857]'
-                      : 'bg-bone text-[#12110f]'
-                  }`}
-                >
-                  {isPaused ? (
-                    <Play className="h-4 w-4" strokeWidth={2.1} aria-hidden="true" />
-                  ) : (
-                    <Pause className="h-4 w-4" strokeWidth={2.1} aria-hidden="true" />
-                  )}
-                  {isPaused ? 'Resume game' : 'Pause game'}
-                </button>
-
-                {phase === 'DISCUSSION' && (
-                  <button
-                    type="button"
-                    disabled={busyKey !== null}
-                    onClick={() => {
-                      void runAction(
-                        'end-discussion',
-                        () => emitAck(CLIENT_EVENTS.HOST_END_DISCUSSION, {}),
-                        true,
-                      );
-                    }}
-                    className="tactile-press flex min-h-[48px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-hairline/90 bg-surface/60 px-3 text-[13.5px] font-semibold text-bone hover:border-edge disabled:opacity-45"
-                  >
-                    <Vote className="h-4 w-4 text-ochre" strokeWidth={1.85} aria-hidden="true" />
-                    End discussion and start voting
-                  </button>
-                )}
-
-                {canForceAdvance && (
-                  <button
-                    type="button"
-                    disabled={busyKey !== null}
-                    onClick={() => {
-                      void runAction(
-                        'force-advance',
-                        () => emitAck(CLIENT_EVENTS.HOST_FORCE_ADVANCE, {}),
-                        true,
-                      );
-                    }}
-                    className="tactile-press flex min-h-[48px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-hairline/90 bg-surface/60 px-3 text-[13.5px] font-semibold text-bone hover:border-edge disabled:opacity-45"
-                  >
-                    <FastForward className="h-4 w-4 text-stone" strokeWidth={1.85} aria-hidden="true" />
-                    Force advance phase
-                  </button>
-                )}
-              </div>
-            </section>
-          )}
-
-          {/* Remove Player Card (LOBBY or Paused) */}
-          {canKick && kickablePlayers.length > 0 && (
-            <section aria-label="Remove player">
-              <div className="mb-2 flex items-center justify-between px-1">
-                <h3 className="text-[11px] font-semibold tracking-[0.14em] text-dim uppercase">
-                  Remove player
-                </h3>
-                <span className="text-[11px] text-dim">Tap twice</span>
-              </div>
-              <div className="divide-y divide-hairline/60 overflow-hidden rounded-2xl border border-hairline/80 bg-surface/50">
-                {kickablePlayers.map((p) => {
-                  const key = `kick-${p.id}`;
-                  const confirming = confirmKey === key;
-                  const initial = (p.displayName.trim()[0] ?? '?').toUpperCase();
-                  return (
-                    <div
-                      key={p.id}
-                      className="flex min-h-[56px] items-center justify-between gap-3 px-3.5 py-2.5 sm:px-4"
-                    >
-                      <div className="flex min-w-0 items-center gap-2.5">
-                        <span
-                          aria-hidden="true"
-                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-hairline bg-black/40 text-[12px] font-semibold text-stone"
-                        >
-                          {initial}
-                        </span>
-                        <span className="truncate text-[14.5px] font-medium text-bone">
-                          {p.displayName}
-                        </span>
-                        {!p.isConnected && (
-                          <span className="shrink-0 rounded-full border border-ochre/35 bg-[#201a11] px-2 py-0.5 text-[10px] font-semibold text-ochre">
-                            Offline
-                          </span>
-                        )}
-                      </div>
-                      <button
-                        type="button"
-                        disabled={busyKey !== null}
-                        onClick={() =>
-                          handleConfirmable(key, () => {
-                            void runAction(key, () =>
-                              emitAck(CLIENT_EVENTS.ROOM_KICK, { targetPlayerId: p.id }),
-                            );
-                          })
-                        }
-                        className={`tactile-press min-h-[36px] min-w-[58px] shrink-0 cursor-pointer rounded-full border px-3 text-[12px] font-semibold transition-colors disabled:opacity-45 ${
-                          confirming
-                            ? 'border-[#b84439] bg-vermilion text-bone'
-                            : 'border-hairline/90 bg-black/35 text-stone hover:border-edge hover:text-bone'
-                        }`}
-                      >
-                        {confirming ? 'Confirm kick' : 'Kick'}
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-          )}
-
-          {/* Destructive Actions */}
-          {isActiveGame && (
-            <section aria-label="Session actions">
-              <div className="grid grid-cols-1 gap-2.5 min-[340px]:grid-cols-2">
-                <button
-                  type="button"
-                  disabled={busyKey !== null}
-                  onClick={() =>
-                    handleConfirmable('restart', () => {
-                      void runAction(
-                        'restart',
-                        () => emitAck(CLIENT_EVENTS.HOST_RESTART_LOBBY, {}),
-                        true,
-                      );
-                    })
-                  }
-                  className={`tactile-press flex min-h-[48px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border px-3 text-[13px] leading-tight font-semibold transition-colors disabled:opacity-45 ${
-                    confirmKey === 'restart'
-                      ? 'border-ochre bg-ochre text-[#12110f]'
-                      : 'border-hairline/90 bg-surface/50 text-bone hover:border-edge'
-                  }`}
-                >
-                  <RotateCcw className="h-3.5 w-3.5 shrink-0" strokeWidth={2} aria-hidden="true" />
-                  <span>{confirmKey === 'restart' ? 'Confirm restart' : 'Restart lobby'}</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={busyKey !== null}
-                  onClick={() =>
-                    handleConfirmable('end', () => {
-                      void runAction(
-                        'end',
-                        () => emitAck(CLIENT_EVENTS.HOST_END_GAME, {}),
-                        true,
-                      );
-                    })
-                  }
-                  className={`tactile-press flex min-h-[48px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border px-3 text-[13px] leading-tight font-semibold transition-colors disabled:opacity-45 ${
-                    confirmKey === 'end'
-                      ? 'border-[#b84439] bg-vermilion text-bone'
-                      : 'border-[#9e3f35]/55 bg-[#2a1310]/45 text-[#ef8d82] hover:bg-[#2a1310]/75'
-                  }`}
-                >
-                  <Power className="h-3.5 w-3.5 shrink-0" strokeWidth={2} aria-hidden="true" />
-                  <span>{confirmKey === 'end' ? 'Confirm end game' : 'End game'}</span>
-                </button>
-              </div>
-            </section>
-          )}
-
-          <p className="text-center text-[12px] text-dim">
-            No secret roles, actions, or votes are shown here.
-          </p>
         </div>
-      </div>
-    </div>
+
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-[15px] font-medium text-bone">Sound mode</span>
+          <div className="grid grid-cols-2 gap-1 rounded-panel border border-hairline bg-canvas p-1">
+            {(
+              [
+                ['CLASSIC', 'Classic'],
+                ['FUNNY', 'Funny'],
+              ] as ReadonlyArray<readonly [AudioMode, string]>
+            ).map(([id, lbl]) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={audioPrefs.mode === id}
+                onClick={() => setAudioMode(id)}
+                className={`tactile-press min-h-[44px] min-w-[76px] cursor-pointer rounded-[8px] px-3 text-[13px] whitespace-nowrap transition-colors ${
+                  audioPrefs.mode === id
+                    ? 'bg-bone font-semibold text-canvas'
+                    : 'font-medium text-stone hover:text-bone'
+                }`}
+              >
+                {lbl}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <button
+          type="button"
+          role="switch"
+          aria-checked={audioPrefs.chimeEnabled}
+          onClick={() => setChimeEnabled(!audioPrefs.chimeEnabled)}
+          className="tactile-press flex min-h-[52px] w-full cursor-pointer items-center justify-between gap-3 rounded-panel border border-hairline bg-canvas px-4 text-left hover:border-edge"
+        >
+          <span className="flex items-center gap-2.5 text-[15px] font-medium text-bone">
+            {audioPrefs.chimeEnabled ? (
+              <Bell
+                key="bell-on"
+                className="icon-morph h-4 w-4 text-success-ink"
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
+            ) : (
+              <BellOff
+                key="bell-off"
+                className="icon-morph h-4 w-4 text-dim"
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
+            )}
+            Transition chimes
+          </span>
+          <span
+            aria-hidden="true"
+            className={`relative flex h-7 w-12 shrink-0 items-center rounded-full border p-0.5 transition-colors ${
+              audioPrefs.chimeEnabled
+                ? 'border-success-border bg-success-surface'
+                : 'border-edge bg-surface'
+            }`}
+          >
+            <span
+              className={`h-5 w-5 rounded-full transition-transform ${
+                audioPrefs.chimeEnabled
+                  ? 'translate-x-5 bg-success-ink'
+                  : 'translate-x-0 bg-stone'
+              }`}
+            />
+          </span>
+        </button>
+      </section>
+
+      {/* Game Flow Section */}
+      {isActiveGame && (
+        <section aria-label="Game flow" className="space-y-3 border-t border-hairline pt-6">
+          <h3 className="text-[12px] font-semibold tracking-[0.08em] text-dim uppercase">
+            Game flow
+          </h3>
+          <div className="space-y-2">
+            <Button
+              variant={isPaused ? 'sage' : 'bone'}
+              disabled={busyKey !== null}
+              loading={busyKey === 'pause'}
+              onClick={() => {
+                void runAction(
+                  'pause',
+                  () =>
+                    emitAck(
+                      isPaused ? CLIENT_EVENTS.HOST_RESUME : CLIENT_EVENTS.HOST_PAUSE,
+                      {},
+                    ),
+                  true,
+                );
+              }}
+            >
+              {isPaused ? (
+                <Play
+                  key="play-icon"
+                  className="icon-morph inline-block h-4 w-4 align-[-2px] mr-1.5"
+                  strokeWidth={2}
+                  aria-hidden="true"
+                />
+              ) : (
+                <Pause
+                  key="pause-icon"
+                  className="icon-morph inline-block h-4 w-4 align-[-2px] mr-1.5"
+                  strokeWidth={2}
+                  aria-hidden="true"
+                />
+              )}
+              {isPaused ? 'Resume game' : 'Pause game'}
+            </Button>
+
+            {phase === 'DISCUSSION' && (
+              <Button
+                variant="outline"
+                disabled={busyKey !== null}
+                loading={busyKey === 'end-discussion'}
+                onClick={() => {
+                  void runAction(
+                    'end-discussion',
+                    () => emitAck(CLIENT_EVENTS.HOST_END_DISCUSSION, {}),
+                    true,
+                  );
+                }}
+              >
+                <Vote className="mr-1.5 inline-block h-4 w-4 align-[-2px] text-ochre" strokeWidth={1.75} aria-hidden="true" />
+                Start voting
+              </Button>
+            )}
+
+            {canForceAdvance && (
+              <Button
+                variant="outline"
+                disabled={busyKey !== null}
+                loading={busyKey === 'force-advance'}
+                onClick={() => {
+                  void runAction(
+                    'force-advance',
+                    () => emitAck(CLIENT_EVENTS.HOST_FORCE_ADVANCE, {}),
+                    true,
+                  );
+                }}
+              >
+                <FastForward className="mr-1.5 inline-block h-4 w-4 align-[-2px] text-stone" strokeWidth={1.75} aria-hidden="true" />
+                Advance phase
+              </Button>
+            )}
+          </div>
+        </section>
+      )}
+
+      {/* Remove Player Section */}
+      {canKick && kickablePlayers.length > 0 && (
+        <section aria-label="Remove player" className="space-y-3 border-t border-hairline pt-6">
+          <div className="flex items-center justify-between">
+            <h3 className="text-[12px] font-semibold tracking-[0.08em] text-dim uppercase">
+              Remove player
+            </h3>
+            <span className="text-[12px] text-dim">Tap twice</span>
+          </div>
+          <ul className="divide-y divide-hairline">
+            {kickablePlayers.map((p) => {
+              const key = `kick-${p.id}`;
+              const confirming = confirmKey === key;
+              const initial = (p.displayName.trim()[0] ?? '?').toUpperCase();
+              return (
+                <li
+                  key={p.id}
+                  className="flex min-h-[56px] items-center justify-between gap-3 py-2"
+                >
+                  <div className="flex min-w-0 flex-1 items-center gap-3">
+                    <span
+                      aria-hidden="true"
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-hairline bg-canvas text-[13px] font-semibold text-stone"
+                    >
+                      {initial}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <span className="block break-words text-[15px] leading-snug font-medium text-bone">
+                        {p.displayName}
+                      </span>
+                      {!p.isConnected && (
+                        <span className="mt-0.5 inline-flex items-center gap-1 text-[12px] font-medium text-ochre">
+                          <WifiOff className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
+                          Offline
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={busyKey !== null}
+                    onClick={() =>
+                      handleConfirmable(key, () => {
+                        void runAction(key, () =>
+                          emitAck(CLIENT_EVENTS.ROOM_KICK, { targetPlayerId: p.id }),
+                        );
+                      })
+                    }
+                    className={`tactile-press min-h-[44px] min-w-[72px] shrink-0 cursor-pointer rounded-panel border px-3 text-[13px] font-semibold whitespace-nowrap disabled:opacity-45 ${
+                      confirming
+                        ? 'border-vermilion bg-vermilion text-bone'
+                        : 'border-edge bg-canvas text-stone hover:text-bone'
+                    }`}
+                  >
+                    {confirming ? 'Confirm' : 'Kick'}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
+
+      {/* Session Actions */}
+      {isActiveGame && (
+        <section aria-label="Session actions" className="space-y-3 border-t border-hairline pt-6">
+          <div className="grid grid-cols-2 gap-2">
+            <Button
+              variant={confirmKey === 'restart' ? 'bone' : 'outline'}
+              size="sm"
+              disabled={busyKey !== null}
+              onClick={() =>
+                handleConfirmable('restart', () => {
+                  void runAction(
+                    'restart',
+                    () => emitAck(CLIENT_EVENTS.HOST_RESTART_LOBBY, {}),
+                    true,
+                  );
+                })
+              }
+            >
+              <RotateCcw className="mr-1.5 inline-block h-3.5 w-3.5 align-[-2px]" strokeWidth={2} aria-hidden="true" />
+              {confirmKey === 'restart' ? 'Confirm?' : 'Restart'}
+            </Button>
+            <Button
+              variant="vermilion"
+              size="sm"
+              disabled={busyKey !== null}
+              onClick={() =>
+                handleConfirmable('end', () => {
+                  void runAction(
+                    'end',
+                    () => emitAck(CLIENT_EVENTS.HOST_END_GAME, {}),
+                    true,
+                  );
+                })
+              }
+            >
+              <Power className="mr-1.5 inline-block h-3.5 w-3.5 align-[-2px]" strokeWidth={2} aria-hidden="true" />
+              {confirmKey === 'end' ? 'Confirm?' : 'End game'}
+            </Button>
+          </div>
+        </section>
+      )}
+
+      <p className="text-left text-[12px] leading-relaxed text-dim">
+        No secret roles, actions, or votes are shown in this menu.
+      </p>
+    </BottomSheet>
   );
 }
