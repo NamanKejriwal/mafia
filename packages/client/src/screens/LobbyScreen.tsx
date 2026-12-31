@@ -32,6 +32,7 @@ import { BottomSheet } from '../components/BottomSheet.js';
 import { Button } from '../components/Button.js';
 import { prefersReducedMotion, shouldPlayMotionOnce } from '../components/motion.js';
 import { RoomQrCode } from '../components/RoomQrCode.js';
+import { getVillagersDisplayState } from './lobbyVillagers.js';
 import { emitAck, formatErrorCode } from '../net/socketClient.js';
 import { useGameStore } from '../store/useGameStore.js';
 
@@ -167,8 +168,13 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
   }, [kickConfirm]);
 
   const suggested = getSuggestedPreset(players.length);
-  const villagers =
-    players.length - (config.killerCount + config.doctorCount + config.policeCount);
+  const villagersState = getVillagersDisplayState(
+    players.length,
+    config.killerCount,
+    config.doctorCount,
+    config.policeCount,
+  );
+  const villagers = villagersState.rawCount;
   const validation = validateGameConfig(players.length, config);
   const startBlocker = (() => {
     if (players.length < 4) return 'Need at least 4 players to start.';
@@ -422,7 +428,7 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
         )}
       </div>
 
-      {players.length < 4 && villagers < 0 ? (
+      {villagersState.isPendingMinimumPlayers ? (
         <p className="mt-3 text-[13px] font-medium text-stone">
           Roles balance automatically at 4 players.
         </p>
@@ -888,18 +894,27 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
                     <span aria-hidden="true" className="h-2 w-2 rounded-full bg-stone" />
                     Villagers
                   </span>
-                  {villagers < 0 && (
+                  {villagersState.hasTooManySpecialRoles && (
                     <p role="alert" className="mt-1 pl-[18px] text-[12px] font-medium text-danger-ink">
                       Too many special roles
+                    </p>
+                  )}
+                  {villagersState.isPendingMinimumPlayers && (
+                    <p className="mt-1 pl-[18px] text-[12px] font-medium text-dim">
+                      Balances at 4 players
                     </p>
                   )}
                 </div>
                 <span
                   className={`font-mono tabular-nums pr-2 text-[15px] font-semibold ${
-                    villagers < 0 ? 'text-danger-ink' : 'text-bone'
+                    villagersState.hasTooManySpecialRoles
+                      ? 'text-danger-ink'
+                      : villagersState.isPendingMinimumPlayers
+                        ? 'text-dim'
+                        : 'text-bone'
                   }`}
                 >
-                  {villagers}
+                  {villagersState.displayText}
                 </span>
               </div>
             </div>

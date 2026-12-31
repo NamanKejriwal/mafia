@@ -51,16 +51,6 @@ export default defineConfig({
     tailwindcss(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: [
-        'icons/favicon-32.png',
-        'icons/apple-touch-icon.png',
-        'icons/icon-192.png',
-        'icons/icon-512.png',
-        'icons/icon-maskable-512.png',
-        'og-preview.png',
-        'audio/*.mp3',
-        'audio/funny/*.mp3',
-      ],
       manifest: {
         name: 'MAFIA',
         short_name: 'MAFIA',
@@ -92,7 +82,7 @@ export default defineConfig({
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,mp3,woff2}'],
         navigateFallback: 'index.html',
-        navigateFallbackDenylist: [/^\/socket\.io/, /^\/health/],
+        navigateFallbackDenylist: [/^\/socket\.io/, /^\/health/, /^\/ready/],
       },
     }),
     precompressHashedAssets(),
