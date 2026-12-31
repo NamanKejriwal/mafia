@@ -179,4 +179,64 @@ describe('useCountdown (PERF-006)', () => {
     expect(spy).not.toHaveBeenCalled();
     spy.mockRestore();
   });
+
+  it('refreshes immediately on visibilitychange to visible and cleans up listener', () => {
+    const origDocument = globalThis.document;
+    const listeners = new Map<string, Set<() => void>>();
+    let visibilityState: DocumentVisibilityState = 'hidden';
+
+    Object.defineProperty(globalThis, 'document', {
+      configurable: true,
+      value: {
+        get visibilityState() {
+          return visibilityState;
+        },
+        addEventListener: (type: string, fn: () => void) => {
+          const set = listeners.get(type) ?? new Set();
+          set.add(fn);
+          listeners.set(type, set);
+        },
+        removeEventListener: (type: string, fn: () => void) => {
+          listeners.get(type)?.delete(fn);
+        },
+      },
+    });
+
+    try {
+      const target = 20_000; // 10 seconds ahead from t=10_000
+      useCountdown(target, false);
+      expect(reactMockState.getValue()).toBe(10);
+      expect(listeners.get('visibilitychange')?.size).toBe(1);
+
+      // Simulate device lock/background where system clock jumped 6s without interval firing
+      vi.setSystemTime(16_000);
+      visibilityState = 'visible';
+      for (const fn of [...(listeners.get('visibilitychange') ?? [])]) fn();
+      expect(reactMockState.getValue()).toBe(4);
+
+      // Hidden transition does not force an update when clock jumps further
+      vi.setSystemTime(19_000);
+      visibilityState = 'hidden';
+      for (const fn of [...(listeners.get('visibilitychange') ?? [])]) fn();
+      expect(reactMockState.getValue()).toBe(4);
+
+      // Unlocking again snaps immediately to remaining time
+      visibilityState = 'visible';
+      for (const fn of [...(listeners.get('visibilitychange') ?? [])]) fn();
+      expect(reactMockState.getValue()).toBe(1);
+
+      // Cleanup removes listener
+      reactMockState.cleanup();
+      expect(listeners.get('visibilitychange')?.size ?? 0).toBe(0);
+    } finally {
+      if (origDocument === undefined) {
+        delete (globalThis as { document?: unknown }).document;
+      } else {
+        Object.defineProperty(globalThis, 'document', {
+          configurable: true,
+          value: origDocument,
+        });
+      }
+    }
+  });
 });

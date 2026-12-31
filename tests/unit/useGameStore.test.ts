@@ -291,4 +291,38 @@ describe('useGameStore ephemeral state hygiene', () => {
     expect(useGameStore.getState().snapshot?.me.hasSubmittedCurrentAction).toBe(true);
     expect(useGameStore.getState().snapshot?.voteContext?.submittedCount).toBe(1);
   });
+
+  it('rejects stale snapshots with lower phaseVersion in the same room and allows room change or reset', () => {
+    const store = useGameStore.getState();
+
+    // Advance to phaseVersion 5 in room MK7P4
+    store.setSnapshot(makeSnapshot({ roomCode: 'MK7P4', phase: 'DISCUSSION', phaseVersion: 5, roundNumber: 1 }));
+    expect(useGameStore.getState().snapshot?.phaseVersion).toBe(5);
+    expect(useGameStore.getState().snapshot?.phase).toBe('DISCUSSION');
+
+    // Out-of-order stale snapshot from same room is rejected
+    store.setSnapshot(makeSnapshot({ roomCode: 'MK7P4', phase: 'KILLER_PHASE', phaseVersion: 3, roundNumber: 1 }));
+    expect(useGameStore.getState().snapshot?.phaseVersion).toBe(5);
+    expect(useGameStore.getState().snapshot?.phase).toBe('DISCUSSION');
+
+    // Same phaseVersion update (e.g. pause toggle) is accepted
+    store.setSnapshot(makeSnapshot({ roomCode: 'MK7P4', phase: 'DISCUSSION', phaseVersion: 5, isPaused: true }));
+    expect(useGameStore.getState().snapshot?.isPaused).toBe(true);
+
+    // Newer phaseVersion is accepted
+    store.setSnapshot(makeSnapshot({ roomCode: 'MK7P4', phase: 'VOTING', phaseVersion: 6, isPaused: false }));
+    expect(useGameStore.getState().snapshot?.phaseVersion).toBe(6);
+    expect(useGameStore.getState().snapshot?.phase).toBe('VOTING');
+
+    // Different roomCode allows lower phaseVersion
+    store.setSnapshot(makeSnapshot({ roomCode: 'NEW99', phase: 'LOBBY', phaseVersion: 1, roundNumber: 0 }));
+    expect(useGameStore.getState().snapshot?.roomCode).toBe('NEW99');
+    expect(useGameStore.getState().snapshot?.phaseVersion).toBe(1);
+
+    // After resetSession(), any phaseVersion is accepted
+    store.resetSession();
+    store.setSnapshot(makeSnapshot({ roomCode: 'MK7P4', phase: 'LOBBY', phaseVersion: 0, roundNumber: 0 }));
+    expect(useGameStore.getState().snapshot?.roomCode).toBe('MK7P4');
+    expect(useGameStore.getState().snapshot?.phaseVersion).toBe(0);
+  });
 });

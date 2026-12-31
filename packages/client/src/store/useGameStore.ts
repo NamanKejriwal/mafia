@@ -158,6 +158,14 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
   setSnapshot: (snapshot) => {
     const prev = get();
+    if (
+      snapshot !== null &&
+      prev.snapshot !== null &&
+      snapshot.roomCode === prev.snapshot.roomCode &&
+      snapshot.phaseVersion < prev.snapshot.phaseVersion
+    ) {
+      return;
+    }
     const nextKillerGrid = canHoldKillerGrid(snapshot, prev.killerGrid)
       ? prev.killerGrid
       : null;
