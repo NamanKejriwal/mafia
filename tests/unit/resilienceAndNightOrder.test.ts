@@ -174,6 +174,7 @@ describe('Upgrades: 6s sleep gap, randomized night order, presence, host claim',
     const oldHostId = room.playerOrder[0]!;
     const claimantId = room.playerOrder[1]!;
 
+    room.players[oldHostId]!.isConnected = false;
     const paused = pauseGame(room, oldHostId, DEFAULT_FIXTURE_NOW, { byHostDisconnect: true });
     expect(paused.ok).toBe(true);
     expect(room.hostDisconnectedAt).toBe(DEFAULT_FIXTURE_NOW);

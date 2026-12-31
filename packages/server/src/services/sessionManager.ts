@@ -40,6 +40,7 @@ export type ReconnectResult =
       player: PlayerState;
       supersededSocketId: string | null;
       presenceChanged: boolean;
+      isSameSocketAwayOnly?: boolean;
     }
   | { ok: false; code: ErrorCode; message: string };
 
@@ -122,6 +123,7 @@ export class SessionManager {
       publicHistory: [],
       privateNightHistory: [],
       winner: null,
+      gameOverSummary: null,
       lastAudioSeq: 0,
       lastAudioCue: null,
     };
@@ -220,17 +222,31 @@ export class SessionManager {
 
     if (isSameSocketResync) {
       const wasAway = player.isAway === true;
+      const clearedHostDisconnect =
+        player.isHost && (room.pausedByHostDisconnect || room.hostDisconnectedAt != null);
       player.isAway = false;
+      if (clearedHostDisconnect) {
+        room.pausedByHostDisconnect = false;
+        room.hostDisconnectedAt = null;
+      }
       player.lastSeenAt = this.nowFn();
       this.roomStore.save(room);
-      return { ok: true, room, player, supersededSocketId: null, presenceChanged: wasAway };
+      return {
+        ok: true,
+        room,
+        player,
+        supersededSocketId: null,
+        presenceChanged: wasAway || clearedHostDisconnect,
+        isSameSocketAwayOnly: wasAway && !clearedHostDisconnect,
+      };
     }
 
     const supersededSocketId = this.bindSocket(newSocketId, room.roomCode, player.id);
     player.isConnected = true;
     player.isAway = false;
     player.lastSeenAt = this.nowFn();
-    if (player.isHost && (room.phase === 'LOBBY' || room.phase === 'GAME_OVER')) {
+    if (player.isHost && (room.pausedByHostDisconnect || room.hostDisconnectedAt != null)) {
+      room.pausedByHostDisconnect = false;
       room.hostDisconnectedAt = null;
     }
     this.roomStore.save(room);

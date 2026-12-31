@@ -36,6 +36,7 @@ import { assignRoles } from './roleAssigner.js';
 import { checkKillerUnanimity, resolveKillerTarget, resolveNight } from './nightResolver.js';
 import { createInitialVote, createNextTieVote, resolveVotes } from './voteResolver.js';
 import { evaluateWinCondition } from './winChecker.js';
+import { projectGameOverSummary } from '../projection/stateProjector.js';
 
 export type TimerSpec =
   | { action: 'SCHEDULE'; phaseVersion: number; durationMs: number }
@@ -478,6 +479,7 @@ function enterGameOver(
   }
 
   effects.timerSpec = { action: 'CANCEL', phaseVersion: room.phaseVersion };
+  room.gameOverSummary = projectGameOverSummary(room);
   effects.snapshotAll = true;
 }
 
@@ -795,6 +797,7 @@ function resetRoomToLobby(room: RoomState, effects: EngineEffects, nowMs: number
   room.publicHistory = [];
   room.privateNightHistory = [];
   room.winner = null;
+  room.gameOverSummary = null;
   room.jesterAutoDisabledAt = null;
   room.updatedAt = nowMs;
 
@@ -821,6 +824,7 @@ function resetRoomToLobby(room: RoomState, effects: EngineEffects, nowMs: number
   enforceLobbyJesterEligibility(room, nowMs);
 
   effects.timerSpec = { action: 'CANCEL', phaseVersion: room.phaseVersion };
+  room.gameOverSummary = projectGameOverSummary(room);
   effects.snapshotAll = true;
 }
 
@@ -948,6 +952,7 @@ export function startGame(room: RoomState, actorId: string, nowMs: number): Engi
   room.publicHistory = [];
   room.privateNightHistory = [];
   room.winner = null;
+  room.gameOverSummary = null;
   room.jesterAutoDisabledAt = null;
   room.updatedAt = nowMs;
 
@@ -1043,8 +1048,7 @@ export function killerSelect(
     const remainingMs =
       room.phaseEndsAt !== null ? Math.max(0, room.phaseEndsAt - nowMs) : KILLER_POST_CONFIRM_MS;
     const nextDurationMs = Math.min(remainingMs, KILLER_POST_CONFIRM_MS);
-    room.phaseVersion += 1;
-    // Keep nominal phaseEndsAt/wakeBufferEndsAt untouched for sleeping players
+    // Keep public phaseVersion and nominal phaseEndsAt untouched so sleeping players cannot infer early lock
     room.internalPhaseEndsAt = nowMs + nextDurationMs;
     effects.timerSpec = {
       action: 'SCHEDULE',
@@ -1098,8 +1102,7 @@ export function killerConfirm(
     const remainingMs =
       room.phaseEndsAt !== null ? Math.max(0, room.phaseEndsAt - nowMs) : KILLER_POST_CONFIRM_MS;
     const nextDurationMs = Math.min(remainingMs, KILLER_POST_CONFIRM_MS);
-    room.phaseVersion += 1;
-    // Keep nominal phaseEndsAt/wakeBufferEndsAt untouched for sleeping players
+    // Keep public phaseVersion and nominal phaseEndsAt untouched so sleeping players cannot infer early confirm
     room.internalPhaseEndsAt = nowMs + nextDurationMs;
     effects.timerSpec = {
       action: 'SCHEDULE',
@@ -1154,8 +1157,7 @@ export function doctorConfirm(
         ? Math.max(0, room.phaseEndsAt - nowMs)
         : DOCTOR_POST_CONFIRM_MS;
     const nextDurationMs = Math.min(remainingMs, DOCTOR_POST_CONFIRM_MS);
-    room.phaseVersion += 1;
-    // Keep nominal phaseEndsAt/wakeBufferEndsAt untouched for sleeping players
+    // Keep public phaseVersion and nominal phaseEndsAt untouched so sleeping players cannot infer early save
     room.internalPhaseEndsAt = nowMs + nextDurationMs;
     effects.timerSpec = {
       action: 'SCHEDULE',
@@ -1213,8 +1215,7 @@ export function policeConfirm(
         ? Math.max(0, room.phaseEndsAt - nowMs)
         : POLICE_POST_CONFIRM_MS;
     const nextDurationMs = Math.min(remainingMs, POLICE_POST_CONFIRM_MS);
-    room.phaseVersion += 1;
-    // Keep nominal phaseEndsAt/wakeBufferEndsAt untouched for sleeping players
+    // Keep public phaseVersion and nominal phaseEndsAt untouched so sleeping players cannot infer early investigation
     room.internalPhaseEndsAt = nowMs + nextDurationMs;
     effects.timerSpec = {
       action: 'SCHEDULE',
@@ -1640,14 +1641,20 @@ export function setPlayerPresence(
   }
 
   const effects = emptyEffects();
-  if (Boolean(actor.isAway) === away) {
+  const clearedHostDisconnect =
+    actor.isHost && !away && (room.pausedByHostDisconnect || room.hostDisconnectedAt != null);
+  if (Boolean(actor.isAway) === away && !clearedHostDisconnect) {
     return { ok: true, room, effects };
   }
 
   actor.isAway = away;
+  if (clearedHostDisconnect) {
+    room.pausedByHostDisconnect = false;
+    room.hostDisconnectedAt = null;
+  }
   room.updatedAt = nowMs;
 
-  if (!NIGHT_PHASES.has(room.phase)) {
+  if (!NIGHT_PHASES.has(room.phase) || clearedHostDisconnect) {
     effects.snapshotAll = true;
   }
   return { ok: true, room, effects };
@@ -1666,7 +1673,10 @@ export function claimHost(
     .map((id) => room.players[id])
     .find((p) => p?.isHost);
   const canClaimActive =
-    isActiveGamePhase(room) && room.isPaused && room.pausedByHostDisconnect;
+    isActiveGamePhase(room) &&
+    room.isPaused &&
+    room.pausedByHostDisconnect &&
+    (!currentHost || !currentHost.isConnected || currentHost.isAway === true);
   const canClaimInactive =
     (room.phase === 'LOBBY' || room.phase === 'GAME_OVER') && !currentHost?.isConnected;
   if (!canClaimActive && !canClaimInactive) {

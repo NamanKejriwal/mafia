@@ -103,6 +103,15 @@ export function killersChannel(roomCode: string): string {
   return `room:${roomCode.toUpperCase()}:killers`;
 }
 
+const NIGHT_PHASES = new Set<RoomState['phase']>([
+  'NIGHT_START',
+  'NIGHT_SLEEP',
+  'KILLER_PHASE',
+  'DOCTOR_PHASE',
+  'POLICE_PHASE',
+  'NIGHT_RESOLUTION',
+]);
+
 function isActiveGamePhase(phase: RoomState['phase']): boolean {
   return phase !== 'LOBBY' && phase !== 'GAME_OVER';
 }
@@ -798,7 +807,6 @@ export function attachSocketGateway(
         if (!checkRateLimitKey(`ip:${getClientIp(socket)}`, 'ip_entry', ack)) return;
         const parsed = parsePayload(roomReconnectSchema, rawPayload, ack);
         if (!parsed.ok) return;
-        if (!checkRateLimitKey(`reconnect:${parsed.data.playerId}`, 'default', ack)) return;
 
         const priorCtx = sessionManager.getContextBySocket(socket.id);
         const reconnected = sessionManager.authenticateReconnect(
@@ -811,8 +819,9 @@ export function attachSocketGateway(
           replyError(ack, reconnected.code, reconnected.message);
           return;
         }
+        if (!checkRateLimitKey(`reconnect:${reconnected.player.id}`, 'default', ack)) return;
 
-        const { room, player, supersededSocketId, presenceChanged } = reconnected;
+        const { room, player, supersededSocketId, presenceChanged, isSameSocketAwayOnly } = reconnected;
         if (priorCtx) {
           finalizeDetachedPriorContext(socket, priorCtx, room.roomCode, player.id);
         }
@@ -837,7 +846,9 @@ export function attachSocketGateway(
         }
 
         replyOk(ack);
-        if (presenceChanged) {
+        const suppressNightAwayBroadcast =
+          isSameSocketAwayOnly === true && NIGHT_PHASES.has(room.phase) && !room.isPaused;
+        if (presenceChanged && !suppressNightAwayBroadcast) {
           emitSnapshotToPlayer(room, player.id);
           scheduleSnapshotToAll(room.roomCode, player.id);
         } else {

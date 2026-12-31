@@ -377,7 +377,7 @@ export function projectRoomForPlayer(
     me,
     voteContext,
     publicHistory: room.publicHistory.map((entry) => projectPublicHistoryEntry(room, entry)),
-    gameOver: isGameOver ? projectGameOverSummary(room) : null,
+    gameOver: isGameOver ? (room.gameOverSummary ?? projectGameOverSummary(room)) : null,
   };
 }
 

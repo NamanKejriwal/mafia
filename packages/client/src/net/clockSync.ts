@@ -5,6 +5,7 @@ const RTT_SMOOTH_NEXT = 0.3;
 const SNAPSHOT_SMOOTH_PREV = 0.8;
 const SNAPSHOT_SMOOTH_NEXT = 0.2;
 const HARD_SNAP_THRESHOLD_MS = 5_000;
+const MAX_RTT_SAMPLE_MS = 2_000;
 export const COUNTDOWN_TICK_MS = 200;
 
 export class ClockSync {
@@ -13,7 +14,11 @@ export class ClockSync {
   private hasSample = false;
 
   recordRttSample(sentAtMs: number, receivedAtMs: number, serverTimeMs: number): number {
-    this.lastRttMs = Math.max(0, receivedAtMs - sentAtMs);
+    const rttMs = Math.max(0, receivedAtMs - sentAtMs);
+    if (this.hasSample && rttMs > MAX_RTT_SAMPLE_MS) {
+      return this.offsetMs;
+    }
+    this.lastRttMs = Math.min(rttMs, MAX_RTT_SAMPLE_MS);
     const midpointMs = Math.round((sentAtMs + receivedAtMs) / 2);
     const sample = serverTimeMs - midpointMs;
     this.applySample(sample, RTT_SMOOTH_PREV, RTT_SMOOTH_NEXT);

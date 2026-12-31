@@ -204,6 +204,7 @@ export interface RoomState {
   publicHistory: PublicHistoryEntry[];
   privateNightHistory: PrivateNightRecord[];
   winner: Winner | null;
+  gameOverSummary?: GameOverSummary | null;
   lastAudioSeq: number;
   lastAudioCue: AudioCueDTO | null;
 }

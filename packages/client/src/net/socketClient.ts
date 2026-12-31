@@ -21,12 +21,26 @@ export { clearSession, loadSession, saveSession };
 
 const ACK_TIMEOUT_MS = 10_000;
 
-const RETRYABLE_EVENTS = new Set<keyof ClientToServerEvents>([
+const FAIL_FAST_OFFLINE_EVENTS = new Set<keyof ClientToServerEvents>([
+  CLIENT_EVENTS.ROOM_READY,
+  CLIENT_EVENTS.ROOM_CONFIG_UPDATE,
+  CLIENT_EVENTS.ROOM_KICK,
+  CLIENT_EVENTS.ROOM_START,
+  CLIENT_EVENTS.ROOM_LEAVE,
+  CLIENT_EVENTS.ROOM_PLAY_AGAIN,
   CLIENT_EVENTS.ROLE_ACK,
   CLIENT_EVENTS.NIGHT_KILLER_SELECT,
+  CLIENT_EVENTS.NIGHT_KILLER_CONFIRM,
   CLIENT_EVENTS.NIGHT_DOCTOR_CONFIRM,
   CLIENT_EVENTS.NIGHT_POLICE_CONFIRM,
   CLIENT_EVENTS.DAY_VOTE_CONFIRM,
+  CLIENT_EVENTS.HOST_PAUSE,
+  CLIENT_EVENTS.HOST_RESUME,
+  CLIENT_EVENTS.HOST_END_DISCUSSION,
+  CLIENT_EVENTS.HOST_FORCE_ADVANCE,
+  CLIENT_EVENTS.HOST_RESTART_LOBBY,
+  CLIENT_EVENTS.HOST_END_GAME,
+  CLIENT_EVENTS.HOST_CLAIM,
 ]);
 
 export type TypedClientSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
@@ -166,7 +180,15 @@ function getSocket(): TypedClientSocket {
     });
 
     sock.on(SERVER_EVENTS.STATE_PROGRESS, (progress) => {
-      clockSync.recordSnapshotTime(progress.serverTimeMs);
+      const current = useGameStore.getState().snapshot;
+      if (
+        current &&
+        current.roomCode === progress.roomCode &&
+        current.phase === progress.phase &&
+        progress.phaseVersion >= current.phaseVersion
+      ) {
+        clockSync.recordSnapshotTime(progress.serverTimeMs);
+      }
       useGameStore.getState().applyProgress(progress);
     });
 
@@ -251,7 +273,7 @@ export function emitAck<E extends keyof ClientToServerEvents>(
   const phaseVersionAtSend = initialSnapshot?.phaseVersion;
   const serverTimeAtSend = initialSnapshot?.serverTimeMs;
 
-  if (!sock.connected && RETRYABLE_EVENTS.has(event) && phaseVersionAtSend !== undefined) {
+  if (!sock.connected && FAIL_FAST_OFFLINE_EVENTS.has(event)) {
     return Promise.resolve({
       ok: false,
       code: 'TIME_EXPIRED',

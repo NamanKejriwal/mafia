@@ -267,10 +267,13 @@ export function createBrowserAudioDeps(): AudioControllerDeps {
     return el;
   };
 
+  const isResumableContextState = (state: string): boolean =>
+    state === 'suspended' || state === 'interrupted';
+
   const playWebAudioFallbackTone = async (volume: number, expectedToken: number): Promise<void> => {
     const ctx = ensureAudioContext();
     if (!ctx) return;
-    if (ctx.state === 'suspended') {
+    if (isResumableContextState(ctx.state)) {
       try {
         await ctx.resume();
       } catch {
@@ -381,7 +384,7 @@ export function createBrowserAudioDeps(): AudioControllerDeps {
       const clampedVol = Math.max(0, Math.min(1, volume));
       const ctx = ensureAudioContext();
       if (ctx) {
-        if (ctx.state === 'suspended') {
+        if (isResumableContextState(ctx.state)) {
           try {
             await ctx.resume();
           } catch {
@@ -477,11 +480,13 @@ export function createBrowserAudioDeps(): AudioControllerDeps {
       try {
         await el.play();
         if (myToken !== playbackToken || abortController.signal.aborted) {
-          try {
-            el.pause();
-            el.currentTime = 0;
-          } catch {
-            // Ignore pause/seek failures
+          if (activeAudioAbort === abortController || activeAudioElement === null) {
+            try {
+              el.pause();
+              el.currentTime = 0;
+            } catch {
+              // Ignore pause/seek failures
+            }
           }
           return;
         }
@@ -563,7 +568,7 @@ export function createBrowserAudioDeps(): AudioControllerDeps {
     unlockContext: async () => {
       try {
         const ctx = ensureAudioContext();
-        if (ctx && ctx.state === 'suspended') {
+        if (ctx && isResumableContextState(ctx.state)) {
           await ctx.resume();
         }
       } catch {
@@ -591,7 +596,7 @@ export function createBrowserAudioDeps(): AudioControllerDeps {
       ambientVolume = volume;
       const ctx = sharedCtx;
       if (active) {
-        if (ctx && ctx.state === 'suspended') {
+        if (ctx && isResumableContextState(ctx.state)) {
           void ctx.resume().then(() => {
             if (ambientActive) startAmbientNodes();
           }).catch(() => {});
@@ -660,11 +665,13 @@ export function createBrowserAudioDeps(): AudioControllerDeps {
           void Promise.resolve(playPromise)
             .then(() => {
               if (myToken !== playbackToken || abortController.signal.aborted) {
-                try {
-                  el.pause();
-                  el.currentTime = 0;
-                } catch {
-                  // Ignore pause/seek failures
+                if (activeAudioAbort === abortController || activeAudioElement === null) {
+                  try {
+                    el.pause();
+                    el.currentTime = 0;
+                  } catch {
+                    // Ignore pause/seek failures
+                  }
                 }
                 return undefined;
               }
@@ -793,7 +800,7 @@ export class AudioController {
   private onAudioBlocked: ((blocked: boolean) => void) | null = null;
   private playbackGeneration = 0;
   private activeCuePhaseVersion: number | null = null;
-  private activeTtsCancel: (() => void) | null = null;
+  private readonly activeTtsCancels = new Set<() => void>();
   private currentRoomCode: string | null = null;
   private currentPhase: GamePhase | null = null;
   private currentPhaseVersion = 0;
@@ -1032,10 +1039,12 @@ export class AudioController {
   private stopCurrentPlayback(): void {
     this.playbackGeneration += 1;
     this.activeCuePhaseVersion = null;
-    if (this.activeTtsCancel) {
-      const cancel = this.activeTtsCancel;
-      this.activeTtsCancel = null;
-      cancel();
+    if (this.activeTtsCancels.size > 0) {
+      const cancels = [...this.activeTtsCancels];
+      this.activeTtsCancels.clear();
+      for (const cancel of cancels) {
+        cancel();
+      }
     }
     this.deps.stopActivePlayback?.();
     this.deps.cancelSpeech();
@@ -1059,6 +1068,9 @@ export class AudioController {
       void (async () => {
         try {
           if (playerName) {
+            if (gen !== this.playbackGeneration || !this.isHost || this.isPaused) {
+              return;
+            }
             await this.speakWithTimeout(`${playerName} voted out.`);
             if (gen !== this.playbackGeneration || !this.isHost || this.isPaused) {
               return;
@@ -1168,13 +1180,11 @@ export class AudioController {
         if (settled) return;
         settled = true;
         globalThis.clearTimeout(timerId);
-        if (this.activeTtsCancel === done) {
-          this.activeTtsCancel = null;
-        }
+        this.activeTtsCancels.delete(done);
         resolve();
       };
 
-      this.activeTtsCancel = done;
+      this.activeTtsCancels.add(done);
       const timerId = globalThis.setTimeout(() => {
         this.deps.cancelSpeech();
         done();
