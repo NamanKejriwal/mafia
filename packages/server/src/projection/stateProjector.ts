@@ -26,6 +26,7 @@ function projectConfig(config: Readonly<GameConfig>): GameConfig {
     killerCount: config.killerCount,
     doctorCount: config.doctorCount,
     policeCount: config.policeCount,
+    jesterEnabled: config.jesterEnabled,
     gameMode: config.gameMode,
     voteVisibility: config.voteVisibility,
     tieBreakRule: config.tieBreakRule,
@@ -364,6 +365,9 @@ export function projectRoomForPlayer(
     pausedByHostDisconnect: room.pausedByHostDisconnect,
     ...(room.hostDisconnectedAt != null
       ? { hostDisconnectedAt: room.hostDisconnectedAt }
+      : {}),
+    ...(room.phase === 'LOBBY' && viewer.isHost && room.jesterAutoDisabledAt != null
+      ? { jesterAutoDisabledAt: room.jesterAutoDisabledAt }
       : {}),
     phaseStartedAt: room.phaseStartedAt,
     wakeBufferEndsAt: showEarlyFinish ? null : room.wakeBufferEndsAt,

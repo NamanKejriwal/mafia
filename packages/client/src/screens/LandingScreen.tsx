@@ -712,6 +712,7 @@ export function LandingScreen() {
                     { id: 'DOCTOR', label: 'Doctor' },
                     { id: 'POLICE', label: 'Police' },
                     { id: 'VILLAGER', label: 'Villager' },
+                    { id: 'JESTER', label: 'Jester' },
                   ] as const
                 ).map((option) => (
                   <button

@@ -10,6 +10,7 @@ const ROLE_SUMMARIES: Record<Role, string> = {
   DOCTOR: 'Protect one living player each night, including yourself.',
   POLICE: 'Investigate one player each night to learn if they are a Killer.',
   VILLAGER: 'Listen, discuss, and vote out the Killers.',
+  JESTER: 'Get voted out during the day to win solo.',
 };
 
 export interface RolePeekDrawerProps {

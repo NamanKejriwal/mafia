@@ -397,6 +397,7 @@ export async function emitAck<E extends keyof ClientToServerEvents>(
       if (patch.killerCount !== undefined) nextConfig.killerCount = patch.killerCount;
       if (patch.doctorCount !== undefined) nextConfig.doctorCount = patch.doctorCount;
       if (patch.policeCount !== undefined) nextConfig.policeCount = patch.policeCount;
+      if (patch.jesterEnabled !== undefined) nextConfig.jesterEnabled = patch.jesterEnabled;
       if (patch.gameMode !== undefined) nextConfig.gameMode = patch.gameMode;
       if (patch.voteVisibility !== undefined) nextConfig.voteVisibility = patch.voteVisibility;
       if (patch.tieBreakRule !== undefined) nextConfig.tieBreakRule = patch.tieBreakRule;

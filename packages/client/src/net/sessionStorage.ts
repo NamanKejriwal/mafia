@@ -2,6 +2,7 @@ import type { AudioMode, RoomSessionData } from '@mafia/shared';
 
 export const SESSION_STORAGE_KEY = 'mafia.session.v1';
 export const AUDIO_PREFS_STORAGE_KEY = 'mafia.audioPrefs.v1';
+export const DISMISSED_JESTER_NOTICE_KEY = 'mafia.dismissedJesterNotice.v1';
 
 export interface StorageLike {
   getItem(key: string): string | null;
@@ -127,6 +128,74 @@ export function loadAudioPrefs(storage: StorageLike | null = getDefaultStorage()
     return { volume, chimeEnabled, mode };
   } catch {
     return { ...DEFAULT_AUDIO_PREFS };
+  }
+}
+
+function getDefaultSessionStorage(): StorageLike | null {
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) {
+      return null;
+    }
+    return window.sessionStorage;
+  } catch {
+    return null;
+  }
+}
+
+export function loadDismissedJesterNotice(
+  roomCode: string,
+  storage: StorageLike | null = getDefaultSessionStorage(),
+): number | null {
+  if (!storage) return null;
+  try {
+    const raw = storage.getItem(DISMISSED_JESTER_NOTICE_KEY);
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== 'object' || parsed === null) {
+      return null;
+    }
+    const candidate = parsed as Record<string, unknown>;
+    const normalizedTarget = roomCode.trim().toUpperCase();
+    if (
+      typeof candidate.roomCode === 'string' &&
+      candidate.roomCode.trim().toUpperCase() === normalizedTarget &&
+      typeof candidate.at === 'number' &&
+      Number.isFinite(candidate.at)
+    ) {
+      return candidate.at;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveDismissedJesterNotice(
+  roomCode: string,
+  at: number,
+  storage: StorageLike | null = getDefaultSessionStorage(),
+): void {
+  if (!storage || !Number.isFinite(at)) return;
+  try {
+    const normalized = roomCode.trim().toUpperCase();
+    if (normalized.length === 0) return;
+    storage.setItem(
+      DISMISSED_JESTER_NOTICE_KEY,
+      JSON.stringify({ roomCode: normalized, at }),
+    );
+  } catch {
+    // Ignore storage quota or private-mode access errors
+  }
+}
+
+export function clearDismissedJesterNotice(
+  storage: StorageLike | null = getDefaultSessionStorage(),
+): void {
+  if (!storage) return;
+  try {
+    storage.removeItem(DISMISSED_JESTER_NOTICE_KEY);
+  } catch {
+    // Ignore storage errors
   }
 }
 

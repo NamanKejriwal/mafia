@@ -19,6 +19,7 @@ import {
 import {
   CLIENT_EVENTS,
   CONFIG_BOUNDS,
+  JESTER_MIN_PLAYERS,
   getSuggestedPreset,
   validateGameConfig,
   type ClientGameSnapshot,
@@ -112,6 +113,8 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
   const setAudioBlocked = useGameStore((s) => s.setAudioBlocked);
   const actionError = useGameStore((s) => s.actionError);
   const setActionError = useGameStore((s) => s.setActionError);
+  const dismissedJesterNoticeAt = useGameStore((s) => s.dismissedJesterNoticeAt);
+  const dismissJesterNotice = useGameStore((s) => s.dismissJesterNotice);
 
   const [rulesOpen, setRulesOpen] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -174,12 +177,19 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
     return () => window.clearTimeout(t);
   }, [kickConfirm]);
 
+  const jesterAutoDisabledAt = snapshot.jesterAutoDisabledAt ?? null;
+  const showJesterAutoDisabledNotice =
+    isHost &&
+    jesterAutoDisabledAt !== null &&
+    jesterAutoDisabledAt !== dismissedJesterNoticeAt;
+
   const suggested = getSuggestedPreset(players.length);
   const villagersState = getVillagersDisplayState(
     players.length,
     config.killerCount,
     config.doctorCount,
     config.policeCount,
+    config.jesterEnabled,
   );
   const villagers = villagersState.rawCount;
   const validation = validateGameConfig(players.length, config);
@@ -410,6 +420,15 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
       count: config.policeCount,
       dotClass: 'bg-ochre',
     },
+    ...(config.jesterEnabled
+      ? [
+          {
+            label: 'Jester',
+            count: 1,
+            dotClass: 'bg-jester',
+          },
+        ]
+      : []),
     {
       label: villagers === 1 ? 'Villager' : 'Villagers',
       count: villagers,
@@ -430,7 +449,7 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
           Roles balance automatically at 4 players.
         </p>
       ) : (
-        <div className="mt-3 grid grid-cols-4 gap-2">
+        <div className={`mt-3 grid ${config.jesterEnabled ? 'grid-cols-3 gap-x-3 gap-y-3' : 'grid-cols-2 gap-x-3 gap-y-3 min-[360px]:grid-cols-4 min-[360px]:gap-2'}`}>
           {roleItems.map((item) => (
             <div key={item.label} className="min-w-0 text-left">
               <span
@@ -605,6 +624,24 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
                 className="tactile-press min-h-[44px] shrink-0 cursor-pointer px-2 text-[13px] font-semibold text-ochre hover:text-bone"
               >
                 Undo
+              </button>
+            </div>
+          )}
+
+          {showJesterAutoDisabledNotice && jesterAutoDisabledAt !== null && (
+            <div
+              role="status"
+              className="animate-fade-up mt-2 flex items-center justify-between gap-2 rounded-panel border border-jester-border bg-jester-surface px-4 py-2 text-[13px] text-jester-ink"
+            >
+              <span className="min-w-0 flex-1 break-words">
+                Jester was automatically turned off because the room dropped below 7 players.
+              </span>
+              <button
+                type="button"
+                onClick={() => dismissJesterNotice(jesterAutoDisabledAt)}
+                className="tactile-press min-h-[44px] shrink-0 cursor-pointer px-2 text-[13px] font-semibold text-bone hover:text-jester-ink"
+              >
+                Dismiss
               </button>
             </div>
           )}
@@ -901,6 +938,35 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
                 },
                 'bg-ochre',
               )}
+
+              <div className="flex items-center justify-between gap-3 py-3">
+                <div className="min-w-0">
+                  <span className="flex items-center gap-2.5 text-[15px] font-medium text-bone">
+                    <span aria-hidden="true" className="h-2 w-2 rounded-full bg-jester" />
+                    Jester
+                  </span>
+                  <p className="mt-1 pl-[18px] text-[12px] text-dim">
+                    Available with 7+ players.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={config.jesterEnabled}
+                  aria-label="Jester"
+                  disabled={players.length < JESTER_MIN_PLAYERS}
+                  onClick={() => {
+                    void patchConfig({ jesterEnabled: !config.jesterEnabled });
+                  }}
+                  className={`tactile-press flex min-h-[44px] min-w-[76px] shrink-0 cursor-pointer items-center justify-center rounded-full border px-4 text-[13px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
+                    config.jesterEnabled
+                      ? 'border-jester-border bg-jester-surface text-jester-ink'
+                      : 'border-edge bg-canvas text-stone hover:text-bone'
+                  }`}
+                >
+                  {config.jesterEnabled ? 'ON' : 'OFF'}
+                </button>
+              </div>
 
               <div className="flex items-center justify-between py-3">
                 <div className="min-w-0">

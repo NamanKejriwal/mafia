@@ -7,6 +7,7 @@ export const SESSION_TOKEN_LENGTH = 32;
 
 export const MIN_PLAYERS = 4;
 export const MAX_PLAYERS = 20;
+export const JESTER_MIN_PLAYERS = 7;
 export const DISPLAY_NAME_MIN_LENGTH = 2;
 export const DISPLAY_NAME_MAX_LENGTH = 20;
 
@@ -24,6 +25,7 @@ export const DEFAULT_GAME_CONFIG: Readonly<GameConfig> = {
   killerCount: 1,
   doctorCount: 1,
   policeCount: 0,
+  jesterEnabled: false,
   gameMode: 'CLASSIC',
   voteVisibility: 'REVEALED',
   tieBreakRule: 'RUNOFF',
@@ -68,6 +70,7 @@ export const AUDIO_CLIP_MAP: Readonly<Record<AudioCueId, string>> = {
   NOBODY_DIED: '/audio/nobody_died.mp3',
   CITY_WINS: '/audio/city_wins.mp3',
   MAFIA_WINS: '/audio/mafia_wins.mp3',
+  JESTER_WINS: '/audio/jester_wins.mp3',
   CHIME_SOFT: '/audio/chime_soft.mp3',
 } as const;
 

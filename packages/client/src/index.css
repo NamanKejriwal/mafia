@@ -38,6 +38,12 @@
   --color-success-surface: #122119;
   --color-success-border: #407d5e;
 
+  /* Jester (Independent) */
+  --color-jester: #8b5ea8;
+  --color-jester-ink: #d9b8f2;
+  --color-jester-surface: #1e1424;
+  --color-jester-border: #7a5296;
+
   /* Concentric corner radius tiers */
   --radius-card: 16px;
   --radius-panel: 12px;
@@ -550,6 +556,10 @@ input[type="number"]::-webkit-outer-spin-button {
 
 .shadow-card-police {
   box-shadow: 0 16px 36px rgba(34, 26, 12, 0.65);
+}
+
+.shadow-card-jester {
+  box-shadow: 0 16px 36px rgba(34, 14, 46, 0.65);
 }
 
 @media (prefers-reduced-motion: reduce) {

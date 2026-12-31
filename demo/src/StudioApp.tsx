@@ -250,6 +250,7 @@ export function StudioApp() {
               { id: 'DOCTOR', label: 'Doctor' },
               { id: 'POLICE', label: 'Police' },
               { id: 'VILLAGER', label: 'Villager' },
+              { id: 'JESTER', label: 'Jester' },
             ]}
             onChange={(viewerRole) => update({ viewerRole })}
           />
@@ -429,6 +430,7 @@ export function StudioApp() {
               options={[
                 { id: 'CITY', label: 'City' },
                 { id: 'MAFIA', label: 'Mafia' },
+                { id: 'JESTER', label: 'Jester' },
                 { id: 'HOST_ENDED', label: 'Host ended' },
               ]}
               onChange={(winner) => update({ winner })}

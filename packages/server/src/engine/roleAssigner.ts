@@ -7,7 +7,9 @@ export interface RoleAssignment {
 }
 
 export function getTeamForRole(role: Role): Team {
-  return role === 'KILLER' ? 'MAFIA' : 'CITY';
+  if (role === 'KILLER') return 'MAFIA';
+  if (role === 'JESTER') return 'JESTER';
+  return 'CITY';
 }
 
 export function assignRoles(
@@ -23,13 +25,15 @@ export function assignRoles(
     throw new Error(`Cannot assign roles: ${validation.reason}`);
   }
 
+  const jesterCount = config.jesterEnabled ? 1 : 0;
   const villagerCount =
-    playerIds.length - (config.killerCount + config.doctorCount + config.policeCount);
+    playerIds.length - (config.killerCount + config.doctorCount + config.policeCount + jesterCount);
 
   const deck: Role[] = [];
   for (let i = 0; i < config.killerCount; i++) deck.push('KILLER');
   for (let i = 0; i < config.doctorCount; i++) deck.push('DOCTOR');
   for (let i = 0; i < config.policeCount; i++) deck.push('POLICE');
+  if (config.jesterEnabled) deck.push('JESTER');
   for (let i = 0; i < villagerCount; i++) deck.push('VILLAGER');
 
   // CSPRNG Fisher-Yates shuffle

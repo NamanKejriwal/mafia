@@ -1,5 +1,6 @@
 import { createHash, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import {
+  JESTER_MIN_PLAYERS,
   getSuggestedPreset,
   type DemoRolePreference,
   type KillerSignal,
@@ -172,6 +173,8 @@ export class DemoBotRunner {
     room.config.killerCount = preset.killerCount;
     room.config.doctorCount = preset.doctorCount;
     room.config.policeCount = preset.policeCount;
+    room.config.jesterEnabled =
+      preferredRole === 'JESTER' && room.playerOrder.length >= JESTER_MIN_PLAYERS;
     room.config.wakeBufferSec = 3;
     room.config.nightActionSec = 18;
     room.config.discussionSec = 45;

@@ -1,10 +1,10 @@
-import type { PlayerState, Team } from '@mafia/shared';
+import type { PlayerState } from '@mafia/shared';
 
 export function evaluateWinCondition(
   players: Readonly<Record<string, PlayerState>>,
-): Team | null {
+): 'CITY' | 'MAFIA' | null {
   let livingKillers = 0;
-  let livingNonKillers = 0;
+  let livingCity = 0;
 
   for (const player of Object.values(players)) {
     if (!player.isAlive) {
@@ -12,15 +12,15 @@ export function evaluateWinCondition(
     }
     if (player.role === 'KILLER') {
       livingKillers++;
-    } else {
-      livingNonKillers++;
+    } else if (player.role !== 'JESTER') {
+      livingCity++;
     }
   }
 
   if (livingKillers === 0) {
     return 'CITY';
   }
-  if (livingKillers >= livingNonKillers) {
+  if (livingKillers >= livingCity) {
     return 'MAFIA';
   }
   return null;

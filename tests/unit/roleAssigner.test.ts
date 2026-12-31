@@ -4,7 +4,7 @@ import { makePlayerId } from '../fixtures/roomFixtures.js';
 import { assignRoles, getTeamForRole } from '../../packages/server/src/engine/roleAssigner.js';
 
 function countRoles(assignments: Record<string, { role: Role; team: string }>): Record<Role, number> {
-  const counts: Record<Role, number> = { KILLER: 0, DOCTOR: 0, POLICE: 0, VILLAGER: 0 };
+  const counts: Record<Role, number> = { KILLER: 0, DOCTOR: 0, POLICE: 0, VILLAGER: 0, JESTER: 0 };
   for (const entry of Object.values(assignments)) {
     counts[entry.role]++;
   }
@@ -12,8 +12,9 @@ function countRoles(assignments: Record<string, { role: Role; team: string }>): 
 }
 
 describe('getTeamForRole', () => {
-  it('maps KILLER to MAFIA and all other roles to CITY', () => {
+  it('maps KILLER to MAFIA, JESTER to JESTER, and all other roles to CITY', () => {
     expect(getTeamForRole('KILLER')).toBe('MAFIA');
+    expect(getTeamForRole('JESTER')).toBe('JESTER');
     expect(getTeamForRole('DOCTOR')).toBe('CITY');
     expect(getTeamForRole('POLICE')).toBe('CITY');
     expect(getTeamForRole('VILLAGER')).toBe('CITY');
@@ -47,7 +48,7 @@ describe('assignRoles', () => {
     const playerIds = Array.from({ length: 6 }, (_, i) => makePlayerId(i + 1));
     const config = { ...DEFAULT_GAME_CONFIG, killerCount: 2, doctorCount: 2, policeCount: 2 };
     const counts = countRoles(assignRoles(playerIds, config));
-    expect(counts).toEqual({ KILLER: 2, DOCTOR: 2, POLICE: 2, VILLAGER: 0 });
+    expect(counts).toEqual({ KILLER: 2, DOCTOR: 2, POLICE: 2, VILLAGER: 0, JESTER: 0 });
   });
 
   it('throws on invalid config or duplicate player IDs', () => {

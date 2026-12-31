@@ -55,6 +55,7 @@ export const gameConfigPatchSchema = z
     killerCount: z.number().int().min(CONFIG_BOUNDS.killerCount.min).max(CONFIG_BOUNDS.killerCount.max),
     doctorCount: z.number().int().min(CONFIG_BOUNDS.doctorCount.min).max(CONFIG_BOUNDS.doctorCount.max),
     policeCount: z.number().int().min(CONFIG_BOUNDS.policeCount.min).max(CONFIG_BOUNDS.policeCount.max),
+    jesterEnabled: z.boolean(),
     gameMode: gameModeSchema,
     voteVisibility: voteVisibilitySchema,
     tieBreakRule: tieBreakRuleSchema,
@@ -72,7 +73,7 @@ export const roomCreateSchema = z
   })
   .strict();
 
-export const demoRolePreferenceSchema = z.enum(['RANDOM', 'KILLER', 'DOCTOR', 'POLICE', 'VILLAGER']);
+export const demoRolePreferenceSchema = z.enum(['RANDOM', 'KILLER', 'DOCTOR', 'POLICE', 'VILLAGER', 'JESTER']);
 
 export const roomCreateDemoSchema = z
   .object({

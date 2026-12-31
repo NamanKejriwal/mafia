@@ -202,7 +202,7 @@ function makeBaseSnapshot(
       isHost: controls.isHost,
       isAlive: true,
       role: controls.viewerRole,
-      team: controls.viewerRole === 'KILLER' ? 'MAFIA' : 'CITY',
+      team: controls.viewerRole === 'KILLER' ? 'MAFIA' : controls.viewerRole === 'JESTER' ? 'JESTER' : 'CITY',
       ...(controls.viewerRole === 'KILLER'
         ? { fellowKillerIds: controls.soloKiller ? [] : ['p2'] }
         : {}),
@@ -216,22 +216,27 @@ function makeBaseSnapshot(
 }
 
 function makeGameOverSummary(winner: Winner): GameOverSummary {
+  const isJesterWin = winner === 'JESTER';
   const voteHistory: PublicHistoryEntry[] = [
     {
       kind: 'DAY_VOTE',
       number: 1,
       voteRound: 1,
-      eliminatedPlayerId: 'p4',
-      eliminatedPlayerName: 'Kabir',
-      voteTally: { p4: 4, p2: 2, SKIP: 1 },
+      eliminatedPlayerId: isJesterWin ? 'p8' : 'p4',
+      eliminatedPlayerName: isJesterWin ? 'Amit' : 'Kabir',
+      voteTally: isJesterWin ? { p8: 4, p2: 2, SKIP: 1 } : { p4: 4, p2: 2, SKIP: 1 },
     },
     {
       kind: 'DAY_VOTE',
       number: 2,
       voteRound: 1,
-      eliminatedPlayerId: winner === 'CITY' ? 'p2' : 'p5',
-      eliminatedPlayerName: winner === 'CITY' ? 'Rahul' : 'Ananya',
-      voteTally: winner === 'CITY' ? { p2: 4, p7: 1 } : { p5: 3, p2: 2 },
+      eliminatedPlayerId: isJesterWin ? 'p4' : winner === 'CITY' ? 'p2' : 'p5',
+      eliminatedPlayerName: isJesterWin ? 'Kabir' : winner === 'CITY' ? 'Rahul' : 'Ananya',
+      voteTally: isJesterWin
+        ? { p4: 4, p2: 2 }
+        : winner === 'CITY'
+          ? { p2: 4, p7: 1 }
+          : { p5: 3, p2: 2 },
     },
   ];
   return {
@@ -242,11 +247,13 @@ function makeGameOverSummary(winner: Winner): GameOverSummary {
       { id: 'p1', displayName: 'Priya', role: 'KILLER', team: 'MAFIA', isAlive: winner !== 'CITY', eliminatedAtNight: null, eliminatedAtPhase: null },
       { id: 'p2', displayName: 'Rahul', role: 'KILLER', team: 'MAFIA', isAlive: winner !== 'CITY', eliminatedAtNight: null, eliminatedAtPhase: winner === 'CITY' ? 'DAY' : null },
       { id: 'p3', displayName: 'Neha', role: 'DOCTOR', team: 'CITY', isAlive: false, eliminatedAtNight: 1, eliminatedAtPhase: 'NIGHT' },
-      { id: 'p4', displayName: 'Kabir', role: 'VILLAGER', team: 'CITY', isAlive: false, eliminatedAtNight: null, eliminatedAtPhase: 'DAY' },
-      { id: 'p5', displayName: 'Ananya', role: 'POLICE', team: 'CITY', isAlive: winner === 'CITY', eliminatedAtNight: null, eliminatedAtPhase: winner === 'MAFIA' ? 'DAY' : null },
+      isJesterWin
+        ? { id: 'p4', displayName: 'Kabir', role: 'JESTER', team: 'JESTER', isAlive: false, eliminatedAtNight: 2, eliminatedAtPhase: 'DAY' }
+        : { id: 'p4', displayName: 'Kabir', role: 'VILLAGER', team: 'CITY', isAlive: false, eliminatedAtNight: null, eliminatedAtPhase: 'DAY' },
+      { id: 'p5', displayName: 'Ananya', role: 'POLICE', team: 'CITY', isAlive: winner === 'CITY' || isJesterWin, eliminatedAtNight: null, eliminatedAtPhase: winner === 'MAFIA' ? 'DAY' : null },
       { id: 'p6', displayName: 'Sam', role: 'VILLAGER', team: 'CITY', isAlive: true, eliminatedAtNight: null, eliminatedAtPhase: null },
       { id: 'p7', displayName: 'Riya', role: 'VILLAGER', team: 'CITY', isAlive: true, eliminatedAtNight: null, eliminatedAtPhase: null },
-      { id: 'p8', displayName: 'Amit', role: 'VILLAGER', team: 'CITY', isAlive: true, eliminatedAtNight: null, eliminatedAtPhase: null },
+      { id: 'p8', displayName: 'Amit', role: 'VILLAGER', team: 'CITY', isAlive: !isJesterWin, eliminatedAtNight: isJesterWin ? 1 : null, eliminatedAtPhase: isJesterWin ? 'DAY' : null },
     ],
     nightRecords: [
       {
@@ -327,7 +334,7 @@ export function buildDemoStorePayload(
           isHost: controls.isHost,
           isAlive: true,
           role: controls.viewerRole,
-          team: controls.viewerRole === 'KILLER' ? 'MAFIA' : 'CITY',
+          team: controls.viewerRole === 'KILLER' ? 'MAFIA' : controls.viewerRole === 'JESTER' ? 'JESTER' : 'CITY',
           ...(controls.viewerRole === 'KILLER'
             ? { fellowKillerIds: controls.soloKiller ? [] : ['p2'] }
             : {}),
@@ -345,7 +352,10 @@ export function buildDemoStorePayload(
     }
 
     case 'WAKE_GATE': {
-      const role: Role = controls.viewerRole === 'VILLAGER' ? 'KILLER' : controls.viewerRole;
+      const role: Role =
+        controls.viewerRole === 'VILLAGER' || controls.viewerRole === 'JESTER'
+          ? 'KILLER'
+          : controls.viewerRole;
       const phase: GamePhase =
         role === 'DOCTOR' ? 'DOCTOR_PHASE' : role === 'POLICE' ? 'POLICE_PHASE' : 'KILLER_PHASE';
       const snapshot = makeBaseSnapshot(phase, controls, nowMs, {
@@ -521,7 +531,7 @@ export function buildDemoStorePayload(
           isHost: controls.isHost,
           isAlive: !controls.discussionSpectator,
           role: controls.viewerRole,
-          team: controls.viewerRole === 'KILLER' ? 'MAFIA' : 'CITY',
+          team: controls.viewerRole === 'KILLER' ? 'MAFIA' : controls.viewerRole === 'JESTER' ? 'JESTER' : 'CITY',
           ...(controls.viewerRole === 'KILLER'
             ? { fellowKillerIds: controls.soloKiller ? [] : ['p2'] }
             : {}),
@@ -555,7 +565,7 @@ export function buildDemoStorePayload(
           isHost: controls.isHost,
           isAlive: !isSpec,
           role: controls.viewerRole,
-          team: controls.viewerRole === 'KILLER' ? 'MAFIA' : 'CITY',
+          team: controls.viewerRole === 'KILLER' ? 'MAFIA' : controls.viewerRole === 'JESTER' ? 'JESTER' : 'CITY',
           hasSubmittedCurrentAction: isLocked,
         },
         voteContext: {

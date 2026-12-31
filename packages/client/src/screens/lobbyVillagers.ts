@@ -17,8 +17,10 @@ export function getVillagersDisplayState(
   killerCount: number,
   doctorCount: number,
   policeCount: number,
+  jesterEnabled = false,
 ): VillagersDisplayState {
-  const rawCount = playerCount - (killerCount + doctorCount + policeCount);
+  const jesterCount = jesterEnabled ? 1 : 0;
+  const rawCount = playerCount - (killerCount + doctorCount + policeCount + jesterCount);
   const isPendingMinimumPlayers = playerCount < MIN_PLAYERS_TO_START && rawCount < 0;
   const hasTooManySpecialRoles = playerCount >= MIN_PLAYERS_TO_START && rawCount < 0;
   return {

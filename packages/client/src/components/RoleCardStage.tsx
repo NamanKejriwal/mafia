@@ -65,6 +65,17 @@ export const ROLE_THEMES: Record<Role, RoleTheme> = {
     shadowClass: 'shadow-surface',
     emblemColor: 'text-bone',
   },
+  JESTER: {
+    title: 'JESTER',
+    teamLabel: 'Independent',
+    solidBg: '#191120',
+    border: 'border-jester',
+    innerBorder: 'border-jester-border',
+    titleColor: 'text-jester-ink',
+    teamText: 'text-jester-ink',
+    shadowClass: 'shadow-card-jester',
+    emblemColor: 'text-jester-ink',
+  },
 };
 
 function RoleEmblem({ role, compact }: { role: Role; compact: boolean }) {
@@ -119,6 +130,22 @@ function RoleEmblem({ role, compact }: { role: Role; compact: boolean }) {
           <path className="emblem-stroke" d="M20 24h24l-3 22H23l-3-22Z" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
           <path className="emblem-stroke" d="M18 52h28" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
           <path className="emblem-stroke" d="M32 30c-3.5 4-4 7.5 0 10 4-2.5 3.5-6 0-10Z" stroke="#ead2a7" strokeWidth="1.8" strokeLinejoin="round" />
+        </svg>
+      );
+    case 'JESTER':
+      return (
+        <svg viewBox="0 0 64 64" fill="none" aria-hidden="true" className={iconClass}>
+          <path
+            className="emblem-stroke"
+            d="M18 46h28M20 46c0-11-3-21-9-26 6 1 11 5 14 11 2-8 4-15 7-18 3 3 5 10 7 18 3-6 8-10 14-11-6 5-9 15-9 26"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <circle className="emblem-stroke" cx="10" cy="19" r="3" stroke="#ead2a7" strokeWidth="1.8" />
+          <circle className="emblem-stroke" cx="32" cy="11" r="3" stroke="#ead2a7" strokeWidth="1.8" />
+          <circle className="emblem-stroke" cx="54" cy="19" r="3" stroke="#ead2a7" strokeWidth="1.8" />
         </svg>
       );
   }
@@ -285,6 +312,20 @@ export function RoleCardStage({
             { y: 8, opacity: 0 },
             { y: 0, opacity: 1, duration: 0.28, ease: 'power3.out' },
             0.1,
+          );
+      } else if (role === 'JESTER') {
+        tl.fromTo(
+          '.role-emblem-wrap',
+          { scale: 0.72, rotation: -12, opacity: 0 },
+          { scale: 1, rotation: 0, opacity: 1, duration: 0.34, ease: 'back.out(2)' },
+          0,
+        )
+          .to(strokes, { strokeDashoffset: 0, duration: 0.38, stagger: 0.045, ease: 'power2.out' }, 0.03)
+          .fromTo(
+            '.role-title-wrap',
+            { scale: 1.12, opacity: 0 },
+            { scale: 1, opacity: 1, duration: 0.28, ease: 'back.out(1.8)' },
+            0.09,
           );
       } else {
         tl.fromTo(

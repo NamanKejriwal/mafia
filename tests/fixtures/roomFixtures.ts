@@ -33,7 +33,7 @@ function makePlayer(
   const id = makePlayerId(index);
   const displayName = `Player${index}`;
   const role = options.role ?? null;
-  const team = role === null ? null : role === 'KILLER' ? 'MAFIA' : 'CITY';
+  const team = role === null ? null : role === 'KILLER' ? 'MAFIA' : role === 'JESTER' ? 'JESTER' : 'CITY';
   const isConnected = options.isConnected ?? true;
 
   return {
@@ -90,7 +90,7 @@ function makeBaseRoom(config: GameConfig, players: Record<string, PlayerState>, 
 }
 
 export function makeLobbyRoom(
-  playerCount: 4 | 6 | 8 | 12 | 20,
+  playerCount: number,
   configOverrides?: Partial<GameConfig>,
   nowMs = DEFAULT_FIXTURE_NOW,
 ): RoomState {
@@ -163,6 +163,7 @@ export function makeNightRoom(
     killerCount,
     doctorCount,
     policeCount,
+    jesterEnabled: roles.includes('JESTER'),
     ...options.configOverrides,
   };
 

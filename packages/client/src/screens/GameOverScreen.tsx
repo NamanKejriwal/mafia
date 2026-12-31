@@ -16,7 +16,14 @@ export interface GameOverScreenProps {
   onLeaveRoom: () => Promise<void>;
 }
 
-type EndMode = 'CITY_WIN' | 'CITY_LOSE' | 'MAFIA_WIN' | 'MAFIA_LOSE' | 'HOST_ENDED';
+type EndMode =
+  | 'CITY_WIN'
+  | 'CITY_LOSE'
+  | 'MAFIA_WIN'
+  | 'MAFIA_LOSE'
+  | 'JESTER_WIN'
+  | 'JESTER_LOSE'
+  | 'HOST_ENDED';
 
 function formatDuration(durationSec: number): string {
   const safe = Math.max(0, Math.floor(durationSec));
@@ -48,6 +55,11 @@ const ROLE_STYLES: Record<Role, { label: string; avatar: string; text: string }>
     avatar: 'border-hairline bg-canvas text-stone',
     text: 'text-stone',
   },
+  JESTER: {
+    label: 'Jester',
+    avatar: 'border-jester-border bg-jester-surface text-jester-ink',
+    text: 'text-jester-ink',
+  },
 };
 
 // Finite GPU-only burst (18 pieces, stops cleanly at ~900ms, zero infinite loop, zero shadowBlur)
@@ -76,13 +88,17 @@ export function GameOverScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: GameOv
   const mode: EndMode =
     winner === 'HOST_ENDED'
       ? 'HOST_ENDED'
-      : winner === 'CITY'
-        ? me.team === 'MAFIA'
-          ? 'CITY_LOSE'
-          : 'CITY_WIN'
-        : me.team === 'MAFIA'
-          ? 'MAFIA_WIN'
-          : 'MAFIA_LOSE';
+      : winner === 'JESTER'
+        ? me.team === 'JESTER'
+          ? 'JESTER_WIN'
+          : 'JESTER_LOSE'
+        : winner === 'CITY'
+          ? me.team === 'CITY'
+            ? 'CITY_WIN'
+            : 'CITY_LOSE'
+          : me.team === 'MAFIA'
+            ? 'MAFIA_WIN'
+            : 'MAFIA_LOSE';
 
   // Dedicated 5-mode Peak-End choreography (<=1050ms, GPU-only, deduplicated, zero tab re-stagger)
   useGSAP(
@@ -253,6 +269,76 @@ export function GameOverScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: GameOv
             { y: 0, opacity: 1, duration: 0.28, stagger: 0.06, ease: 'power2.out' },
             0.44,
           );
+      } else if (mode === 'JESTER_WIN') {
+        const strokes = scopeRef.current?.querySelectorAll<SVGGeometryElement>('.go-stroke') ?? [];
+        strokes.forEach((s) => {
+          const len = s.getTotalLength();
+          gsap.set(s, { strokeDasharray: len, strokeDashoffset: len });
+        });
+        tl.fromTo(
+          '.go-crest',
+          { scale: 0.55, rotation: -12, opacity: 0 },
+          { scale: 1, rotation: 0, opacity: 1, duration: 0.42, ease: 'back.out(2.1)' },
+          0,
+        )
+          .to(strokes, { strokeDashoffset: 0, duration: 0.5, stagger: 0.08, ease: 'power2.out' }, 0.08)
+          .fromTo(
+            '.go-wave',
+            { scale: 0.55, opacity: 0.78 },
+            { scale: 2.35, opacity: 0, duration: 0.68, stagger: 0.1, ease: 'power2.out' },
+            0.08,
+          )
+          .fromTo(
+            '.go-outcome',
+            { scale: 1.24, opacity: 0 },
+            { scale: 1, opacity: 1, duration: 0.28, ease: 'back.out(1.8)' },
+            0.18,
+          )
+          .fromTo(
+            '.go-title',
+            { clipPath: 'inset(0 0 100% 0)', y: 10 },
+            { clipPath: 'inset(0 0 0% 0)', y: 0, duration: 0.36, ease: 'power3.out' },
+            0.22,
+          )
+          .fromTo(
+            '.go-meta',
+            { y: 8, opacity: 0 },
+            { y: 0, opacity: 1, duration: 0.3, stagger: 0.06, ease: 'power2.out' },
+            0.34,
+          );
+      } else if (mode === 'JESTER_LOSE') {
+        const crack = scopeRef.current?.querySelector<SVGGeometryElement>('.go-crack');
+        if (crack) {
+          const len = crack.getTotalLength();
+          gsap.set(crack, { strokeDasharray: len, strokeDashoffset: len });
+        }
+        tl.fromTo(
+          '.go-crest',
+          { scale: 0.92, opacity: 0 },
+          { scale: 1, opacity: 1, duration: 0.24, ease: 'power2.out' },
+          0,
+        );
+        if (crack) {
+          tl.to(crack, { strokeDashoffset: 0, duration: 0.18, ease: 'power4.in' }, 0.12);
+        }
+        tl.fromTo(
+          '.go-outcome',
+          { scale: 1.38, opacity: 0 },
+          { scale: 1, opacity: 1, duration: 0.28, ease: 'power3.out' },
+          0.22,
+        )
+          .fromTo(
+            '.go-title',
+            { opacity: 0, y: 8 },
+            { opacity: 1, y: 0, duration: 0.32, ease: 'power2.out' },
+            0.32,
+          )
+          .fromTo(
+            '.go-meta',
+            { y: 8, opacity: 0 },
+            { y: 0, opacity: 1, duration: 0.28, stagger: 0.06, ease: 'power2.out' },
+            0.42,
+          );
       } else {
         tl.fromTo(
           '.go-hero',
@@ -279,7 +365,7 @@ export function GameOverScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: GameOv
     return null;
   }
 
-  const isWin = mode === 'CITY_WIN' || mode === 'MAFIA_WIN';
+  const isWin = mode === 'CITY_WIN' || mode === 'MAFIA_WIN' || mode === 'JESTER_WIN';
   const hasTimeline = gameOver.nightRecords.length > 0 || gameOver.voteHistory.length > 0;
   const killerCount = gameOver.players.filter((p) => p.role === 'KILLER').length;
 
@@ -294,7 +380,9 @@ export function GameOverScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: GameOv
       ? 'City wins'
       : gameOver.winner === 'MAFIA'
         ? 'Mafia wins'
-        : 'Game ended';
+        : gameOver.winner === 'JESTER'
+          ? 'Jester wins'
+          : 'Game ended';
 
   const outcomeLabel =
     mode === 'HOST_ENDED' ? 'Match stopped' : isWin ? 'Victory' : 'Defeated';
@@ -305,14 +393,22 @@ export function GameOverScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: GameOv
         ? 'The Killer has been exposed.'
         : `All ${killerCount} Killers have been exposed.`
       : mode === 'CITY_LOSE'
-        ? 'Your cover was blown.'
+        ? me.team === 'JESTER'
+          ? 'The City won before you were voted out.'
+          : 'Your cover was blown.'
         : mode === 'MAFIA_WIN'
           ? finalVictim
             ? `${finalVictim} was eliminated on the final night.`
             : 'The Mafia took over the city.'
           : mode === 'MAFIA_LOSE'
-            ? 'The Mafia took over the city.'
-            : 'Ended early by the host.';
+            ? me.team === 'JESTER'
+              ? 'The Mafia won before you were voted out.'
+              : 'The Mafia took over the city.'
+            : mode === 'JESTER_WIN'
+              ? 'You fooled everyone into voting you out.'
+              : mode === 'JESTER_LOSE'
+                ? 'The town voted out the Jester.'
+                : 'Ended early by the host.';
 
   const playerNameById = new Map<string, string>(
     gameOver.players.map((p) => [p.id, p.displayName]),
@@ -332,7 +428,12 @@ export function GameOverScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: GameOv
     }
   };
 
-  const burstColor = mode === 'CITY_WIN' ? 'bg-success-ink' : 'bg-ochre';
+  const burstColor =
+    mode === 'CITY_WIN'
+      ? 'bg-success-ink'
+      : mode === 'JESTER_WIN'
+        ? 'bg-jester-ink'
+        : 'bg-ochre';
 
   return (
     <div ref={scopeRef} className="flex h-full flex-col bg-canvas">
@@ -381,7 +482,11 @@ export function GameOverScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: GameOv
                 <span
                   aria-hidden="true"
                   className={`go-wave pointer-events-none absolute h-16 w-16 rounded-full border opacity-0 ${
-                    mode === 'CITY_WIN' ? 'border-success-ink' : 'border-danger-ink'
+                    mode === 'CITY_WIN'
+                      ? 'border-success-ink'
+                      : mode === 'JESTER_WIN'
+                        ? 'border-jester-ink'
+                        : 'border-danger-ink'
                   }`}
                 />
                 <span
@@ -503,6 +608,46 @@ export function GameOverScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: GameOv
                 </svg>
               )}
 
+              {mode === 'JESTER_WIN' && (
+                <div className="flex h-[76px] w-[80px] items-center justify-center rounded-[16px] border border-jester-border bg-jester-surface shadow-card-jester">
+                  <svg width="52" height="52" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+                    <path
+                      className="go-stroke"
+                      d="M18 46h28M20 46c0-11-3-21-9-26 6 1 11 5 14 11 2-8 4-15 7-18 3 3 5 10 7 18 3-6 8-10 14-11-6 5-9 15-9 26"
+                      stroke="#d9b8f2"
+                      strokeWidth="2.4"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                    <circle className="go-stroke" cx="10" cy="19" r="3" stroke="#ead2a7" strokeWidth="2" />
+                    <circle className="go-stroke" cx="32" cy="11" r="3" stroke="#ead2a7" strokeWidth="2" />
+                    <circle className="go-stroke" cx="54" cy="19" r="3" stroke="#ead2a7" strokeWidth="2" />
+                  </svg>
+                </div>
+              )}
+
+              {mode === 'JESTER_LOSE' && (
+                <div className="flex h-[76px] w-[80px] items-center justify-center rounded-[16px] border border-edge bg-surface shadow-surface">
+                  <svg width="52" height="52" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+                    <path
+                      d="M18 46h28M20 46c0-11-3-21-9-26 6 1 11 5 14 11 2-8 4-15 7-18 3 3 5 10 7 18 3-6 8-10 14-11-6 5-9 15-9 26"
+                      stroke="#9e968b"
+                      strokeWidth="2.2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                    <path
+                      className="go-crack"
+                      d="M35 8 28 24l6 8-7 16"
+                      stroke="#ead2a7"
+                      strokeWidth="2.4"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                </div>
+              )}
+
               {mode === 'HOST_ENDED' && (
                 <div className="flex h-16 w-16 items-center justify-center rounded-[16px] border border-ochre-border bg-ochre-surface text-ochre shadow-card-police">
                   <Square className="h-7 w-7" strokeWidth={1.75} aria-hidden="true" />
@@ -517,9 +662,11 @@ export function GameOverScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: GameOv
                 ? 'text-success-ink'
                 : mode === 'MAFIA_WIN'
                   ? 'text-danger-ink'
-                  : mode === 'HOST_ENDED'
-                    ? 'text-ochre'
-                    : 'text-stone'
+                  : mode === 'JESTER_WIN'
+                    ? 'text-jester-ink'
+                    : mode === 'HOST_ENDED'
+                      ? 'text-ochre'
+                      : 'text-stone'
             }`}
           >
             {outcomeLabel}

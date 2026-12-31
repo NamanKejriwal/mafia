@@ -1,11 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
   AUDIO_PREFS_STORAGE_KEY,
+  DISMISSED_JESTER_NOTICE_KEY,
   SESSION_STORAGE_KEY,
+  clearDismissedJesterNotice,
   clearSession,
   loadAudioPrefs,
+  loadDismissedJesterNotice,
   loadSession,
   saveAudioPrefs,
+  saveDismissedJesterNotice,
   saveSession,
   type StorageLike,
 } from '../../packages/client/src/net/sessionStorage.js';
@@ -132,5 +136,29 @@ describe('sessionStorage helper', () => {
       JSON.stringify({ volume: 0.6, chimeEnabled: false }),
     );
     expect(loadAudioPrefs(storage)).toEqual({ volume: 0.6, chimeEnabled: false, mode: 'CLASSIC' });
+  });
+
+  it('persists dismissed Jester notice scoped to roomCode and clears cleanly', () => {
+    const storage = createMemoryStorage();
+    expect(loadDismissedJesterNotice('MK7P4', storage)).toBeNull();
+
+    saveDismissedJesterNotice('mk7p4', 1_700_000_123_456, storage);
+    expect(JSON.parse(storage.data.get(DISMISSED_JESTER_NOTICE_KEY)!)).toEqual({
+      roomCode: 'MK7P4',
+      at: 1_700_000_123_456,
+    });
+    expect(loadDismissedJesterNotice('MK7P4', storage)).toBe(1_700_000_123_456);
+    expect(loadDismissedJesterNotice('mk7p4', storage)).toBe(1_700_000_123_456);
+    // Must not suppress notifications for another room
+    expect(loadDismissedJesterNotice('OTHER', storage)).toBeNull();
+
+    clearDismissedJesterNotice(storage);
+    expect(loadDismissedJesterNotice('MK7P4', storage)).toBeNull();
+
+    // Corrupt or non-finite values ignored
+    storage.data.set(DISMISSED_JESTER_NOTICE_KEY, '{bad-json');
+    expect(loadDismissedJesterNotice('MK7P4', storage)).toBeNull();
+    storage.data.set(DISMISSED_JESTER_NOTICE_KEY, JSON.stringify({ roomCode: 'MK7P4', at: 'nope' }));
+    expect(loadDismissedJesterNotice('MK7P4', storage)).toBeNull();
   });
 });

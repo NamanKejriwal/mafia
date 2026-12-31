@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   DEFAULT_GAME_CONFIG,
+  JESTER_MIN_PLAYERS,
   sanitizeDisplayName,
   type ErrorCode,
   type PlayerState,
@@ -183,6 +184,9 @@ export class SessionManager {
     room.players[playerId] = player;
     room.playerOrder.push(playerId);
     applyAutoPresetIfEligible(room);
+    if (room.playerOrder.length >= JESTER_MIN_PLAYERS) {
+      room.jesterAutoDisabledAt = null;
+    }
     this.roomStore.save(room);
     this.bindSocket(socketId, room.roomCode, playerId);
 

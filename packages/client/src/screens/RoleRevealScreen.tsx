@@ -197,12 +197,18 @@ export function RoleRevealScreen({ snapshot, onOpenHostMenu }: RoleRevealScreenP
               srDetail={
                 role === 'KILLER' && fellowKillerNames.length > 0
                   ? `With ${fellowKillerNames.join(', ')}`
-                  : undefined
+                  : role === 'JESTER'
+                    ? 'Get voted out during the day to win solo.'
+                    : undefined
               }
               footerSlot={
                 role === 'KILLER' && fellowKillerNames.length > 0 ? (
                   <span className="break-words text-[13px] font-medium text-danger-ink">
                     With {fellowKillerNames.join(', ')}
+                  </span>
+                ) : role === 'JESTER' ? (
+                  <span className="break-words text-[13px] font-medium text-jester-ink">
+                    Get voted out during the day to win solo.
                   </span>
                 ) : undefined
               }

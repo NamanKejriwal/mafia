@@ -291,4 +291,61 @@ describe('useGameStore ephemeral state hygiene', () => {
     expect(useGameStore.getState().snapshot?.me.hasSubmittedCurrentAction).toBe(true);
     expect(useGameStore.getState().snapshot?.voteContext?.submittedCount).toBe(1);
   });
+
+  it('persists dismissed Jester notice across reload-equivalent store re-init, clears on new timestamp/clear, and scopes to roomCode', () => {
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    const mem = new Map<string, string>();
+    const fakeSessionStorage = {
+      getItem: (key: string) => mem.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        mem.set(key, value);
+      },
+      removeItem: (key: string) => {
+        mem.delete(key);
+      },
+    };
+    (globalThis as { window?: unknown }).window = { sessionStorage: fakeSessionStorage };
+
+    try {
+      const store = useGameStore.getState();
+      const t1 = 1_700_000_001_000;
+      const t2 = 1_700_000_002_000;
+
+      // Room A receives auto-disable at T1 and Host dismisses it
+      store.setSnapshot(makeSnapshot({ roomCode: 'ROOMA', jesterAutoDisabledAt: t1 }));
+      store.dismissJesterNotice(t1);
+      expect(useGameStore.getState().dismissedJesterNoticeAt).toBe(t1);
+
+      // Simulate full page reload: wipe in-memory store state without clearing sessionStorage
+      useGameStore.setState({ snapshot: null, dismissedJesterNoticeAt: null });
+
+      // Room A reconnects with same T1 -> stays dismissed
+      store.setSnapshot(makeSnapshot({ roomCode: 'ROOMA', jesterAutoDisabledAt: t1 }));
+      expect(useGameStore.getState().dismissedJesterNoticeAt).toBe(t1);
+
+      // New auto-disable event T2 in Room A -> clears obsolete persistence and shows notice again
+      store.setSnapshot(makeSnapshot({ roomCode: 'ROOMA', jesterAutoDisabledAt: t2 }));
+      expect(useGameStore.getState().dismissedJesterNoticeAt).toBeNull();
+      expect(mem.size).toBe(0);
+
+      // Dismiss T2, then switch to Room B with identical timestamp T2 -> Room B is NOT suppressed
+      store.dismissJesterNotice(t2);
+      expect(useGameStore.getState().dismissedJesterNoticeAt).toBe(t2);
+      store.setSnapshot(makeSnapshot({ roomCode: 'ROOMB', jesterAutoDisabledAt: t2 }));
+      expect(useGameStore.getState().dismissedJesterNoticeAt).toBeNull();
+      expect(mem.size).toBe(0);
+
+      // Clearing jesterAutoDisabledAt (7th player joins / game starts) clears obsolete persistence
+      store.dismissJesterNotice(t2);
+      store.setSnapshot(makeSnapshot({ roomCode: 'ROOMB' }));
+      expect(useGameStore.getState().dismissedJesterNoticeAt).toBeNull();
+      expect(mem.size).toBe(0);
+    } finally {
+      if (prevWindow === undefined) {
+        delete (globalThis as { window?: unknown }).window;
+      } else {
+        (globalThis as { window?: unknown }).window = prevWindow;
+      }
+    }
+  });
 });

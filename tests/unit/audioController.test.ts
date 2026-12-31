@@ -118,7 +118,7 @@ describe('AudioController', () => {
     ]);
   });
 
-  it('preloads all 13 unique audio clip URLs', () => {
+  it('preloads all 14 unique audio clip URLs', () => {
     const preloadUrl = vi.fn();
     const controller = new AudioController({
       playClip: vi.fn(async () => {}),
@@ -129,10 +129,11 @@ describe('AudioController', () => {
 
     controller.preloadClips();
     const urls = preloadUrl.mock.calls.map((c) => c[0] as string);
-    expect(new Set(urls).size).toBe(13);
+    expect(new Set(urls).size).toBe(14);
     expect(urls).toContain('/audio/chime_soft.mp3');
     expect(urls).toContain('/audio/player_eliminated.mp3');
     expect(urls).toContain('/audio/mafia_wins.mp3');
+    expect(urls).toContain('/audio/jester_wins.mp3');
   });
 
   it('unlocks audio on gesture and surfaces audioBlocked on NotAllowedError', async () => {

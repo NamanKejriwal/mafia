@@ -4,6 +4,7 @@ import {
   DAY_ANNOUNCEMENT_MS,
   DOCTOR_POST_CONFIRM_MS,
   HOST_CLAIM_UNLOCK_MS,
+  JESTER_MIN_PLAYERS,
   KILLER_POST_CONFIRM_MS,
   MIN_PLAYERS,
   NIGHT_1_START_MS,
@@ -72,6 +73,7 @@ const STATIC_AUDIO_TEXT: Readonly<Record<Exclude<AudioCueId, 'PLAYER_ELIMINATED_
   NOBODY_DIED: 'Nobody was eliminated last night.',
   CITY_WINS: 'The City wins!',
   MAFIA_WINS: 'The Mafia wins!',
+  JESTER_WINS: 'The Jester wins!',
   CHIME_SOFT: 'Attention.',
 };
 
@@ -143,6 +145,18 @@ export function applyAutoPresetIfEligible(room: RoomState): void {
   room.config.killerCount = suggested.killerCount;
   room.config.doctorCount = suggested.doctorCount;
   room.config.policeCount = suggested.policeCount;
+}
+
+export function enforceLobbyJesterEligibility(room: RoomState, nowMs?: number): boolean {
+  if (room.phase !== 'LOBBY') {
+    return false;
+  }
+  if (room.config.jesterEnabled && room.playerOrder.length < JESTER_MIN_PLAYERS) {
+    room.config.jesterEnabled = false;
+    room.jesterAutoDisabledAt = nowMs ?? room.updatedAt;
+    return true;
+  }
+  return false;
 }
 
 export function computeDecoyDurationMs(
@@ -459,6 +473,8 @@ function enterGameOver(
     emitCue(room, effects, 'CITY_WINS', nowMs);
   } else if (winner === 'MAFIA') {
     emitCue(room, effects, 'MAFIA_WINS', nowMs);
+  } else if (winner === 'JESTER') {
+    emitCue(room, effects, 'JESTER_WINS', nowMs);
   }
 
   effects.timerSpec = { action: 'CANCEL', phaseVersion: room.phaseVersion };
@@ -640,6 +656,15 @@ function runVoteResolution(room: RoomState, effects: EngineEffects, nowMs: numbe
       if (eliminated.role === 'KILLER') {
         effects.killersLeave.push(eliminated.id);
       }
+      room.publicHistory.push(entry);
+      room.vote = null;
+      if (eliminated.role === 'JESTER') {
+        // Jester victory is awarded strictly after a confirmed daytime elimination.
+        enterGameOver(room, effects, 'JESTER', nowMs);
+        return;
+      }
+      enterVoteResolution(room, effects, nowMs);
+      return;
     }
   } else {
     entry.noEliminationReason = resolution.reason;
@@ -772,6 +797,7 @@ function resetRoomToLobby(room: RoomState, effects: EngineEffects, nowMs: number
   room.publicHistory = [];
   room.privateNightHistory = [];
   room.winner = null;
+  room.jesterAutoDisabledAt = null;
   room.updatedAt = nowMs;
 
   const retainedOrder: string[] = [];
@@ -794,6 +820,7 @@ function resetRoomToLobby(room: RoomState, effects: EngineEffects, nowMs: number
   }
   room.playerOrder = retainedOrder;
   applyAutoPresetIfEligible(room);
+  enforceLobbyJesterEligibility(room, nowMs);
 
   effects.timerSpec = { action: 'CANCEL', phaseVersion: room.phaseVersion };
   effects.snapshotAll = true;
@@ -823,6 +850,9 @@ export function updateConfig(
   if (patch.policeCount !== undefined && !isIntInBounds(patch.policeCount, CONFIG_BOUNDS.policeCount)) {
     return fail('INVALID_CONFIG', 'Police count is out of bounds');
   }
+  if (patch.jesterEnabled === true && room.playerOrder.length < JESTER_MIN_PLAYERS) {
+    return fail('INVALID_CONFIG', `Jester requires at least ${JESTER_MIN_PLAYERS} players`);
+  }
   if (patch.wakeBufferSec !== undefined && !isIntInBounds(patch.wakeBufferSec, CONFIG_BOUNDS.wakeBufferSec)) {
     return fail('INVALID_CONFIG', 'Wake buffer timer is out of bounds');
   }
@@ -839,6 +869,10 @@ export function updateConfig(
   if (patch.killerCount !== undefined) room.config.killerCount = patch.killerCount;
   if (patch.doctorCount !== undefined) room.config.doctorCount = patch.doctorCount;
   if (patch.policeCount !== undefined) room.config.policeCount = patch.policeCount;
+  if (patch.jesterEnabled !== undefined) {
+    room.config.jesterEnabled = patch.jesterEnabled;
+    room.jesterAutoDisabledAt = null;
+  }
   if (
     patch.killerCount !== undefined ||
     patch.doctorCount !== undefined ||
@@ -916,6 +950,7 @@ export function startGame(room: RoomState, actorId: string, nowMs: number): Engi
   room.publicHistory = [];
   room.privateNightHistory = [];
   room.winner = null;
+  room.jesterAutoDisabledAt = null;
   room.updatedAt = nowMs;
 
   for (const id of room.playerOrder) {
@@ -1426,6 +1461,7 @@ export function kickPlayer(
     delete room.players[targetPlayerId];
     room.playerOrder = room.playerOrder.filter((id) => id !== targetPlayerId);
     applyAutoPresetIfEligible(room);
+    enforceLobbyJesterEligibility(room, nowMs);
     room.updatedAt = nowMs;
     effects.snapshotAll = true;
     return { ok: true, room, effects };
@@ -1588,6 +1624,7 @@ export function leaveRoom(
   }
 
   applyAutoPresetIfEligible(room);
+  enforceLobbyJesterEligibility(room, nowMs);
   room.updatedAt = nowMs;
   effects.snapshotAll = true;
   return { ok: true, room, roomDeleted: false, effects };

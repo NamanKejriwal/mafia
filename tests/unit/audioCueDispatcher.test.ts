@@ -8,12 +8,12 @@ import { getAudioCueFallbackText } from '../../packages/server/src/engine/gameEn
 import { makeLobbyRoom } from '../fixtures/roomFixtures.js';
 
 describe('AudioCueDispatcher', () => {
-  it('createCue increments seq monotonically, saves lastAudioCue, and covers all 13 AudioCueIds', () => {
+  it('createCue increments seq monotonically, saves lastAudioCue, and covers all 14 AudioCueIds', () => {
     const room = makeLobbyRoom(4);
     let now = 1_700_000_000_000;
     const dispatcher = new AudioCueDispatcher(() => now);
     const cueIds = Object.keys(AUDIO_CLIP_MAP) as AudioCueId[];
-    expect(cueIds).toHaveLength(13);
+    expect(cueIds).toHaveLength(14);
 
     cueIds.forEach((cueId, index) => {
       now += 100;

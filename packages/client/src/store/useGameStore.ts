@@ -7,8 +7,11 @@ import type {
   StateProgressDTO,
 } from '@mafia/shared';
 import {
+  clearDismissedJesterNotice,
   loadAudioPrefs,
+  loadDismissedJesterNotice,
   saveAudioPrefs,
+  saveDismissedJesterNotice,
   type AudioPrefs,
 } from '../net/sessionStorage.js';
 
@@ -127,6 +130,7 @@ export interface GameStoreState {
   audioUnlocked: boolean;
   audioBlocked: boolean;
   audioPrefs: AudioPrefs;
+  dismissedJesterNoticeAt: number | null;
   setSnapshot(snapshot: ClientGameSnapshot | null): void;
   applyProgress(progress: StateProgressDTO): void;
   applyOwnProgressAck(ack: OwnProgressAck): void;
@@ -141,6 +145,7 @@ export interface GameStoreState {
   setAudioVolume(volume: number): void;
   setChimeEnabled(enabled: boolean): void;
   setAudioMode(mode: AudioMode): void;
+  dismissJesterNotice(timestamp: number): void;
   resetSession(): void;
 }
 
@@ -155,6 +160,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   audioUnlocked: false,
   audioBlocked: false,
   audioPrefs: loadAudioPrefs(),
+  dismissedJesterNoticeAt: null,
 
   setSnapshot: (snapshot) => {
     const prev = get();
@@ -164,11 +170,43 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const nextPoliceResult = canHoldPoliceResult(snapshot, prev.policeResult)
       ? prev.policeResult
       : null;
+
+    let nextDismissed: number | null;
+    if (snapshot === null) {
+      clearDismissedJesterNotice();
+      nextDismissed = null;
+    } else {
+      const roomChanged = snapshot.roomCode !== prev.snapshot?.roomCode;
+      if (roomChanged) {
+        const persisted = loadDismissedJesterNotice(snapshot.roomCode);
+        if (snapshot.jesterAutoDisabledAt != null && persisted === snapshot.jesterAutoDisabledAt) {
+          nextDismissed = persisted;
+        } else {
+          clearDismissedJesterNotice();
+          nextDismissed = null;
+        }
+      } else if (snapshot.jesterAutoDisabledAt == null) {
+        if (prev.dismissedJesterNoticeAt !== null) {
+          clearDismissedJesterNotice();
+        }
+        nextDismissed = null;
+      } else if (
+        prev.dismissedJesterNoticeAt !== null &&
+        prev.dismissedJesterNoticeAt !== snapshot.jesterAutoDisabledAt
+      ) {
+        clearDismissedJesterNotice();
+        nextDismissed = null;
+      } else {
+        nextDismissed = prev.dismissedJesterNoticeAt;
+      }
+    }
+
     set({
       snapshot,
       killerGrid: nextKillerGrid,
       policeResult: nextPoliceResult,
       sessionExpired: false,
+      dismissedJesterNoticeAt: nextDismissed,
     });
   },
 
@@ -297,7 +335,16 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     set({ audioPrefs: nextPrefs });
   },
 
-  resetSession: () =>
+  dismissJesterNotice: (timestamp) => {
+    const roomCode = get().snapshot?.roomCode;
+    if (roomCode) {
+      saveDismissedJesterNotice(roomCode, timestamp);
+    }
+    set({ dismissedJesterNoticeAt: timestamp });
+  },
+
+  resetSession: () => {
+    clearDismissedJesterNotice();
     set({
       snapshot: null,
       killerGrid: null,
@@ -306,5 +353,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       sessionExpired: false,
       actionError: null,
       audioBlocked: false,
-    }),
+      dismissedJesterNoticeAt: null,
+    });
+  },
 }));

@@ -1,4 +1,4 @@
-export type Role = 'KILLER' | 'DOCTOR' | 'POLICE' | 'VILLAGER';
+export type Role = 'KILLER' | 'DOCTOR' | 'POLICE' | 'VILLAGER' | 'JESTER';
 export type NightRoleKey = 'KILLER' | 'DOCTOR' | 'POLICE';
 export type NightRolePhase = 'KILLER_PHASE' | 'DOCTOR_PHASE' | 'POLICE_PHASE';
 
@@ -7,7 +7,7 @@ export interface NightTimingHistory {
   DOCTOR: number[];
   POLICE: number[];
 }
-export type Team = 'MAFIA' | 'CITY';
+export type Team = 'MAFIA' | 'CITY' | 'JESTER';
 export type GameMode = 'CLASSIC' | 'MASKED';
 export type VoteVisibility = 'REVEALED' | 'ANONYMOUS';
 export type TieBreakRule = 'RUNOFF' | 'FULL_REVOTE';
@@ -63,6 +63,7 @@ export type AudioCueId =
   | 'NOBODY_DIED'
   | 'CITY_WINS'
   | 'MAFIA_WINS'
+  | 'JESTER_WINS'
   | 'CHIME_SOFT';
 
 export type AudioMode = 'CLASSIC' | 'FUNNY';
@@ -77,6 +78,7 @@ export interface GameConfig {
   killerCount: number;
   doctorCount: number;
   policeCount: number;
+  jesterEnabled: boolean;
   gameMode: GameMode;
   voteVisibility: VoteVisibility;
   tieBreakRule: TieBreakRule;
@@ -182,6 +184,7 @@ export interface RoomState {
   isPaused: boolean;
   pausedByHostDisconnect: boolean;
   hostDisconnectedAt?: number | null;
+  jesterAutoDisabledAt?: number | null;
   pausedRemainingMs: number | null;
   pausedWakeBufferRemainingMs: number | null;
   phaseStartedAt: number | null;
@@ -269,6 +272,7 @@ export interface ClientGameSnapshot {
   isPaused: boolean;
   pausedByHostDisconnect: boolean;
   hostDisconnectedAt?: number | null;
+  jesterAutoDisabledAt?: number;
   phaseStartedAt: number | null;
   wakeBufferEndsAt: number | null;
   phaseEndsAt: number | null;

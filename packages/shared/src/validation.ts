@@ -1,4 +1,4 @@
-import { CONFIG_BOUNDS, MAX_PLAYERS, MIN_PLAYERS, ROLE_PRESETS } from './constants.js';
+import { CONFIG_BOUNDS, JESTER_MIN_PLAYERS, MAX_PLAYERS, MIN_PLAYERS, ROLE_PRESETS } from './constants.js';
 import type { GameConfig, RolePreset } from './types.js';
 
 export type ConfigValidationResult =
@@ -49,15 +49,25 @@ export function validateGameConfig(
     };
   }
 
-  const nonKillers = totalPlayers - config.killerCount;
-  if (config.killerCount >= nonKillers) {
+  if (config.jesterEnabled && totalPlayers < JESTER_MIN_PLAYERS) {
     return {
       valid: false,
-      reason: 'Killers must be fewer than non-Killers to avoid an instant Mafia win',
+      reason: `Jester requires at least ${JESTER_MIN_PLAYERS} players`,
     };
   }
 
-  if (config.killerCount + config.doctorCount + config.policeCount > totalPlayers) {
+  const jesterCount = config.jesterEnabled ? 1 : 0;
+  const cityCount = totalPlayers - config.killerCount - jesterCount;
+  if (config.killerCount >= cityCount) {
+    return {
+      valid: false,
+      reason: config.jesterEnabled
+        ? 'Killers must be fewer than City players (excluding Jester) to avoid an instant Mafia win'
+        : 'Killers must be fewer than non-Killers to avoid an instant Mafia win',
+    };
+  }
+
+  if (config.killerCount + config.doctorCount + config.policeCount + jesterCount > totalPlayers) {
     return { valid: false, reason: 'Total special roles cannot exceed player count' };
   }
 
