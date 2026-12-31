@@ -21,6 +21,7 @@ import {
   CONFIG_BOUNDS,
   getSuggestedPreset,
   validateGameConfig,
+  type AudioMode,
   type ClientGameSnapshot,
   type GameMode,
   type RoomConfigUpdatePayload,
@@ -108,6 +109,8 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
   const [changingReady, setChangingReady] = useState(false);
 
   const audioUnlocked = useGameStore((s) => s.audioUnlocked);
+  const audioPrefs = useGameStore((s) => s.audioPrefs);
+  const setAudioMode = useGameStore((s) => s.setAudioMode);
   const setAudioUnlocked = useGameStore((s) => s.setAudioUnlocked);
   const setAudioBlocked = useGameStore((s) => s.setAudioBlocked);
   const actionError = useGameStore((s) => s.actionError);
@@ -392,7 +395,8 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
   const modeLabel = config.gameMode === 'CLASSIC' ? 'Classic' : 'Masked';
   const voteLabel = config.voteVisibility === 'ANONYMOUS' ? 'Anonymous' : 'Votes shown';
   const tieLabel = config.tieBreakRule === 'RUNOFF' ? 'Tie-breaker' : 'Full revote';
-  const rulesSummary = `${modeLabel}, ${voteLabel.toLowerCase()}, ${tieLabel.toLowerCase()}, ${config.discussionSec}s talk, ${config.votingSec}s vote`;
+  const soundSuffix = audioPrefs.mode === 'FUNNY' ? ', funny audio' : '';
+  const rulesSummary = `${modeLabel}, ${voteLabel.toLowerCase()}, ${tieLabel.toLowerCase()}, ${config.discussionSec}s talk, ${config.votingSec}s vote${soundSuffix}`;
 
   const roleItems = [
     {
@@ -1030,6 +1034,37 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
                   </button>
                 ))}
               </div>
+            </div>
+
+            <div>
+              <p className="mb-2 text-[15px] font-medium text-bone">Sound mode</p>
+              <div className="grid grid-cols-2 gap-1 rounded-panel border border-hairline bg-canvas p-1">
+                {(
+                  [
+                    ['CLASSIC', 'Classic'],
+                    ['FUNNY', 'Funny'],
+                  ] as ReadonlyArray<readonly [AudioMode, string]>
+                ).map(([id, lbl]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-pressed={audioPrefs.mode === id}
+                    onClick={() => setAudioMode(id)}
+                    className={`tactile-press min-h-[44px] cursor-pointer rounded-[8px] px-2 text-[13px] whitespace-nowrap transition-colors ${
+                      audioPrefs.mode === id
+                        ? 'bg-bone font-semibold text-canvas'
+                        : 'font-medium text-stone hover:text-bone'
+                    }`}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+              <p aria-live="polite" className="mt-1.5 text-[12px] text-dim">
+                {audioPrefs.mode === 'FUNNY'
+                  ? 'Funny speaker test and night-kill music.'
+                  : 'Classic narrator and chime audio.'}
+              </p>
             </div>
           </section>
 

@@ -73,6 +73,14 @@ export const AUDIO_CLIP_MAP: Readonly<Record<AudioCueId, string>> = {
 
 export const FUNNY_SPEAKER_TEST_CLIP = '/audio/funny/speaker_test.mp3';
 
+export const FUNNY_NIGHT_ELIMINATED_OUTRO_CLIP = '/audio/funny/night_eliminated_outro.mp3';
+
+export const FUNNY_VOTE_ELIMINATED_CLIP = '/audio/funny/vote_eliminated.mp3';
+
+export const FUNNY_MAFIA_WINS_OUTRO_CLIP = '/audio/funny/mafia_wins_outro.mp3';
+
+export const FUNNY_CITY_WINS_OUTRO_CLIP = '/audio/funny/city_wins_outro.mp3';
+
 export const FUNNY_AUDIO_CLIP_OVERRIDES: Readonly<Partial<Record<AudioCueId, string>>> = {};
 
 export function resolveAudioClipUrl(cueId: AudioCueId, mode: AudioMode = 'CLASSIC'): string {
