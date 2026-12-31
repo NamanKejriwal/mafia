@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import { X } from 'lucide-react';
+import { lockBodyScroll } from './scrollLock.js';
 
 export interface BottomSheetProps {
   open: boolean;
@@ -42,13 +43,14 @@ export function BottomSheet({
   closeDisabled = false,
   headerSlot,
   footer,
-  maxHeightClass = 'max-h-[min(88svh,calc(var(--visible-height,100svh)-16px))]',
+  maxHeightClass = 'max-h-[min(88svh,calc(var(--visible-height,100svh)-env(safe-area-inset-top,0px)-16px))]',
   onDragStart,
   bodyClassName = '',
   children,
 }: BottomSheetProps) {
   const [dragY, setDragY] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
+  const [hasDragged, setHasDragged] = useState(false);
 
   const sheetRef = useRef<HTMLDivElement>(null);
   const previousActiveRef = useRef<HTMLElement | null>(null);
@@ -72,8 +74,15 @@ export function BottomSheet({
     if (!open) {
       setDragY(0);
       setIsDragging(false);
+      setHasDragged(false);
       dragStateRef.current = null;
     }
+  }, [open]);
+
+  // Lock background document scrolling while sheet is open
+  useEffect(() => {
+    if (!open) return undefined;
+    return lockBodyScroll();
   }, [open]);
 
   // Capture/restore focus and trap Tab / Shift+Tab inside the open sheet
@@ -84,7 +93,7 @@ export function BottomSheet({
 
     if (sheet && !sheet.contains(document.activeElement)) {
       const firstFocusable = sheet.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
-      (firstFocusable ?? sheet).focus();
+      (firstFocusable ?? sheet).focus({ preventScroll: true });
     }
 
     const onKeyDown = (e: KeyboardEvent) => {
@@ -124,7 +133,7 @@ export function BottomSheet({
       const prev = previousActiveRef.current;
       previousActiveRef.current = null;
       if (prev?.isConnected) {
-        prev.focus();
+        prev.focus({ preventScroll: true });
       }
     };
   }, [open]);
@@ -192,6 +201,7 @@ export function BottomSheet({
       lastTime: now,
     };
     e.currentTarget.setPointerCapture?.(e.pointerId);
+    setHasDragged(true);
     setIsDragging(true);
   };
 
@@ -253,7 +263,11 @@ export function BottomSheet({
         tabIndex={-1}
         style={{
           transform: dragY !== 0 ? `translateY(${dragY}px)` : undefined,
-          transition: isDragging ? 'none' : 'transform 220ms var(--ease-drawer)',
+          transition: isDragging
+            ? 'none'
+            : hasDragged
+              ? 'transform 220ms var(--ease-drawer)'
+              : undefined,
         }}
         className={`animate-sheet-up relative z-10 flex w-full flex-col overflow-hidden rounded-t-[24px] border-t border-edge bg-surface shadow-surface ${maxHeightClass}`}
       >
@@ -290,7 +304,7 @@ export function BottomSheet({
         </div>
 
         <div
-          className={`ledger-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-4 pb-4 [scroll-padding-block:12px] ${
+          className={`ledger-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-4 pb-4 [scroll-padding-block:16px] ${
             footer ? '' : 'safe-bottom'
           } ${bodyClassName}`}
         >
@@ -298,7 +312,7 @@ export function BottomSheet({
         </div>
 
         {footer && (
-          <div className="safe-bottom shrink-0 border-t border-hairline bg-surface px-4 pt-3">
+          <div className="sheet-footer safe-bottom shrink-0 border-t border-hairline bg-surface px-4 pt-3">
             {footer}
           </div>
         )}

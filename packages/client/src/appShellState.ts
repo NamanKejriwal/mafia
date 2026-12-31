@@ -118,3 +118,17 @@ export function deriveAppShellState({
     showConnectionBadge,
   };
 }
+
+export interface NightMaskInput {
+  isActiveNightActor: boolean;
+  documentHidden: boolean;
+  windowBlurred: boolean;
+}
+
+export function shouldMaskNightScreen({
+  isActiveNightActor,
+  documentHidden,
+  windowBlurred,
+}: NightMaskInput): boolean {
+  return isActiveNightActor && (documentHidden || windowBlurred);
+}

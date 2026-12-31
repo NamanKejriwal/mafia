@@ -66,6 +66,11 @@
     overflow-x: hidden;
   }
 
+  html,
+  body {
+    overscroll-behavior: none;
+  }
+
   ::selection {
     background-color: rgba(158, 63, 53, 0.38);
     color: var(--color-bone);
@@ -120,6 +125,10 @@
 
 .safe-bottom {
   padding-bottom: max(1rem, env(safe-area-inset-bottom));
+}
+
+html[data-keyboard-open="true"] .sheet-footer.safe-bottom {
+  padding-bottom: 0.75rem;
 }
 
 .tactile-press {

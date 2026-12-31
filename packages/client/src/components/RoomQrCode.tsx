@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { QrCode, X } from 'lucide-react';
 import { encode } from 'uqr';
+import { lockBodyScroll } from './scrollLock.js';
 
 export interface RoomQrCodeProps {
   roomCode: string;
@@ -39,6 +41,11 @@ export function RoomQrCode({ roomCode, url, compact = false }: RoomQrCodeProps) 
     }
     setExpanded(true);
   };
+
+  useEffect(() => {
+    if (!expanded) return undefined;
+    return lockBodyScroll();
+  }, [expanded]);
 
   useEffect(() => {
     if (!expanded) return undefined;
@@ -123,45 +130,48 @@ export function RoomQrCode({ roomCode, url, compact = false }: RoomQrCodeProps) 
         </button>
       )}
 
-      {expanded && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={`QR code for room ${roomCode}`}
-          className="sheet-backdrop-in safe-top safe-bottom safe-x fixed inset-0 z-50 flex flex-col items-center justify-center overflow-y-auto bg-sleep/90 p-4"
-          onClick={() => setExpanded(false)}
-        >
-          {/* Outer rounded-[16px] + p-4 (16px) -> inner QR wrapper rounded-[8px] */}
+      {expanded &&
+        typeof document !== 'undefined' &&
+        createPortal(
           <div
-            ref={dialogRef}
-            style={{ transformOrigin: origin }}
-            className="animate-modal-in flex max-h-[90svh] w-full max-w-[320px] flex-col items-center overflow-y-auto rounded-[16px] border border-edge bg-surface p-4 text-center shadow-surface"
-            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-label={`QR code for room ${roomCode}`}
+            className="sheet-backdrop-in safe-top safe-bottom safe-x fixed inset-0 z-50 flex flex-col items-center justify-center overflow-y-auto overscroll-contain bg-sleep/90 p-4"
+            onClick={() => setExpanded(false)}
           >
-            <div className="mb-4 flex w-full items-center justify-between">
-              <span className="text-[15px] font-semibold text-bone">Scan to join</span>
-              <button
-                ref={closeBtnRef}
-                type="button"
-                aria-label="Close QR code"
-                onClick={() => setExpanded(false)}
-                className="tactile-press flex h-11 w-11 cursor-pointer items-center justify-center rounded-full border border-hairline bg-canvas text-stone hover:border-edge hover:text-bone"
-              >
-                <X className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
-              </button>
+            {/* Outer rounded-[16px] + p-4 (16px) -> inner QR wrapper rounded-[8px] */}
+            <div
+              ref={dialogRef}
+              style={{ transformOrigin: origin }}
+              className="animate-modal-in flex max-h-[90svh] w-full max-w-[320px] flex-col items-center overflow-y-auto rounded-[16px] border border-edge bg-surface p-4 text-center shadow-surface"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="mb-4 flex w-full items-center justify-between">
+                <span className="text-[15px] font-semibold text-bone">Scan to join</span>
+                <button
+                  ref={closeBtnRef}
+                  type="button"
+                  aria-label="Close QR code"
+                  onClick={() => setExpanded(false)}
+                  className="tactile-press flex h-11 w-11 cursor-pointer items-center justify-center rounded-full border border-hairline bg-canvas text-stone hover:border-edge hover:text-bone"
+                >
+                  <X className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+                </button>
+              </div>
+              <div className="rounded-[8px] bg-bone p-2">
+                {svg('h-[min(224px,56vw)] w-[min(224px,56vw)] rounded-[4px]')}
+              </div>
+              <p className="font-mono tabular-nums mt-4 text-[28px] leading-none font-semibold tracking-[0.14em] text-bone">
+                {roomCode}
+              </p>
+              <p className="mt-2 text-[12px] leading-snug text-stone">
+                Point any phone camera to open Join with the code filled in.
+              </p>
             </div>
-            <div className="rounded-[8px] bg-bone p-2">
-              {svg('h-[min(224px,56vw)] w-[min(224px,56vw)] rounded-[4px]')}
-            </div>
-            <p className="font-mono tabular-nums mt-4 text-[28px] leading-none font-semibold tracking-[0.14em] text-bone">
-              {roomCode}
-            </p>
-            <p className="mt-2 text-[12px] leading-snug text-stone">
-              Point any phone camera to open Join with the code filled in.
-            </p>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body,
+        )}
     </>
   );
 }

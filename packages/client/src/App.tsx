@@ -5,6 +5,7 @@ import {
   deriveAppShellState,
   isActiveMatchPhase,
   isNightPhase,
+  shouldMaskNightScreen,
 } from './appShellState.js';
 import { audioController } from './audio/audioController.js';
 import { wakeLockManager } from './audio/wakeLock.js';
@@ -70,6 +71,8 @@ export function App() {
   const [claimingHost, setClaimingHost] = useState(false);
   const [hostClaimUnlocked, setHostClaimUnlocked] = useState(false);
   const [dawnCurtainKey, setDawnCurtainKey] = useState<string | null>(null);
+  const [nightDocumentHidden, setNightDocumentHidden] = useState(false);
+  const [nightWindowBlurred, setNightWindowBlurred] = useState(false);
   const viewportRef = useVisibleViewport();
   const phaseContainerRef = useRef<HTMLDivElement>(null);
   const pausedOverlayRef = useRef<HTMLDivElement>(null);
@@ -365,6 +368,45 @@ export function App() {
         (phase === 'POLICE_PHASE' && snapshot.me.role === 'POLICE')),
   );
 
+  // RC-4: Mask sensitive Killer, Doctor, and Police night screens when backgrounded or blurred
+  useEffect(() => {
+    if (!isActiveNightActor) {
+      setNightDocumentHidden(false);
+      setNightWindowBlurred(false);
+      return undefined;
+    }
+
+    const syncVisibility = () => {
+      setNightDocumentHidden(document.hidden);
+    };
+    const handleBlur = () => {
+      setNightWindowBlurred(true);
+    };
+    const handleFocus = () => {
+      setNightWindowBlurred(false);
+      setNightDocumentHidden(document.hidden);
+    };
+
+    syncVisibility();
+    setNightWindowBlurred(typeof document.hasFocus === 'function' ? !document.hasFocus() : false);
+
+    document.addEventListener('visibilitychange', syncVisibility);
+    window.addEventListener('blur', handleBlur);
+    window.addEventListener('focus', handleFocus);
+    return () => {
+      document.removeEventListener('visibilitychange', syncVisibility);
+      window.removeEventListener('blur', handleBlur);
+      window.removeEventListener('focus', handleFocus);
+    };
+  }, [isActiveNightActor]);
+
+  const nightPrivacyVeilActive = shouldMaskNightScreen({
+    isActiveNightActor,
+    documentHidden:
+      nightDocumentHidden || (typeof document !== 'undefined' && document.hidden),
+    windowBlurred: nightWindowBlurred,
+  });
+
   // A11Y-01: Polite, spoiler-safe phase announcement + focus handoff on real phase changes
   useEffect(() => {
     const key = snapshot
@@ -574,13 +616,13 @@ export function App() {
 
   return (
     <div
-      className={`flex min-h-svh w-full justify-center ${
+      className={`fixed inset-x-0 top-[var(--visible-offset-top,0px)] flex h-[var(--visible-height,100svh)] w-full justify-center overflow-hidden ${
         isBlackSurface ? 'bg-sleep' : 'bg-canvas'
       }`}
     >
       <main
         ref={viewportRef}
-        className={`safe-top safe-x relative flex h-[var(--visible-height,100svh)] w-full max-w-[430px] flex-col overflow-hidden ${
+        className={`safe-top safe-x relative flex h-full w-full max-w-[430px] flex-col overflow-hidden ${
           isBlackSurface ? 'bg-sleep' : 'bg-canvas'
         }`}
       >
@@ -892,6 +934,20 @@ export function App() {
             open={rolePeekOpen}
             onClose={() => setRolePeekOpen(false)}
             snapshot={snapshot}
+          />
+        )}
+
+        {/* RC-4: Opaque privacy veil for active night actors when hidden or unfocused */}
+        {nightPrivacyVeilActive && (
+          <div
+            aria-hidden="true"
+            data-testid="night-privacy-veil"
+            onPointerDown={() => {
+              if (!document.hidden) {
+                setNightWindowBlurred(false);
+              }
+            }}
+            className="absolute inset-0 z-50 flex items-center justify-center bg-sleep"
           />
         )}
       </main>

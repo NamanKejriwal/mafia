@@ -11,6 +11,7 @@ import {
   Minus,
   Plus,
   Settings2,
+  SlidersHorizontal,
   Volume2,
   WifiOff,
   X,
@@ -77,7 +78,13 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
       tl.fromTo(
         '.lobby-code-stage',
         { clipPath: 'inset(0 0 100% 0)', y: 8 },
-        { clipPath: 'inset(0 0 0% 0)', y: 0, duration: 0.28, ease: 'power3.out' },
+        {
+          clipPath: 'inset(0 0 0% 0)',
+          y: 0,
+          duration: 0.28,
+          ease: 'power3.out',
+          clearProps: 'transform,clipPath',
+        },
         0,
       )
         .fromTo(
@@ -416,16 +423,6 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
         <span className="text-[12px] font-semibold tracking-[0.08em] text-dim uppercase">
           Game setup
         </span>
-        {isHost && (
-          <span
-            className={`inline-flex shrink-0 items-center gap-0.5 text-[13px] font-semibold ${
-              rulesInvalid ? 'text-danger-ink' : 'text-ochre'
-            }`}
-          >
-            Edit
-            <ChevronRight className="h-4 w-4" strokeWidth={2} aria-hidden="true" />
-          </span>
-        )}
       </div>
 
       {villagersState.isPendingMinimumPlayers ? (
@@ -455,6 +452,24 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
       <p className="mt-3 border-t border-hairline pt-2.5 text-left text-[12px] leading-snug text-stone">
         {rulesSummary}
       </p>
+
+      {isHost && (
+        <span
+          className={`mt-3 flex min-h-[44px] w-full items-center justify-between border-t border-hairline pt-2.5 text-[14px] font-semibold ${
+            rulesInvalid ? 'text-danger-ink' : 'text-bone'
+          }`}
+        >
+          <span className="inline-flex items-center gap-2">
+            <SlidersHorizontal
+              className={`h-4 w-4 shrink-0 ${rulesInvalid ? 'text-danger-ink' : 'text-ochre'}`}
+              strokeWidth={1.75}
+              aria-hidden="true"
+            />
+            {rulesInvalid ? 'Fix rules' : 'Customize rules'}
+          </span>
+          <ChevronRight className="h-4 w-4 shrink-0 text-stone" strokeWidth={2} aria-hidden="true" />
+        </span>
+      )}
     </>
   );
 
@@ -826,10 +841,9 @@ export function LobbyScreen({ snapshot, onOpenHostMenu, onLeaveRoom }: LobbyScre
         <BottomSheet
           open={rulesOpen}
           onClose={handleCloseRules}
-          ariaLabel="Game rules"
-          title="Game rules"
-          subtitle="Audio mode and speaker volume live in Host controls."
-          closeLabel="Close game rules"
+          ariaLabel="Game setup"
+          title="Game setup"
+          closeLabel="Close game setup"
           bodyClassName="space-y-6"
           footer={
             <Button variant="bone" onClick={handleCloseRules}>

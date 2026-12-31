@@ -84,7 +84,7 @@ export function RolePeekDrawer({ open, onClose, snapshot }: RolePeekDrawerProps)
       title="My role"
       subtitle="Shield your screen, then hold to peek."
       closeLabel="Close My role"
-      maxHeightClass="max-h-[min(90svh,calc(var(--visible-height,100svh)-16px))]"
+      maxHeightClass="max-h-[min(90svh,calc(var(--visible-height,100svh)-env(safe-area-inset-top,0px)-16px))]"
     >
       <RoleCardStage
         role={role}

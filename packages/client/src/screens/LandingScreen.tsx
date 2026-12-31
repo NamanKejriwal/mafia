@@ -1,7 +1,7 @@
-import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import gsap from 'gsap';
 import { useGSAP } from '@gsap/react';
-import { AlertCircle, Eye, EyeOff, FlaskConical, Volume2, X } from 'lucide-react';
+import { AlertCircle, Eye, EyeOff, FlaskConical, Volume2 } from 'lucide-react';
 import { CLIENT_EVENTS, type DemoRolePreference, type ErrorCode } from '@mafia/shared';
 import { getNextRovingIndex } from '../components/a11y.js';
 import { BottomSheet } from '../components/BottomSheet.js';
@@ -55,7 +55,6 @@ export function LandingScreen() {
   const introTlRef = useRef<gsap.core.Timeline | null>(null);
   const introActiveRef = useRef(shouldPlayIntroRef.current);
   const demoTriggerRef = useRef<HTMLButtonElement>(null);
-  const [demoOrigin, setDemoOrigin] = useState<string>('50% 88%');
 
   const actionError = useGameStore((s) => s.actionError);
   const setActionError = useGameStore((s) => s.setActionError);
@@ -79,7 +78,6 @@ export function LandingScreen() {
   const [demoError, setDemoError] = useState<string | null>(null);
   const [demoLoading, setDemoLoading] = useState(false);
 
-  const demoDialogRef = useRef<HTMLDialogElement>(null);
   const entryTabRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   useGSAP(
@@ -165,20 +163,6 @@ export function LandingScreen() {
     introActiveRef.current = false;
     introTlRef.current?.progress(1);
   };
-
-  useLayoutEffect(() => {
-    if (!demoOpen) return;
-    const dialog = demoDialogRef.current;
-    if (!dialog) return;
-    const previousFocus = demoTriggerRef.current;
-    if (!dialog.open) dialog.showModal();
-    return () => {
-      if (dialog.open) dialog.close();
-      if (previousFocus?.isConnected) {
-        previousFocus.focus();
-      }
-    };
-  }, [demoOpen]);
 
   const openEntrySheet = (nextTab: 'join' | 'create') => {
     setTab(nextTab);
@@ -411,12 +395,6 @@ export function LandingScreen() {
             ref={demoTriggerRef}
             type="button"
             onClick={() => {
-              const rect = demoTriggerRef.current?.getBoundingClientRect();
-              if (rect && typeof window !== 'undefined') {
-                const px = Math.round(((rect.left + rect.width / 2) / Math.max(1, window.innerWidth)) * 100);
-                const py = Math.round(((rect.top + rect.height / 2) / Math.max(1, window.innerHeight)) * 100);
-                setDemoOrigin(`${Math.max(15, Math.min(85, px))}% ${Math.max(20, Math.min(92, py))}%`);
-              }
               setDemoName(trimmedName.length >= 2 ? trimmedName : 'Host');
               setDemoError(null);
               setDemoOpen(true);
@@ -435,7 +413,7 @@ export function LandingScreen() {
         onClose={closeEntrySheet}
         ariaLabel={tab === 'join' ? 'Join a room' : 'Host a game'}
         closeDisabled={loading}
-        maxHeightClass="max-h-[calc(var(--visible-height,100svh)-16px)]"
+        maxHeightClass="max-h-[calc(var(--visible-height,100svh)-env(safe-area-inset-top,0px)-16px)]"
         headerSlot={
           <div
             role="tablist"
@@ -578,46 +556,35 @@ export function LandingScreen() {
         </form>
       </BottomSheet>
 
-      {/* Solo Demo Dialog (pinned submit CTA above keyboard, svh-safe, origin entrance) */}
-      {demoOpen && (
-        <dialog
-          ref={demoDialogRef}
-          aria-labelledby="demo-title"
-          onCancel={(event) => {
-            event.preventDefault();
-            if (!demoLoading) setDemoOpen(false);
-          }}
-          onClick={(event) => {
-            if (event.target === event.currentTarget && !demoLoading) setDemoOpen(false);
-          }}
-          style={{ transformOrigin: demoOrigin }}
-          className="animate-modal-in fixed inset-x-0 top-[var(--visible-offset-top,0px)] bottom-[var(--visible-bottom,0px)] m-auto flex max-h-[calc(var(--visible-height,100svh)-24px)] w-[calc(100%-32px)] max-w-[380px] flex-col overflow-hidden rounded-[16px] border border-edge bg-surface p-0 text-bone shadow-surface backdrop:bg-sleep/85"
-        >
-          <div className="flex shrink-0 items-center justify-between border-b border-hairline px-4 py-3">
-            <h2 id="demo-title" className="font-display text-[20px] leading-tight font-semibold text-bone">
-              Solo demo
-            </h2>
-            <button
-              type="button"
-              aria-label="Close demo mode"
-              autoFocus
-              disabled={demoLoading}
-              onClick={() => setDemoOpen(false)}
-              className="tactile-press flex h-11 w-11 cursor-pointer items-center justify-center rounded-full border border-hairline bg-canvas text-stone hover:border-edge hover:text-bone disabled:opacity-45"
-            >
-              <X className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
-            </button>
-          </div>
-
-          <form
-            id="mafia-demo-form"
-            onSubmit={(e) => {
-              void handleDemoSubmit(e);
-            }}
-            className={`ledger-scroll min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 py-4 [scroll-padding-block:12px] ${
-              demoError ? 'animate-shake-x' : ''
-            }`}
+      {/* Solo Demo Bottom Sheet (shared swipe-to-dismiss, safe-area & visual-viewport aware) */}
+      <BottomSheet
+        open={demoOpen}
+        onClose={() => {
+          if (!demoLoading) setDemoOpen(false);
+        }}
+        ariaLabel="Solo demo"
+        title="Solo demo"
+        closeLabel="Close demo mode"
+        closeDisabled={demoLoading}
+        maxHeightClass="max-h-[calc(var(--visible-height,100svh)-env(safe-area-inset-top,0px)-16px)]"
+        footer={
+          <Button
+            type="submit"
+            form="mafia-demo-form"
+            variant="bone"
+            loading={demoLoading}
           >
+            Start demo room
+          </Button>
+        }
+      >
+        <form
+          id="mafia-demo-form"
+          onSubmit={(e) => {
+            void handleDemoSubmit(e);
+          }}
+          className={`space-y-4 ${demoError ? 'animate-shake-x' : ''}`}
+        >
             <div>
               <label htmlFor="demo-id" className="mb-2 block text-[12px] font-semibold text-dim uppercase tracking-[0.06em]">
                 Demo ID
@@ -775,19 +742,7 @@ export function LandingScreen() {
               </p>
             )}
           </form>
-
-          <div className="safe-bottom shrink-0 border-t border-hairline bg-surface px-4 pt-3">
-            <Button
-              type="submit"
-              form="mafia-demo-form"
-              variant="bone"
-              loading={demoLoading}
-            >
-              Start demo room
-            </Button>
-          </div>
-        </dialog>
-      )}
+      </BottomSheet>
     </div>
   );
 }
