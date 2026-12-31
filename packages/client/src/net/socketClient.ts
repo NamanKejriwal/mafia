@@ -147,9 +147,22 @@ function getSocket(): TypedClientSocket {
     });
 
     sock.on(SERVER_EVENTS.STATE_SNAPSHOT, (snapshot) => {
-      clockSync.recordSnapshotTime(snapshot.serverTimeMs);
       useGameStore.getState().setSnapshot(snapshot);
-      audioController.setHostMode(snapshot.me.isHost);
+      const accepted = useGameStore.getState().snapshot;
+      if (
+        accepted &&
+        accepted.roomCode === snapshot.roomCode &&
+        accepted.phaseVersion === snapshot.phaseVersion
+      ) {
+        clockSync.recordSnapshotTime(snapshot.serverTimeMs);
+        audioController.setHostMode(snapshot.me.isHost);
+        audioController.syncPhase(
+          snapshot.phase,
+          snapshot.phaseVersion,
+          snapshot.isPaused,
+          snapshot.roomCode,
+        );
+      }
     });
 
     sock.on(SERVER_EVENTS.STATE_PROGRESS, (progress) => {

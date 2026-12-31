@@ -413,7 +413,7 @@ describe('GameEngine', () => {
     expect(tieTrigger.ok).toBe(true);
     if (!tieTrigger.ok) return;
     expect(room.phase).toBe('VOTE_TIE_DEFENSE');
-    expect(tieTrigger.effects.audioCues.map((c) => c.cueId)).toEqual(['CHIME_SOFT']);
+    expect(tieTrigger.effects.audioCues.map((c) => c.cueId)).toEqual([]);
     expect(tieTrigger.effects.timerSpec).toEqual({
       action: 'SCHEDULE',
       phaseVersion: room.phaseVersion,
@@ -463,7 +463,7 @@ describe('GameEngine', () => {
     expect(room.players[killers[0]!]!.eliminatedAtPhase).toBe('DAY');
     expect(room.phase).toBe('VOTE_RESOLUTION');
     if (lastRunoffVote && lastRunoffVote.ok) {
-      expect(lastRunoffVote.effects.audioCues.map((c) => c.cueId)).toEqual(['CHIME_SOFT']);
+      expect(lastRunoffVote.effects.audioCues.map((c) => c.cueId)).toEqual([]);
       expect(lastRunoffVote.effects.timerSpec).toEqual({
         action: 'SCHEDULE',
         phaseVersion: room.phaseVersion,

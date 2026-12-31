@@ -84,7 +84,21 @@ export function useCountdown(
     }
 
     const intervalId = window.setInterval(update, COUNTDOWN_TICK_MS);
-    return () => window.clearInterval(intervalId);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        update();
+      }
+    };
+    const hasDocument = typeof document !== 'undefined';
+    if (hasDocument) {
+      document.addEventListener('visibilitychange', onVisibilityChange);
+    }
+    return () => {
+      window.clearInterval(intervalId);
+      if (hasDocument) {
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+      }
+    };
   }, [targetEpochMs, isPaused]);
 
   return {

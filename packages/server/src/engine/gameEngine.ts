@@ -565,7 +565,6 @@ function enterVoteTieDefense(room: RoomState, effects: EngineEffects, nowMs: num
   room.phaseEndsAt = nowMs + VOTE_TIE_DEFENSE_MS;
   room.updatedAt = nowMs;
 
-  emitCue(room, effects, 'CHIME_SOFT', nowMs);
   effects.timerSpec = { action: 'SCHEDULE', phaseVersion: room.phaseVersion, durationMs: VOTE_TIE_DEFENSE_MS };
   effects.snapshotAll = true;
 }
@@ -593,7 +592,6 @@ function enterVoteResolution(room: RoomState, effects: EngineEffects, nowMs: num
   room.phaseEndsAt = nowMs + VOTE_RESOLUTION_MS;
   room.updatedAt = nowMs;
 
-  emitCue(room, effects, 'CHIME_SOFT', nowMs);
   effects.timerSpec = { action: 'SCHEDULE', phaseVersion: room.phaseVersion, durationMs: VOTE_RESOLUTION_MS };
   effects.snapshotAll = true;
 }

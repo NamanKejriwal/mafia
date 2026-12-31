@@ -9,6 +9,7 @@ import {
   resolveAudioClipUrl,
   type AudioCueDTO,
   type AudioMode,
+  type GamePhase,
 } from '@mafia/shared';
 
 const TTS_SAFETY_TIMEOUT_MS = 4_000;
@@ -23,7 +24,11 @@ export interface MediaElementEventsLike {
 export function awaitMediaElementPlayback(
   el: MediaElementEventsLike,
   timeoutMs: number = MEDIA_END_SAFETY_TIMEOUT_MS,
+  signal?: AbortSignal,
 ): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.resolve();
+  }
   return new Promise<void>((resolve) => {
     let settled = false;
     const done = () => {
@@ -32,11 +37,13 @@ export function awaitMediaElementPlayback(
       globalThis.clearTimeout(timerId);
       el.removeEventListener('ended', done);
       el.removeEventListener('error', done);
+      signal?.removeEventListener('abort', done);
       resolve();
     };
     const timerId = globalThis.setTimeout(done, timeoutMs);
     el.addEventListener('ended', done);
     el.addEventListener('error', done);
+    signal?.addEventListener('abort', done);
   });
 }
 
@@ -52,6 +59,8 @@ export interface AudioControllerDeps {
   preloadUrl(url: string): void;
   speak(text: string, volume: number, onEnd: () => void, onError: () => void): void;
   cancelSpeech(): void;
+  stopActivePlayback?(): void;
+  updateActiveVolume?(volume: number): void;
   unlockContext?(): Promise<void>;
   checkContextHealth?(): Promise<boolean>;
   setNightAmbient?(active: boolean, volume: number): void;
@@ -64,7 +73,7 @@ function isNotAllowedError(err: unknown): boolean {
   return (err as { name?: unknown }).name === 'NotAllowedError';
 }
 
-function createBrowserAudioDeps(): AudioControllerDeps {
+export function createBrowserAudioDeps(): AudioControllerDeps {
   const cache = new Map<string, HTMLAudioElement>();
   const rawBufferCache = new Map<string, Promise<ArrayBuffer | null>>();
   const decodedCache = new Map<string, Promise<AudioBuffer | null>>();
@@ -75,6 +84,59 @@ function createBrowserAudioDeps(): AudioControllerDeps {
   let ambientDucked = false;
   let ambientVolume = 0.85;
   let ambientSources: Array<{ stop(): void; disconnect(): void }> = [];
+  let activeBufferGain: GainNode | null = null;
+  let activeBufferStop: (() => void) | null = null;
+  let activeAudioElement: HTMLAudioElement | null = null;
+  let activeAudioAbort: AbortController | null = null;
+  let activeFallbackGain: GainNode | null = null;
+  let activeFallbackStop: (() => void) | null = null;
+  let playbackToken = 0;
+  const activeStingerCleanups = new Set<() => void>();
+
+  const cancelSpeechImpl = (): void => {
+    try {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    } catch {
+      // Ignore cancel failures
+    }
+  };
+
+  const stopActiveAudioHandles = (): void => {
+    playbackToken += 1;
+    if (activeBufferStop) {
+      const stop = activeBufferStop;
+      activeBufferStop = null;
+      activeBufferGain = null;
+      stop();
+    }
+    if (activeAudioAbort) {
+      const abort = activeAudioAbort;
+      activeAudioAbort = null;
+      abort.abort();
+    }
+    if (activeAudioElement) {
+      const el = activeAudioElement;
+      activeAudioElement = null;
+      try {
+        el.pause();
+        el.currentTime = 0;
+      } catch {
+        // Ignore pause/seek failures during teardown
+      }
+    }
+    if (activeFallbackStop) {
+      const stop = activeFallbackStop;
+      activeFallbackStop = null;
+      activeFallbackGain = null;
+      stop();
+    }
+    for (const cleanup of [...activeStingerCleanups]) {
+      cleanup();
+    }
+    cancelSpeechImpl();
+  };
 
   const getAudioContextCtor = (): typeof AudioContext | undefined => {
     if (typeof window === 'undefined') return undefined;
@@ -205,32 +267,72 @@ function createBrowserAudioDeps(): AudioControllerDeps {
     return el;
   };
 
-  const playWebAudioFallbackTone = async (volume: number): Promise<void> => {
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
+  const playWebAudioFallbackTone = async (volume: number, expectedToken: number): Promise<void> => {
+    const ctx = ensureAudioContext();
+    if (!ctx) return;
     if (ctx.state === 'suspended') {
-      await ctx.resume();
+      try {
+        await ctx.resume();
+      } catch {
+        return;
+      }
     }
+    if (expectedToken !== playbackToken) return;
+    if (ctx.state !== 'running') return;
+    if (activeFallbackStop) {
+      activeFallbackStop();
+    }
+    const clampedVol = Math.max(0, Math.min(1, volume));
     const now = ctx.currentTime;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'sine';
     osc.frequency.setValueAtTime(523.25, now);
     gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(0.1 * Math.max(0.05, volume), now + 0.02);
+    gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, 0.1 * Math.max(0.05, clampedVol)), now + 0.02);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.35);
     osc.connect(gain);
     gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.38);
+    activeFallbackGain = gain;
     await new Promise<void>((resolve) => {
-      window.setTimeout(() => {
-        void ctx.close().catch(() => {});
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timerId);
+        if (activeFallbackStop === done) {
+          activeFallbackStop = null;
+        }
+        if (activeFallbackGain === gain) {
+          activeFallbackGain = null;
+        }
+        osc.onended = null;
+        try {
+          osc.stop();
+        } catch {
+          // Ignore already-stopped oscillator
+        }
+        try {
+          osc.disconnect();
+          gain.disconnect();
+        } catch {
+          // Ignore disconnect errors
+        }
         resolve();
-      }, 420);
+      };
+      activeFallbackStop = done;
+      const timerId = window.setTimeout(done, 420);
+      osc.onended = done;
+      if (expectedToken !== playbackToken) {
+        done();
+        return;
+      }
+      try {
+        osc.start(now);
+        osc.stop(now + 0.38);
+      } catch {
+        done();
+      }
     });
   };
 
@@ -275,6 +377,7 @@ function createBrowserAudioDeps(): AudioControllerDeps {
     },
 
     playClip: async (url, volume) => {
+      const myToken = playbackToken;
       const clampedVol = Math.max(0, Math.min(1, volume));
       const ctx = ensureAudioContext();
       if (ctx) {
@@ -284,22 +387,44 @@ function createBrowserAudioDeps(): AudioControllerDeps {
           } catch {
             // Fall through to HTMLAudioElement
           }
+          if (myToken !== playbackToken) {
+            return;
+          }
         }
         if (ctx.state === 'running') {
           const audioBuf = await getDecodedBuffer(ctx, url);
+          if (myToken !== playbackToken) {
+            return;
+          }
           if (audioBuf) {
+            if (activeBufferStop) {
+              activeBufferStop();
+            }
             const src = ctx.createBufferSource();
             src.buffer = audioBuf;
             const gain = ctx.createGain();
             gain.gain.setValueAtTime(clampedVol, ctx.currentTime);
             src.connect(gain);
             gain.connect(ctx.destination);
+            activeBufferGain = gain;
             await new Promise<void>((resolve) => {
               let settled = false;
               const done = () => {
                 if (settled) return;
                 settled = true;
                 window.clearTimeout(timerId);
+                if (activeBufferStop === done) {
+                  activeBufferStop = null;
+                }
+                if (activeBufferGain === gain) {
+                  activeBufferGain = null;
+                }
+                src.onended = null;
+                try {
+                  src.stop();
+                } catch {
+                  // Ignore already-stopped source
+                }
                 try {
                   src.disconnect();
                   gain.disconnect();
@@ -308,11 +433,16 @@ function createBrowserAudioDeps(): AudioControllerDeps {
                 }
                 resolve();
               };
+              activeBufferStop = done;
               const timerId = window.setTimeout(
                 done,
                 Math.min(MEDIA_END_SAFETY_TIMEOUT_MS, Math.ceil(audioBuf.duration * 1000) + 500),
               );
               src.onended = done;
+              if (myToken !== playbackToken) {
+                done();
+                return;
+              }
               try {
                 src.start(0);
               } catch {
@@ -324,19 +454,54 @@ function createBrowserAudioDeps(): AudioControllerDeps {
         }
       }
 
-      if (typeof Audio === 'undefined') return;
+      if (myToken !== playbackToken || typeof Audio === 'undefined') return;
+      if (activeAudioAbort) {
+        activeAudioAbort.abort();
+        activeAudioAbort = null;
+      }
+      if (activeAudioElement) {
+        try {
+          activeAudioElement.pause();
+          activeAudioElement.currentTime = 0;
+        } catch {
+          // Ignore pause/seek failures
+        }
+        activeAudioElement = null;
+      }
       const el = getElement(url);
+      const abortController = new AbortController();
+      activeAudioElement = el;
+      activeAudioAbort = abortController;
       el.volume = clampedVol;
       el.currentTime = 0;
       try {
         await el.play();
-        await awaitMediaElementPlayback(el);
+        if (myToken !== playbackToken || abortController.signal.aborted) {
+          try {
+            el.pause();
+            el.currentTime = 0;
+          } catch {
+            // Ignore pause/seek failures
+          }
+          return;
+        }
+        await awaitMediaElementPlayback(el, MEDIA_END_SAFETY_TIMEOUT_MS, abortController.signal);
       } catch (err) {
+        if (myToken !== playbackToken || abortController.signal.aborted) {
+          return;
+        }
         if (isNotAllowedError(err)) {
           throw err;
         }
         // Fallback chime only for non-autoplay decoding errors on placeholder clips
-        await playWebAudioFallbackTone(volume);
+        await playWebAudioFallbackTone(volume, myToken);
+      } finally {
+        if (activeAudioAbort === abortController) {
+          activeAudioAbort = null;
+        }
+        if (activeAudioElement === el) {
+          activeAudioElement = null;
+        }
       }
     },
 
@@ -360,12 +525,38 @@ function createBrowserAudioDeps(): AudioControllerDeps {
     },
 
     cancelSpeech: () => {
-      try {
-        if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-          window.speechSynthesis.cancel();
+      cancelSpeechImpl();
+    },
+
+    stopActivePlayback: () => {
+      stopActiveAudioHandles();
+    },
+
+    updateActiveVolume: (volume) => {
+      const clampedVol = Math.max(0, Math.min(1, volume));
+      if (activeBufferGain && sharedCtx && sharedCtx.state === 'running') {
+        try {
+          activeBufferGain.gain.setValueAtTime(clampedVol, sharedCtx.currentTime);
+        } catch {
+          // Ignore gain update errors
         }
-      } catch {
-        // Ignore cancel failures
+      }
+      if (activeAudioElement) {
+        try {
+          activeAudioElement.volume = clampedVol;
+        } catch {
+          // Ignore element volume errors
+        }
+      }
+      if (activeFallbackGain && sharedCtx && sharedCtx.state === 'running') {
+        try {
+          activeFallbackGain.gain.setValueAtTime(
+            Math.max(0.0001, 0.1 * Math.max(0.05, clampedVol)),
+            sharedCtx.currentTime,
+          );
+        } catch {
+          // Ignore fallback gain update errors
+        }
       }
     },
 
@@ -436,12 +627,72 @@ function createBrowserAudioDeps(): AudioControllerDeps {
       }
     },
 
-    playStinger: (kind, volume) => {
-      // Strictly reuse already-unlocked AudioContext (zero autoplay prompts or errors)
-      const ctx = sharedCtx;
-      if (!ctx || ctx.state !== 'running') return;
+    playStinger: (_kind, volume) => {
       const clampedVol = Math.max(0, Math.min(1, volume));
       if (clampedVol <= 0) return;
+
+      // Reuse already-unlocked AudioContext when running; fall back to HTMLAudioElement if suspended/interrupted
+      const ctx = sharedCtx;
+      if (!ctx || ctx.state !== 'running') {
+        if (typeof Audio === 'undefined') return;
+        const myToken = playbackToken;
+        if (activeAudioAbort) {
+          activeAudioAbort.abort();
+          activeAudioAbort = null;
+        }
+        if (activeAudioElement) {
+          try {
+            activeAudioElement.pause();
+            activeAudioElement.currentTime = 0;
+          } catch {
+            // Ignore pause/seek failures
+          }
+          activeAudioElement = null;
+        }
+        const el = getElement(CHIME_URL);
+        const abortController = new AbortController();
+        activeAudioElement = el;
+        activeAudioAbort = abortController;
+        try {
+          el.volume = clampedVol;
+          el.currentTime = 0;
+          const playPromise = el.play();
+          void Promise.resolve(playPromise)
+            .then(() => {
+              if (myToken !== playbackToken || abortController.signal.aborted) {
+                try {
+                  el.pause();
+                  el.currentTime = 0;
+                } catch {
+                  // Ignore pause/seek failures
+                }
+                return undefined;
+              }
+              return awaitMediaElementPlayback(
+                el,
+                MEDIA_END_SAFETY_TIMEOUT_MS,
+                abortController.signal,
+              );
+            })
+            .catch(() => {})
+            .finally(() => {
+              if (activeAudioAbort === abortController) {
+                activeAudioAbort = null;
+              }
+              if (activeAudioElement === el) {
+                activeAudioElement = null;
+              }
+            });
+        } catch {
+          if (activeAudioAbort === abortController) {
+            activeAudioAbort = null;
+          }
+          if (activeAudioElement === el) {
+            activeAudioElement = null;
+          }
+        }
+        return;
+      }
 
       const scheduleTone = (
         freq: number,
@@ -465,22 +716,38 @@ function createBrowserAudioDeps(): AudioControllerDeps {
           gain.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
           osc.connect(gain);
           gain.connect(ctx.destination);
-          osc.start(t0);
-          osc.stop(t0 + duration + 0.02);
-          osc.onended = () => {
+          let cleaned = false;
+          const cleanup = () => {
+            if (cleaned) return;
+            cleaned = true;
+            activeStingerCleanups.delete(cleanup);
+            osc.onended = null;
+            try {
+              osc.stop();
+            } catch {
+              // Ignore already-stopped nodes
+            }
             try {
               osc.disconnect();
+            } catch {
+              // Ignore disconnect errors
+            }
+            try {
               gain.disconnect();
             } catch {
               // Ignore disconnect errors
             }
           };
+          activeStingerCleanups.add(cleanup);
+          osc.onended = cleanup;
+          osc.start(t0);
+          osc.stop(t0 + duration + 0.02);
         } catch {
           // Never interrupt gameplay for optional stinger synthesis errors
         }
       };
 
-      switch (kind) {
+      switch (_kind) {
         case 'VOTE_OPEN':
           scheduleTone(440, 0, 0.14, 'triangle', 0.09);
           scheduleTone(587.33, 0.08, 0.22, 'triangle', 0.08);
@@ -524,6 +791,14 @@ export class AudioController {
   private preloaded = false;
   private funnyPreloaded = false;
   private onAudioBlocked: ((blocked: boolean) => void) | null = null;
+  private playbackGeneration = 0;
+  private activeCuePhaseVersion: number | null = null;
+  private activeTtsCancel: (() => void) | null = null;
+  private currentRoomCode: string | null = null;
+  private currentPhase: GamePhase | null = null;
+  private currentPhaseVersion = 0;
+  private isPaused = false;
+  private hasPhaseSync = false;
 
   constructor(deps: AudioControllerDeps = createBrowserAudioDeps()) {
     this.deps = deps;
@@ -563,6 +838,7 @@ export class AudioController {
     if (this.ambientActive && this.isHost) {
       this.deps.setNightAmbient?.(true, this.volume);
     }
+    this.deps.updateActiveVolume?.(this.volume);
   }
 
   setChimeEnabled(enabled: boolean): void {
@@ -659,8 +935,72 @@ export class AudioController {
     }
   }
 
+  syncPhase(
+    phase: GamePhase | null,
+    phaseVersion: number,
+    isPaused: boolean,
+    roomCode?: string | null,
+  ): void {
+    if (phase === null) {
+      if (this.hasPhaseSync || this.queue.length > 0 || this.processing) {
+        this.clearQueue();
+      }
+      this.currentRoomCode = null;
+      this.currentPhase = null;
+      this.currentPhaseVersion = 0;
+      this.isPaused = false;
+      this.hasPhaseSync = false;
+      return;
+    }
+
+    if (
+      roomCode !== undefined &&
+      roomCode !== null &&
+      this.currentRoomCode !== null &&
+      roomCode !== this.currentRoomCode
+    ) {
+      this.resetSeq();
+    }
+
+    if (roomCode !== undefined) {
+      this.currentRoomCode = roomCode;
+    }
+
+    if (this.hasPhaseSync && phaseVersion < this.currentPhaseVersion) {
+      return;
+    }
+
+    const phaseChanged =
+      this.hasPhaseSync &&
+      (phase !== this.currentPhase || phaseVersion !== this.currentPhaseVersion);
+    const becamePaused = isPaused && !this.isPaused;
+
+    this.currentPhase = phase;
+    this.currentPhaseVersion = phaseVersion;
+    this.isPaused = isPaused;
+    this.hasPhaseSync = true;
+
+    if (becamePaused) {
+      this.clearQueue();
+      return;
+    }
+
+    if (phaseChanged) {
+      this.queue = this.queue.filter((c) => c.phaseVersion >= phaseVersion);
+      if (this.activeCuePhaseVersion === null || this.activeCuePhaseVersion < phaseVersion) {
+        this.stopCurrentPlayback();
+      }
+      if (this.queue.length > 0 && this.isHost && !this.isPaused && !this.processing) {
+        void this.drainQueue();
+      }
+    }
+  }
+
   enqueueCue(cue: AudioCueDTO): void {
-    if (!this.isHost) {
+    if (!this.isHost || this.isPaused) {
+      return;
+    }
+    if (this.hasPhaseSync && cue.phaseVersion < this.currentPhaseVersion) {
       return;
     }
     if (cue.seq <= this.highestSeenSeq) {
@@ -675,13 +1015,31 @@ export class AudioController {
 
   clearQueue(): void {
     this.queue = [];
-    this.deps.cancelSpeech();
+    this.stopCurrentPlayback();
   }
 
   resetSeq(): void {
     this.highestSeenSeq = 0;
     this.lastStingerKey = null;
+    this.currentRoomCode = null;
+    this.currentPhase = null;
+    this.currentPhaseVersion = 0;
+    this.isPaused = false;
+    this.hasPhaseSync = false;
     this.clearQueue();
+  }
+
+  private stopCurrentPlayback(): void {
+    this.playbackGeneration += 1;
+    this.activeCuePhaseVersion = null;
+    if (this.activeTtsCancel) {
+      const cancel = this.activeTtsCancel;
+      this.activeTtsCancel = null;
+      cancel();
+    }
+    this.deps.stopActivePlayback?.();
+    this.deps.cancelSpeech();
+    this.deps.setAmbientDucked?.(false);
   }
 
   /**
@@ -689,7 +1047,7 @@ export class AudioController {
    * Strictly gated by isHost + unlocked + chimeEnabled and deduplicated by eventKey.
    */
   playStinger(kind: AudioStingerKind, eventKey: string, playerName?: string | null): boolean {
-    if (!this.isHost || !this.unlocked || !this.chimeEnabled) {
+    if (!this.isHost || !this.unlocked || !this.chimeEnabled || this.isPaused) {
       return false;
     }
     if (!eventKey || this.lastStingerKey === eventKey) {
@@ -697,10 +1055,14 @@ export class AudioController {
     }
     this.lastStingerKey = eventKey;
     if (this.audioMode === 'FUNNY' && kind === 'VOTE_ELIMINATED') {
+      const gen = this.playbackGeneration;
       void (async () => {
         try {
           if (playerName) {
             await this.speakWithTimeout(`${playerName} voted out.`);
+            if (gen !== this.playbackGeneration || !this.isHost || this.isPaused) {
+              return;
+            }
           }
           await this.deps.playClip(FUNNY_VOTE_ELIMINATED_CLIP, this.volume);
         } catch {
@@ -720,23 +1082,34 @@ export class AudioController {
   private async drainQueue(): Promise<void> {
     this.processing = true;
     try {
-      while (this.queue.length > 0 && this.isHost) {
+      while (this.queue.length > 0 && this.isHost && !this.isPaused) {
         const cue = this.queue.shift();
         if (!cue) break;
-        await this.playSingleCue(cue);
+        if (this.hasPhaseSync && cue.phaseVersion < this.currentPhaseVersion) {
+          continue;
+        }
+        const gen = this.playbackGeneration;
+        await this.playSingleCue(cue, gen);
       }
     } finally {
       this.processing = false;
     }
   }
 
-  private async playSingleCue(cue: AudioCueDTO): Promise<void> {
+  private async playSingleCue(cue: AudioCueDTO, gen: number): Promise<void> {
+    if (gen !== this.playbackGeneration || !this.isHost || this.isPaused) {
+      return;
+    }
     const clipUrl = resolveAudioClipUrl(cue.cueId, this.audioMode);
     const chimeUrl = resolveAudioClipUrl('CHIME_SOFT', this.audioMode);
+    this.activeCuePhaseVersion = cue.phaseVersion;
     this.deps.setAmbientDucked?.(true);
     try {
       if (this.chimeEnabled && cue.cueId !== 'CHIME_SOFT') {
         await this.deps.playClip(chimeUrl, this.volume);
+        if (gen !== this.playbackGeneration || !this.isHost || this.isPaused) {
+          return;
+        }
       }
       if (
         this.audioMode === 'FUNNY' &&
@@ -744,26 +1117,47 @@ export class AudioController {
         cue.playerName
       ) {
         await this.speakWithTimeout(`${cue.playerName} died.`);
+        if (gen !== this.playbackGeneration || !this.isHost || this.isPaused) {
+          return;
+        }
         await this.deps.playClip(FUNNY_NIGHT_ELIMINATED_OUTRO_CLIP, this.volume);
+        if (gen !== this.playbackGeneration || !this.isHost || this.isPaused) {
+          return;
+        }
       } else {
         await this.deps.playClip(clipUrl, this.volume);
+        if (gen !== this.playbackGeneration || !this.isHost || this.isPaused) {
+          return;
+        }
         if (cue.cueId === 'PLAYER_ELIMINATED_NIGHT' && cue.playerName) {
           await this.speakWithTimeout(cue.fallbackText);
+          if (gen !== this.playbackGeneration || !this.isHost || this.isPaused) {
+            return;
+          }
         } else if (this.audioMode === 'FUNNY' && cue.cueId === 'MAFIA_WINS') {
           await this.deps.playClip(FUNNY_MAFIA_WINS_OUTRO_CLIP, this.volume);
+          if (gen !== this.playbackGeneration || !this.isHost || this.isPaused) {
+            return;
+          }
         } else if (this.audioMode === 'FUNNY' && cue.cueId === 'CITY_WINS') {
           await this.deps.playClip(FUNNY_CITY_WINS_OUTRO_CLIP, this.volume);
+          if (gen !== this.playbackGeneration || !this.isHost || this.isPaused) {
+            return;
+          }
         }
       }
       this.onAudioBlocked?.(false);
     } catch (err) {
-      if (isNotAllowedError(err)) {
+      if (gen === this.playbackGeneration && isNotAllowedError(err)) {
         this.unlocked = false;
         this.onAudioBlocked?.(true);
       }
       // All other failures fall back silently to on-screen headlines
     } finally {
-      this.deps.setAmbientDucked?.(false);
+      if (this.playbackGeneration === gen) {
+        this.activeCuePhaseVersion = null;
+        this.deps.setAmbientDucked?.(false);
+      }
     }
   }
 
@@ -774,9 +1168,13 @@ export class AudioController {
         if (settled) return;
         settled = true;
         globalThis.clearTimeout(timerId);
+        if (this.activeTtsCancel === done) {
+          this.activeTtsCancel = null;
+        }
         resolve();
       };
 
+      this.activeTtsCancel = done;
       const timerId = globalThis.setTimeout(() => {
         this.deps.cancelSpeech();
         done();

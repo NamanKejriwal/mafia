@@ -72,6 +72,7 @@ vi.mock('socket.io-client', () => ({
 const audioSpy = vi.hoisted(() => ({
   enqueueCue: vi.fn(),
   setHostMode: vi.fn(),
+  syncPhase: vi.fn(),
 }));
 
 vi.mock('../../packages/client/src/audio/audioController.js', () => ({
@@ -148,6 +149,7 @@ describe('socketClient', () => {
     });
     audioSpy.enqueueCue.mockClear();
     audioSpy.setHostMode.mockClear();
+    audioSpy.syncPhase.mockClear();
     fakeSocketState.mockSocket.emit.mockReset();
     fakeSocketState.mockSocket.disconnect.mockClear();
     fakeSocketState.mockSocket.connect.mockClear();
@@ -232,8 +234,19 @@ describe('socketClient', () => {
     connectSocket();
 
     // Non-host snapshot + audio cue must be ignored
-    fakeSocketState.fire(SERVER_EVENTS.STATE_SNAPSHOT, makeSnapshot({ me: { isHost: false } }));
+    fakeSocketState.fire(SERVER_EVENTS.STATE_SNAPSHOT, makeSnapshot({ phaseVersion: 2, me: { isHost: false } }));
     expect(audioSpy.setHostMode).toHaveBeenLastCalledWith(false);
+    expect(audioSpy.syncPhase).toHaveBeenLastCalledWith('LOBBY', 2, false, 'MK7P4');
+
+    // Out-of-order stale snapshot is rejected before reaching audioController/clockSync
+    audioSpy.syncPhase.mockClear();
+    audioSpy.setHostMode.mockClear();
+    fakeSocketState.fire(
+      SERVER_EVENTS.STATE_SNAPSHOT,
+      makeSnapshot({ phase: 'ROLE_REVEAL', phaseVersion: 1, me: { isHost: true } }),
+    );
+    expect(audioSpy.syncPhase).not.toHaveBeenCalled();
+    expect(audioSpy.setHostMode).not.toHaveBeenCalled();
 
     const cue: AudioCueDTO = {
       seq: 1,
@@ -250,6 +263,7 @@ describe('socketClient', () => {
       SERVER_EVENTS.STATE_SNAPSHOT,
       makeSnapshot({
         phase: 'KILLER_PHASE',
+        phaseVersion: 3,
         roundNumber: 1,
         me: { isHost: true, isAlive: true, role: 'KILLER', team: 'MAFIA' },
       }),
@@ -273,6 +287,7 @@ describe('socketClient', () => {
       SERVER_EVENTS.STATE_SNAPSHOT,
       makeSnapshot({
         phase: 'POLICE_PHASE',
+        phaseVersion: 4,
         roundNumber: 1,
         me: { isHost: false, isAlive: true, role: 'POLICE', team: 'CITY' },
       }),
@@ -407,5 +422,23 @@ describe('socketClient', () => {
     if (origConnect) {
       fakeSocketState.mockSocket.connect.mockImplementation(origConnect);
     }
+  });
+
+  it('passes roomCode to syncPhase on immediate switch from Room A phaseVersion 10 to Room B phaseVersion 1', () => {
+    connectSocket();
+
+    fakeSocketState.fire(
+      SERVER_EVENTS.STATE_SNAPSHOT,
+      makeSnapshot({ roomCode: 'ROOMA', phase: 'VOTING', phaseVersion: 10, me: { isHost: true } }),
+    );
+    expect(audioSpy.syncPhase).toHaveBeenLastCalledWith('VOTING', 10, false, 'ROOMA');
+
+    fakeSocketState.fire(
+      SERVER_EVENTS.STATE_SNAPSHOT,
+      makeSnapshot({ roomCode: 'ROOMB', phase: 'LOBBY', phaseVersion: 1, me: { isHost: true } }),
+    );
+    expect(audioSpy.syncPhase).toHaveBeenLastCalledWith('LOBBY', 1, false, 'ROOMB');
+    expect(useGameStore.getState().snapshot?.roomCode).toBe('ROOMB');
+    expect(useGameStore.getState().snapshot?.phaseVersion).toBe(1);
   });
 });

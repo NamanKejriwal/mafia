@@ -672,10 +672,8 @@ describe('Integration: full 8-player multi-match lifecycle (T5.2)', () => {
     await Promise.all(
       clients.map((c) => waitForSnapshot(c, (s) => s.phase === 'VOTE_TIE_DEFENSE', 'VOTE_TIE_DEFENSE')),
     );
-    await waitForCondition(
-      () => host.audioCues.some((c) => c.cueId === 'CHIME_SOFT'),
-      'CHIME_SOFT cue on tie defense',
-    );
+    await delay(20);
+    expect(host.audioCues.filter((c) => c.cueId === 'CHIME_SOFT')).toHaveLength(0);
     const defenseCtx = host.lastSnapshot!.voteContext!;
     expect(defenseCtx.revealedTally).toEqual({
       [k1.session.playerId]: 3,
@@ -723,10 +721,8 @@ describe('Integration: full 8-player multi-match lifecycle (T5.2)', () => {
       [v2.session.playerId]: 1,
       SKIP: 1,
     });
-    await waitForCondition(
-      () => host.audioCues.some((c) => c.cueId === 'CHIME_SOFT'),
-      'CHIME_SOFT cue on Day 1 vote resolution',
-    );
+    await delay(20);
+    expect(host.audioCues.filter((c) => c.cueId === 'CHIME_SOFT')).toHaveLength(0);
     timers.triggerPhaseExpiry(roomCode);
 
     await Promise.all(
@@ -813,10 +809,8 @@ describe('Integration: full 8-player multi-match lifecycle (T5.2)', () => {
     await Promise.all(
       clients.map((c) => waitForSnapshot(c, (s) => s.phase === 'VOTE_RESOLUTION', 'Day 2 VOTE_RESOLUTION')),
     );
-    await waitForCondition(
-      () => host.audioCues.some((c) => c.cueId === 'CHIME_SOFT'),
-      'CHIME_SOFT cue on Day 2 vote resolution',
-    );
+    await delay(20);
+    expect(host.audioCues.filter((c) => c.cueId === 'CHIME_SOFT')).toHaveLength(0);
     clearEventBuffers(clients);
     timers.triggerPhaseExpiry(roomCode);
 

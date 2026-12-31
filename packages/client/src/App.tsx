@@ -92,6 +92,7 @@ export function App() {
     return () => {
       detachVisibility();
       audioController.setNightAmbient(false);
+      audioController.syncPhase(null, 0, false);
       audioController.setOnAudioBlocked(null);
       void wakeLockManager.disable();
     };
@@ -111,7 +112,9 @@ export function App() {
 
   useEffect(() => {
     if (roomCode !== lastRoomCodeRef.current) {
-      audioController.resetSeq();
+      if (roomCode === null) {
+        audioController.resetSeq();
+      }
       resetMotionHistory();
       lastRoomCodeRef.current = roomCode;
       prevPhaseRef.current = null;
