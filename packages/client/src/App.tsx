@@ -179,7 +179,7 @@ export function App() {
           audioController.playStinger('KILLER_CAUGHT', key);
         } else {
           // Identical somber tone for Classic non-Killer & Masked mode (zero role leak)
-          audioController.playStinger('VOTE_ELIMINATED', key);
+          audioController.playStinger('VOTE_ELIMINATED', key, outcome.eliminatedPlayerName);
         }
       } else {
         audioController.playStinger('VOTE_NONE', key);

@@ -487,9 +487,14 @@ describe('AudioController night ambient bed', () => {
     await controller.testSpeakerAudio();
     expect(played).toEqual(['/audio/chime_soft.mp3']);
 
-    // Switching to FUNNY mode in Host mode preloads the funny speaker test clip
+    // Switching to FUNNY mode in Host mode preloads all funny clips
     controller.setAudioMode('FUNNY');
-    expect(preloadUrl.mock.calls.map((c) => c[0])).toContain('/audio/funny/speaker_test.mp3');
+    const funnyPreloadedUrls = preloadUrl.mock.calls.map((c) => c[0]);
+    expect(funnyPreloadedUrls).toContain('/audio/funny/speaker_test.mp3');
+    expect(funnyPreloadedUrls).toContain('/audio/funny/night_eliminated_outro.mp3');
+    expect(funnyPreloadedUrls).toContain('/audio/funny/vote_eliminated.mp3');
+    expect(funnyPreloadedUrls).toContain('/audio/funny/mafia_wins_outro.mp3');
+    expect(funnyPreloadedUrls).toContain('/audio/funny/city_wins_outro.mp3');
 
     // testSpeakerAudio uses funny clip
     await controller.testSpeakerAudio();
@@ -510,6 +515,42 @@ describe('AudioController night ambient bed', () => {
       '/audio/chime_soft.mp3',
       '/audio/chime_soft.mp3',
       '/audio/killers_wake.mp3',
+    ]);
+  });
+
+  it('in FUNNY mode speaks "<name> died." and plays night_eliminated_outro.mp3 instead of player_eliminated.mp3', async () => {
+    const events: string[] = [];
+    const controller = new AudioController({
+      playClip: vi.fn(async (url: string) => {
+        events.push(`clip:${url}`);
+      }),
+      preloadUrl: vi.fn(),
+      speak: vi.fn((text: string, _volume: number, onEnd: () => void) => {
+        events.push(`tts:${text}`);
+        onEnd();
+      }),
+      cancelSpeech: vi.fn(),
+    });
+
+    controller.setHostMode(true);
+    controller.setChimeEnabled(true);
+    controller.setAudioMode('FUNNY');
+
+    controller.enqueueCue(
+      makeCue({
+        seq: 1,
+        cueId: 'PLAYER_ELIMINATED_NIGHT',
+        playerName: 'Neha',
+        fallbackText: 'Last night, Neha was eliminated.',
+      }),
+    );
+    await flushMicrotasks();
+    await flushMicrotasks();
+
+    expect(events).toEqual([
+      'clip:/audio/chime_soft.mp3',
+      'tts:Neha died.',
+      'clip:/audio/funny/night_eliminated_outro.mp3',
     ]);
   });
 
@@ -551,5 +592,119 @@ describe('AudioController night ambient bed', () => {
     controller.resetSeq();
     expect(controller.playStinger('KILLER_CAUGHT', 'MK7P4:VOTE_RESOLUTION:2')).toBe(true);
     expect(playStinger).toHaveBeenCalledTimes(3);
+  });
+
+  it('in FUNNY mode speaks "<name> voted out." then plays vote_eliminated.mp3 for VOTE_ELIMINATED while keeping stingers for KILLER_CAUGHT and CLASSIC mode', async () => {
+    const events: string[] = [];
+    const playClip = vi.fn(async (url: string) => {
+      events.push(`clip:${url}`);
+    });
+    const speak = vi.fn((text: string, _v: number, onEnd: () => void) => {
+      events.push(`tts:${text}`);
+      onEnd();
+    });
+    const playStinger = vi.fn();
+    const controller = new AudioController({
+      playClip,
+      preloadUrl: vi.fn(),
+      speak,
+      cancelSpeech: vi.fn(),
+      playStinger,
+    });
+
+    controller.setHostMode(true);
+    await controller.unlockAudio();
+    playClip.mockClear();
+    events.length = 0;
+
+    // CLASSIC mode uses synthesized stinger
+    controller.setAudioMode('CLASSIC');
+    expect(controller.playStinger('VOTE_ELIMINATED', 'MK7P4:VOTE_RESOLUTION:1', 'Neha')).toBe(true);
+    expect(playStinger).toHaveBeenCalledTimes(1);
+    expect(playStinger).toHaveBeenCalledWith('VOTE_ELIMINATED', 0.85);
+    expect(playClip).not.toHaveBeenCalled();
+    expect(speak).not.toHaveBeenCalled();
+
+    // FUNNY mode speaks "<name> voted out." then plays vote_eliminated.mp3 for VOTE_ELIMINATED
+    controller.setAudioMode('FUNNY');
+    controller.setVolume(0.7);
+    expect(controller.playStinger('VOTE_ELIMINATED', 'MK7P4:VOTE_RESOLUTION:2', 'Neha')).toBe(true);
+    await flushMicrotasks();
+    expect(events).toEqual([
+      'tts:Neha voted out.',
+      'clip:/audio/funny/vote_eliminated.mp3',
+    ]);
+    expect(playClip).toHaveBeenCalledTimes(1);
+    expect(playClip).toHaveBeenCalledWith('/audio/funny/vote_eliminated.mp3', 0.7);
+    expect(playStinger).toHaveBeenCalledTimes(1);
+
+    // FUNNY mode still uses synthesized stinger for KILLER_CAUGHT
+    expect(controller.playStinger('KILLER_CAUGHT', 'MK7P4:VOTE_RESOLUTION:3', 'Neha')).toBe(true);
+    expect(playStinger).toHaveBeenCalledTimes(2);
+    expect(playStinger).toHaveBeenCalledWith('KILLER_CAUGHT', 0.7);
+  });
+
+  it('in FUNNY mode plays mafia_wins_outro.mp3 after mafia_wins.mp3 while CLASSIC mode only plays mafia_wins.mp3', async () => {
+    const played: string[] = [];
+    const controller = new AudioController({
+      playClip: vi.fn(async (url: string) => {
+        played.push(url);
+      }),
+      preloadUrl: vi.fn(),
+      speak: vi.fn((_t, _v, onEnd) => onEnd()),
+      cancelSpeech: vi.fn(),
+    });
+
+    controller.setHostMode(true);
+    controller.setChimeEnabled(true);
+
+    controller.setAudioMode('CLASSIC');
+    controller.enqueueCue(makeCue({ seq: 1, cueId: 'MAFIA_WINS', fallbackText: 'The Mafia wins!' }));
+    await flushMicrotasks();
+    await flushMicrotasks();
+    expect(played).toEqual(['/audio/chime_soft.mp3', '/audio/mafia_wins.mp3']);
+
+    played.length = 0;
+    controller.setAudioMode('FUNNY');
+    controller.enqueueCue(makeCue({ seq: 2, cueId: 'MAFIA_WINS', fallbackText: 'The Mafia wins!' }));
+    await flushMicrotasks();
+    await flushMicrotasks();
+    expect(played).toEqual([
+      '/audio/chime_soft.mp3',
+      '/audio/mafia_wins.mp3',
+      '/audio/funny/mafia_wins_outro.mp3',
+    ]);
+  });
+
+  it('in FUNNY mode plays city_wins_outro.mp3 after city_wins.mp3 while CLASSIC mode only plays city_wins.mp3', async () => {
+    const played: string[] = [];
+    const controller = new AudioController({
+      playClip: vi.fn(async (url: string) => {
+        played.push(url);
+      }),
+      preloadUrl: vi.fn(),
+      speak: vi.fn((_t, _v, onEnd) => onEnd()),
+      cancelSpeech: vi.fn(),
+    });
+
+    controller.setHostMode(true);
+    controller.setChimeEnabled(true);
+
+    controller.setAudioMode('CLASSIC');
+    controller.enqueueCue(makeCue({ seq: 1, cueId: 'CITY_WINS', fallbackText: 'The City wins!' }));
+    await flushMicrotasks();
+    await flushMicrotasks();
+    expect(played).toEqual(['/audio/chime_soft.mp3', '/audio/city_wins.mp3']);
+
+    played.length = 0;
+    controller.setAudioMode('FUNNY');
+    controller.enqueueCue(makeCue({ seq: 2, cueId: 'CITY_WINS', fallbackText: 'The City wins!' }));
+    await flushMicrotasks();
+    await flushMicrotasks();
+    expect(played).toEqual([
+      '/audio/chime_soft.mp3',
+      '/audio/city_wins.mp3',
+      '/audio/funny/city_wins_outro.mp3',
+    ]);
   });
 });

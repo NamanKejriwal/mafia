@@ -1,7 +1,11 @@
 import {
   AUDIO_CLIP_MAP,
   FUNNY_AUDIO_CLIP_OVERRIDES,
+  FUNNY_CITY_WINS_OUTRO_CLIP,
+  FUNNY_MAFIA_WINS_OUTRO_CLIP,
+  FUNNY_NIGHT_ELIMINATED_OUTRO_CLIP,
   FUNNY_SPEAKER_TEST_CLIP,
+  FUNNY_VOTE_ELIMINATED_CLIP,
   resolveAudioClipUrl,
   type AudioCueDTO,
   type AudioMode,
@@ -604,6 +608,10 @@ export class AudioController {
   private preloadFunnyClips(): void {
     const uniqueUrls = new Set<string>([
       FUNNY_SPEAKER_TEST_CLIP,
+      FUNNY_NIGHT_ELIMINATED_OUTRO_CLIP,
+      FUNNY_VOTE_ELIMINATED_CLIP,
+      FUNNY_MAFIA_WINS_OUTRO_CLIP,
+      FUNNY_CITY_WINS_OUTRO_CLIP,
       ...Object.values(FUNNY_AUDIO_CLIP_OVERRIDES).filter(
         (url): url is string => typeof url === 'string',
       ),
@@ -680,7 +688,7 @@ export class AudioController {
    * Plays a short, finite Host-only procedural stinger for public phase events.
    * Strictly gated by isHost + unlocked + chimeEnabled and deduplicated by eventKey.
    */
-  playStinger(kind: AudioStingerKind, eventKey: string): boolean {
+  playStinger(kind: AudioStingerKind, eventKey: string, playerName?: string | null): boolean {
     if (!this.isHost || !this.unlocked || !this.chimeEnabled) {
       return false;
     }
@@ -688,6 +696,19 @@ export class AudioController {
       return false;
     }
     this.lastStingerKey = eventKey;
+    if (this.audioMode === 'FUNNY' && kind === 'VOTE_ELIMINATED') {
+      void (async () => {
+        try {
+          if (playerName) {
+            await this.speakWithTimeout(`${playerName} voted out.`);
+          }
+          await this.deps.playClip(FUNNY_VOTE_ELIMINATED_CLIP, this.volume);
+        } catch {
+          // Never interrupt gameplay for optional stinger errors
+        }
+      })();
+      return true;
+    }
     try {
       this.deps.playStinger?.(kind, this.volume);
     } catch {
@@ -717,9 +738,22 @@ export class AudioController {
       if (this.chimeEnabled && cue.cueId !== 'CHIME_SOFT') {
         await this.deps.playClip(chimeUrl, this.volume);
       }
-      await this.deps.playClip(clipUrl, this.volume);
-      if (cue.cueId === 'PLAYER_ELIMINATED_NIGHT' && cue.playerName) {
-        await this.speakWithTimeout(cue.fallbackText);
+      if (
+        this.audioMode === 'FUNNY' &&
+        cue.cueId === 'PLAYER_ELIMINATED_NIGHT' &&
+        cue.playerName
+      ) {
+        await this.speakWithTimeout(`${cue.playerName} died.`);
+        await this.deps.playClip(FUNNY_NIGHT_ELIMINATED_OUTRO_CLIP, this.volume);
+      } else {
+        await this.deps.playClip(clipUrl, this.volume);
+        if (cue.cueId === 'PLAYER_ELIMINATED_NIGHT' && cue.playerName) {
+          await this.speakWithTimeout(cue.fallbackText);
+        } else if (this.audioMode === 'FUNNY' && cue.cueId === 'MAFIA_WINS') {
+          await this.deps.playClip(FUNNY_MAFIA_WINS_OUTRO_CLIP, this.volume);
+        } else if (this.audioMode === 'FUNNY' && cue.cueId === 'CITY_WINS') {
+          await this.deps.playClip(FUNNY_CITY_WINS_OUTRO_CLIP, this.volume);
+        }
       }
       this.onAudioBlocked?.(false);
     } catch (err) {
