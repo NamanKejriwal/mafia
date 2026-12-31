@@ -7,8 +7,7 @@ import {
   DEFAULT_HOST_AWAY_PAUSE_MS,
   PROGRESS_COALESCE_MS,
   SERVER_EVENTS,
-  SOCKET_PING_INTERVAL_MS,
-  SOCKET_PING_TIMEOUT_MS,
+  SNAPSHOT_COALESCE_MS,
   WS_MAX_BUFFER_BYTES,
   clientPresenceSchema,
   emptyPayloadSchema,
@@ -87,6 +86,7 @@ export interface SocketGatewayDeps {
   readonly logger?: GatewayLogger;
   readonly nowFn?: () => number;
   readonly progressCoalesceMs?: number;
+  readonly snapshotCoalesceMs?: number;
 }
 
 export interface SocketGatewayHandle {
@@ -122,13 +122,16 @@ export function attachSocketGateway(
   } = deps;
   const nowFn = deps.nowFn ?? Date.now;
   const progressCoalesceMs = deps.progressCoalesceMs ?? PROGRESS_COALESCE_MS;
+  const snapshotCoalesceMs = deps.snapshotCoalesceMs ?? SNAPSHOT_COALESCE_MS;
   const progressTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  const snapshotTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  const snapshotExcludedPlayers = new Map<string, Set<string>>();
   const demoBotRunner = deps.demoBotRunner ?? new DemoBotRunner({ nowFn });
 
   const serverOptions: Partial<ServerOptions> = {
     transports: ['websocket', 'polling'],
-    pingInterval: SOCKET_PING_INTERVAL_MS,
-    pingTimeout: SOCKET_PING_TIMEOUT_MS,
+    pingInterval: config.socketPingIntervalMs,
+    pingTimeout: config.socketPingTimeoutMs,
     maxHttpBufferSize: WS_MAX_BUFFER_BYTES,
   };
   if (config.corsOrigin.length > 0) {
@@ -142,6 +145,43 @@ export function attachSocketGateway(
     httpServer,
     serverOptions,
   );
+
+  io.use((_socket, next) => {
+    // Engine.IO increments clientsCount before Socket.IO middleware runs.
+    if (io.engine.clientsCount > config.maxConnections) {
+      logger?.warn(
+        { activeConnections: io.engine.clientsCount, maxConnections: config.maxConnections },
+        'Rejected socket connection: max connections reached',
+      );
+      next(new Error('SERVER_BUSY'));
+      return;
+    }
+    next();
+  });
+
+  io.engine.on('connection_error', (err) => {
+    logger?.warn(
+      { code: err.code, message: err.message },
+      'Engine.IO connection error',
+    );
+  });
+
+  function getClientIp(socket: MafiaSocket): string {
+    if (config.trustProxy) {
+      const xff = socket.handshake.headers['x-forwarded-for'];
+      if (typeof xff === 'string' && xff.trim().length > 0) {
+        // Under a single trusted reverse proxy, the proxy appends the real client IP on the right.
+        const parts = xff.split(',');
+        for (let i = parts.length - 1; i >= 0; i -= 1) {
+          const candidate = parts[i]?.trim();
+          if (candidate) {
+            return candidate;
+          }
+        }
+      }
+    }
+    return socket.handshake.address || 'unknown';
+  }
 
   function replyOk<T = undefined>(
     ack: unknown,
@@ -176,12 +216,20 @@ export function attachSocketGateway(
     });
   }
 
-  function checkRateLimit(socket: MafiaSocket, bucket: RateLimitBucket, ack: unknown): boolean {
-    if (!rateLimiter.consume(socket.id, bucket)) {
+  function checkRateLimitKey(key: string, bucket: RateLimitBucket, ack: unknown): boolean {
+    if (!rateLimiter.consume(key, bucket)) {
       replyError(ack, 'RATE_LIMITED', 'Too many requests. Please slow down.');
       return false;
     }
     return true;
+  }
+
+  function checkRateLimit(socket: MafiaSocket, bucket: RateLimitBucket, ack: unknown): boolean {
+    return checkRateLimitKey(socket.id, bucket, ack);
+  }
+
+  function playerRateLimitKey(ctx: SocketContext): string {
+    return `player:${ctx.roomCode}:${ctx.playerId}`;
   }
 
   function parsePayload<S extends z.ZodTypeAny>(
@@ -211,6 +259,11 @@ export function attachSocketGateway(
 
   function scheduleProgressBroadcast(roomCode: string, expectedPhaseVersion: number): void {
     const key = roomCode.toUpperCase();
+    // If a coalesced snapshot is pending with an excluded player, clear exclusions so the
+    // pending snapshot includes everyone and nobody loses this progress update when it cancels progressTimers.
+    if (snapshotTimers.has(key)) {
+      snapshotExcludedPlayers.delete(key);
+    }
     if (progressTimers.has(key)) {
       return;
     }
@@ -243,8 +296,19 @@ export function attachSocketGateway(
     io.to(player.activeSocketId).emit(SERVER_EVENTS.STATE_SNAPSHOT, snapshot);
   }
 
+  function cancelSnapshotBroadcast(roomCode: string): void {
+    const key = roomCode.toUpperCase();
+    snapshotExcludedPlayers.delete(key);
+    const timer = snapshotTimers.get(key);
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      snapshotTimers.delete(key);
+    }
+  }
+
   function emitSnapshotToAll(room: Readonly<RoomState>): void {
     cancelProgressBroadcast(room.roomCode);
+    cancelSnapshotBroadcast(room.roomCode);
     const serverTimeMs = nowFn();
     for (const playerId of room.playerOrder) {
       const player = room.players[playerId];
@@ -254,6 +318,60 @@ export function attachSocketGateway(
       const snapshot = projectRoomForPlayer(room, player.id, serverTimeMs);
       io.to(player.activeSocketId).emit(SERVER_EVENTS.STATE_SNAPSHOT, snapshot);
     }
+  }
+
+  function scheduleSnapshotToAll(roomCode: string, excludeIfFresh?: string): void {
+    const key = roomCode.toUpperCase();
+    if (snapshotTimers.has(key)) {
+      // Another mutation happened during the coalescing window: everyone needs the latest state.
+      snapshotExcludedPlayers.delete(key);
+      return;
+    }
+    if (snapshotCoalesceMs <= 0) {
+      const latest = roomStore.get(key);
+      if (latest) {
+        cancelProgressBroadcast(latest.roomCode);
+        const serverTimeMs = nowFn();
+        for (const playerId of latest.playerOrder) {
+          if (playerId === excludeIfFresh) continue;
+          const player = latest.players[playerId];
+          if (!player || !player.isConnected || player.activeSocketId === null) continue;
+          io.to(player.activeSocketId).emit(
+            SERVER_EVENTS.STATE_SNAPSHOT,
+            projectRoomForPlayer(latest, player.id, serverTimeMs),
+          );
+        }
+      }
+      return;
+    }
+    if (excludeIfFresh !== undefined) {
+      snapshotExcludedPlayers.set(key, new Set([excludeIfFresh]));
+    } else {
+      snapshotExcludedPlayers.delete(key);
+    }
+    const timer = setTimeout(() => {
+      snapshotTimers.delete(key);
+      const excluded = snapshotExcludedPlayers.get(key);
+      snapshotExcludedPlayers.delete(key);
+      const latest = roomStore.get(key);
+      if (!latest) {
+        return;
+      }
+      cancelProgressBroadcast(latest.roomCode);
+      const serverTimeMs = nowFn();
+      for (const playerId of latest.playerOrder) {
+        if (excluded?.has(playerId)) {
+          continue;
+        }
+        const player = latest.players[playerId];
+        if (!player || !player.isConnected || player.activeSocketId === null) {
+          continue;
+        }
+        const snapshot = projectRoomForPlayer(latest, player.id, serverTimeMs);
+        io.to(player.activeSocketId).emit(SERVER_EVENTS.STATE_SNAPSHOT, snapshot);
+      }
+    }, snapshotCoalesceMs);
+    snapshotTimers.set(key, timer);
   }
 
   function applyEffects(room: RoomState, effects: EngineEffects): void {
@@ -392,15 +510,15 @@ export function attachSocketGateway(
     handler: (room: RoomState, playerId: string, data: z.output<S>, nowMs: number) => EngineResult,
   ): void {
     runSafe(eventName, socket, ack, () => {
-      if (!checkRateLimit(socket, bucket, ack)) return;
-      const parsed = parsePayload(schema, rawPayload, ack, defaultEmpty);
-      if (!parsed.ok) return;
-
       const ctx = sessionManager.getContextBySocket(socket.id);
       if (!ctx) {
+        if (!checkRateLimit(socket, bucket, ack)) return;
         replyError(ack, 'UNAUTHORIZED', 'Not authenticated in any room');
         return;
       }
+      if (!checkRateLimitKey(playerRateLimitKey(ctx), bucket, ack)) return;
+      const parsed = parsePayload(schema, rawPayload, ack, defaultEmpty);
+      if (!parsed.ok) return;
 
       const room = roomStore.get(ctx.roomCode);
       if (!room) {
@@ -481,8 +599,20 @@ export function attachSocketGateway(
     }
   }
 
+  function cleanupRoomRateLimits(room: Readonly<RoomState>, extraPlayerIds: readonly string[] = []): void {
+    rateLimiter.cleanupByPrefix(`player:${room.roomCode}:`);
+    for (const id of room.playerOrder) {
+      rateLimiter.cleanup(`reconnect:${id}`);
+    }
+    for (const id of extraPlayerIds) {
+      rateLimiter.cleanup(`reconnect:${id}`);
+    }
+  }
+
   function handleRoomEvicted(room: RoomState, evictedSocketIds: readonly string[]): void {
     cancelProgressBroadcast(room.roomCode);
+    cancelSnapshotBroadcast(room.roomCode);
+    cleanupRoomRateLimits(room);
     demoBotRunner.cleanupRoom(room.roomCode);
     timerScheduler.cancelRoom(room.roomCode);
     const rChannel = roomChannel(room.roomCode);
@@ -503,8 +633,14 @@ export function attachSocketGateway(
     socket.on(CLIENT_EVENTS.ROOM_CREATE, (rawPayload, ack) => {
       runSafe(CLIENT_EVENTS.ROOM_CREATE, socket, ack, () => {
         if (!checkRateLimit(socket, 'default', ack)) return;
+        if (!checkRateLimitKey(`ip:${getClientIp(socket)}`, 'ip_entry', ack)) return;
         const parsed = parsePayload(roomCreateSchema, rawPayload, ack);
         if (!parsed.ok) return;
+
+        if (roomStore.count() >= config.maxRooms) {
+          replyError(ack, 'ROOM_FULL', 'Server has reached maximum active rooms. Please try again later.');
+          return;
+        }
 
         const priorCtx = sessionManager.getContextBySocket(socket.id);
         const created = sessionManager.createRoom(parsed.data.displayName, socket.id);
@@ -526,8 +662,14 @@ export function attachSocketGateway(
     socket.on(CLIENT_EVENTS.ROOM_CREATE_DEMO, (rawPayload, ack) => {
       runSafe(CLIENT_EVENTS.ROOM_CREATE_DEMO, socket, ack, () => {
         if (!checkRateLimit(socket, 'default', ack)) return;
+        if (!checkRateLimitKey(`ip:${getClientIp(socket)}`, 'ip_entry', ack)) return;
         const parsed = parsePayload(roomCreateDemoSchema, rawPayload, ack);
         if (!parsed.ok) return;
+
+        if (roomStore.count() >= config.maxRooms) {
+          replyError(ack, 'ROOM_FULL', 'Server has reached maximum active rooms. Please try again later.');
+          return;
+        }
 
         if (!config.demoAccessId || !config.demoAccessCode) {
           replyError(ack, 'UNAUTHORIZED', 'Demo mode is not enabled on this server.');
@@ -572,6 +714,7 @@ export function attachSocketGateway(
     socket.on(CLIENT_EVENTS.ROOM_JOIN, (rawPayload, ack) => {
       runSafe(CLIENT_EVENTS.ROOM_JOIN, socket, ack, () => {
         if (!checkRateLimit(socket, 'default', ack)) return;
+        if (!checkRateLimitKey(`ip:${getClientIp(socket)}`, 'ip_entry', ack)) return;
         const parsed = parsePayload(roomJoinSchema, rawPayload, ack);
         if (!parsed.ok) return;
 
@@ -597,21 +740,23 @@ export function attachSocketGateway(
           sessionToken: joined.sessionToken,
         };
         replyOk(ack, sessionData);
-        emitSnapshotToAll(joined.room);
+        emitSnapshotToPlayer(joined.room, joined.player.id);
+        scheduleSnapshotToAll(joined.room.roomCode, joined.player.id);
       });
     });
 
     socket.on(CLIENT_EVENTS.ROOM_LEAVE, (rawPayload, ack) => {
       runSafe(CLIENT_EVENTS.ROOM_LEAVE, socket, ack, () => {
-        if (!checkRateLimit(socket, 'default', ack)) return;
-        const parsed = parsePayload(emptyPayloadSchema, rawPayload, ack, true);
-        if (!parsed.ok) return;
-
         const ctx = sessionManager.getContextBySocket(socket.id);
         if (!ctx) {
+          if (!checkRateLimit(socket, 'default', ack)) return;
           replyError(ack, 'UNAUTHORIZED', 'Not authenticated in any room');
           return;
         }
+        if (!checkRateLimitKey(playerRateLimitKey(ctx), 'default', ack)) return;
+        const parsed = parsePayload(emptyPayloadSchema, rawPayload, ack, true);
+        if (!parsed.ok) return;
+
         const room = roomStore.get(ctx.roomCode);
         if (!room) {
           replyError(ack, 'ROOM_NOT_FOUND', 'Room not found or expired');
@@ -632,10 +777,14 @@ export function attachSocketGateway(
 
         if (result.roomDeleted) {
           cancelProgressBroadcast(room.roomCode);
+          cancelSnapshotBroadcast(room.roomCode);
+          cleanupRoomRateLimits(room, [ctx.playerId]);
           demoBotRunner.cleanupRoom(room.roomCode);
           timerScheduler.cancelRoom(room.roomCode);
           roomStore.delete(room.roomCode);
         } else {
+          rateLimiter.cleanup(`reconnect:${ctx.playerId}`);
+          rateLimiter.cleanup(`player:${room.roomCode}:${ctx.playerId}`);
           applyEffects(result.room, result.effects);
         }
 
@@ -646,8 +795,10 @@ export function attachSocketGateway(
     socket.on(CLIENT_EVENTS.ROOM_RECONNECT, (rawPayload, ack) => {
       runSafe(CLIENT_EVENTS.ROOM_RECONNECT, socket, ack, () => {
         if (!checkRateLimit(socket, 'default', ack)) return;
+        if (!checkRateLimitKey(`ip:${getClientIp(socket)}`, 'ip_entry', ack)) return;
         const parsed = parsePayload(roomReconnectSchema, rawPayload, ack);
         if (!parsed.ok) return;
+        if (!checkRateLimitKey(`reconnect:${parsed.data.playerId}`, 'default', ack)) return;
 
         const priorCtx = sessionManager.getContextBySocket(socket.id);
         const reconnected = sessionManager.authenticateReconnect(
@@ -687,7 +838,8 @@ export function attachSocketGateway(
 
         replyOk(ack);
         if (presenceChanged) {
-          emitSnapshotToAll(room);
+          emitSnapshotToPlayer(room, player.id);
+          scheduleSnapshotToAll(room.roomCode, player.id);
         } else {
           emitSnapshotToPlayer(room, player.id);
         }
@@ -732,15 +884,16 @@ export function attachSocketGateway(
 
     socket.on(CLIENT_EVENTS.ROOM_KICK, (rawPayload, ack) => {
       runSafe(CLIENT_EVENTS.ROOM_KICK, socket, ack, () => {
-        if (!checkRateLimit(socket, 'default', ack)) return;
-        const parsed = parsePayload(roomKickSchema, rawPayload, ack);
-        if (!parsed.ok) return;
-
         const ctx = sessionManager.getContextBySocket(socket.id);
         if (!ctx) {
+          if (!checkRateLimit(socket, 'default', ack)) return;
           replyError(ack, 'UNAUTHORIZED', 'Not authenticated in any room');
           return;
         }
+        if (!checkRateLimitKey(playerRateLimitKey(ctx), 'default', ack)) return;
+        const parsed = parsePayload(roomKickSchema, rawPayload, ack);
+        if (!parsed.ok) return;
+
         const room = roomStore.get(ctx.roomCode);
         if (!room) {
           replyError(ack, 'ROOM_NOT_FOUND', 'Room not found or expired');
@@ -757,6 +910,8 @@ export function attachSocketGateway(
           room.roomCode,
           parsed.data.targetPlayerId,
         );
+        rateLimiter.cleanup(`player:${room.roomCode}:${parsed.data.targetPlayerId}`);
+        rateLimiter.cleanup(`reconnect:${parsed.data.targetPlayerId}`);
         demoBotRunner.removeBotIfPresent(room.roomCode, parsed.data.targetPlayerId);
         if (kickedSocketId !== null) {
           const kickedSocket = io.sockets.sockets.get(kickedSocketId);
@@ -965,15 +1120,16 @@ export function attachSocketGateway(
 
     socket.on(CLIENT_EVENTS.CLIENT_PRESENCE, (rawPayload, ack) => {
       runSafe(CLIENT_EVENTS.CLIENT_PRESENCE, socket, ack, () => {
-        if (!checkRateLimit(socket, 'default', ack)) return;
-        const parsed = parsePayload(clientPresenceSchema, rawPayload, ack);
-        if (!parsed.ok) return;
-
         const ctx = sessionManager.getContextBySocket(socket.id);
         if (!ctx) {
+          if (!checkRateLimit(socket, 'default', ack)) return;
           replyError(ack, 'UNAUTHORIZED', 'Not authenticated in any room');
           return;
         }
+        if (!checkRateLimitKey(playerRateLimitKey(ctx), 'default', ack)) return;
+        const parsed = parsePayload(clientPresenceSchema, rawPayload, ack);
+        if (!parsed.ok) return;
+
         const room = roomStore.get(ctx.roomCode);
         if (!room) {
           replyError(ack, 'ROOM_NOT_FOUND', 'Room not found or expired');
@@ -1005,15 +1161,16 @@ export function attachSocketGateway(
 
     socket.on(CLIENT_EVENTS.HOST_CLAIM, (rawPayload, ack) => {
       runSafe(CLIENT_EVENTS.HOST_CLAIM, socket, ack, () => {
-        if (!checkRateLimit(socket, 'default', ack)) return;
-        const parsed = parsePayload(emptyPayloadSchema, rawPayload, ack, true);
-        if (!parsed.ok) return;
-
         const ctx = sessionManager.getContextBySocket(socket.id);
         if (!ctx) {
+          if (!checkRateLimit(socket, 'default', ack)) return;
           replyError(ack, 'UNAUTHORIZED', 'Not authenticated in any room');
           return;
         }
+        if (!checkRateLimitKey(playerRateLimitKey(ctx), 'default', ack)) return;
+        const parsed = parsePayload(emptyPayloadSchema, rawPayload, ack, true);
+        if (!parsed.ok) return;
+
         const room = roomStore.get(ctx.roomCode);
         if (!room) {
           replyError(ack, 'ROOM_NOT_FOUND', 'Room not found or expired');
@@ -1039,7 +1196,7 @@ export function attachSocketGateway(
         return;
       }
 
-      emitSnapshotToAll(disc.room);
+      scheduleSnapshotToAll(disc.room.roomCode);
 
       if (disc.wasHost && isActiveGamePhase(disc.room.phase)) {
         scheduleHostPauseOnDisconnect(disc.room, disc.player.id);
@@ -1052,6 +1209,11 @@ export function attachSocketGateway(
       clearTimeout(timer);
     }
     progressTimers.clear();
+    for (const timer of snapshotTimers.values()) {
+      clearTimeout(timer);
+    }
+    snapshotTimers.clear();
+    snapshotExcludedPlayers.clear();
     demoBotRunner.clearAll();
     io.disconnectSockets(true);
     if (httpServer.listening) {

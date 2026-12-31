@@ -416,7 +416,7 @@ export class DemoBotRunner {
             // Respect a human Killer's active selection if they tapped first
             let targetToTap = chosenTargetId;
             let submitFlag = true;
-            const hasLivingHumanKiller = room.playerOrder.some((id) => {
+            const hasLivingHumanKiller = currentRoom.playerOrder.some((id) => {
               if (record.botIds.has(id)) return false;
               const p = currentRoom.players[id];
               return p?.isAlive === true && p.role === 'KILLER';

@@ -1466,12 +1466,18 @@ export function kickPlayer(
     }
     if (room.phase === 'KILLER_PHASE') {
       if (room.night.killerLockedTargetId === null) {
+        const livingKillerIds = getLivingIdsByRole(room, 'KILLER');
         const unanimous = checkKillerUnanimity(
-          getLivingIdsByRole(room, 'KILLER'),
+          livingKillerIds,
           room.night.killerSelections,
         );
         if (unanimous !== null) {
           room.night.killerLockedTargetId = unanimous;
+          room.night.killerConfirmedIds = [...livingKillerIds];
+          room.pausedInternalRemainingMs =
+            room.pausedRemainingMs !== null
+              ? Math.min(room.pausedRemainingMs, KILLER_POST_CONFIRM_MS)
+              : KILLER_POST_CONFIRM_MS;
         }
       }
       effects.killerGridBroadcast = true;

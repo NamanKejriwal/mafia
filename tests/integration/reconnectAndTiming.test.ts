@@ -156,6 +156,9 @@ function resetRateLimits(server: BuiltServer, clients: readonly TestClient[]): v
     if (c.socket.id) {
       server.rateLimiter.cleanup(c.socket.id);
     }
+    if (c.session.roomCode && c.session.playerId) {
+      server.rateLimiter.cleanup(`player:${c.session.roomCode}:${c.session.playerId}`);
+    }
   }
 }
 

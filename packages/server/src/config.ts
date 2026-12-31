@@ -1,7 +1,12 @@
 import {
+  DEFAULT_EMPTY_ROOM_TTL_MS,
   DEFAULT_HOST_DISCONNECT_PAUSE_MS,
   DEFAULT_JANITOR_INTERVAL_MS,
+  DEFAULT_MAX_CONNECTIONS,
+  DEFAULT_MAX_ROOMS,
   DEFAULT_ROOM_TTL_MS,
+  SOCKET_PING_INTERVAL_MS,
+  SOCKET_PING_TIMEOUT_MS,
 } from '@mafia/shared';
 import { z } from 'zod';
 
@@ -46,8 +51,24 @@ const envSchema = z
       z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'silent']).default('info'),
     ),
     ROOM_TTL_MS: positiveIntFromEnv(DEFAULT_ROOM_TTL_MS),
+    EMPTY_ROOM_TTL_MS: positiveIntFromEnv(DEFAULT_EMPTY_ROOM_TTL_MS),
     JANITOR_INTERVAL_MS: positiveIntFromEnv(DEFAULT_JANITOR_INTERVAL_MS),
     HOST_DISCONNECT_PAUSE_MS: positiveIntFromEnv(DEFAULT_HOST_DISCONNECT_PAUSE_MS),
+    MAX_ROOMS: positiveIntFromEnv(DEFAULT_MAX_ROOMS),
+    MAX_CONNECTIONS: positiveIntFromEnv(DEFAULT_MAX_CONNECTIONS),
+    SOCKET_PING_INTERVAL_MS: positiveIntFromEnv(SOCKET_PING_INTERVAL_MS),
+    SOCKET_PING_TIMEOUT_MS: positiveIntFromEnv(SOCKET_PING_TIMEOUT_MS),
+    TRUST_PROXY: z.preprocess((val) => {
+      const normalized = trimEnvToUndefined(val);
+      if (normalized === undefined) return false;
+      if (typeof normalized === 'boolean') return normalized;
+      if (typeof normalized === 'string') {
+        const lower = normalized.toLowerCase();
+        if (lower === 'true' || lower === '1') return true;
+        if (lower === 'false' || lower === '0') return false;
+      }
+      return normalized;
+    }, z.boolean().default(false)),
     CORS_ORIGIN: optionalEnvString,
     DEMO_ACCESS_ID: optionalEnvString,
     DEMO_ACCESS_CODE: optionalEnvString,
@@ -72,8 +93,14 @@ export interface ServerConfig {
   readonly nodeEnv: 'development' | 'production' | 'test';
   readonly logLevel: 'fatal' | 'error' | 'warn' | 'info' | 'debug' | 'silent';
   readonly roomTtlMs: number;
+  readonly emptyRoomTtlMs: number;
   readonly janitorIntervalMs: number;
   readonly hostDisconnectPauseMs: number;
+  readonly maxRooms: number;
+  readonly maxConnections: number;
+  readonly socketPingIntervalMs: number;
+  readonly socketPingTimeoutMs: number;
+  readonly trustProxy: boolean;
   readonly corsOrigin: string;
   readonly demoAccessId: string;
   readonly demoAccessCode: string;
@@ -89,8 +116,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     nodeEnv: parsed.NODE_ENV,
     logLevel: parsed.LOG_LEVEL,
     roomTtlMs: parsed.ROOM_TTL_MS,
+    emptyRoomTtlMs: parsed.EMPTY_ROOM_TTL_MS,
     janitorIntervalMs: parsed.JANITOR_INTERVAL_MS,
     hostDisconnectPauseMs: parsed.HOST_DISCONNECT_PAUSE_MS,
+    maxRooms: parsed.MAX_ROOMS,
+    maxConnections: parsed.MAX_CONNECTIONS,
+    socketPingIntervalMs: parsed.SOCKET_PING_INTERVAL_MS,
+    socketPingTimeoutMs: parsed.SOCKET_PING_TIMEOUT_MS,
+    trustProxy: parsed.TRUST_PROXY,
     corsOrigin: parsed.CORS_ORIGIN,
     demoAccessId: parsed.DEMO_ACCESS_ID,
     demoAccessCode: parsed.DEMO_ACCESS_CODE,

@@ -29,12 +29,6 @@ const RETRYABLE_EVENTS = new Set<keyof ClientToServerEvents>([
   CLIENT_EVENTS.DAY_VOTE_CONFIRM,
 ]);
 
-interface PendingAction {
-  event: keyof ClientToServerEvents;
-  payload: unknown;
-  phaseVersion: number;
-}
-
 export type TypedClientSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
 
 type EventData<E extends keyof ClientToServerEvents> = Parameters<ClientToServerEvents[E]>[1] extends (
@@ -48,8 +42,6 @@ type EventPayload<E extends keyof ClientToServerEvents> = Parameters<ClientToSer
 let socketInstance: TypedClientSocket | null = null;
 let listenersBound = false;
 let reconnectInFlight = false;
-let awaitingReconnectSnapshot = false;
-let pendingAction: PendingAction | null = null;
 let visibilityCleanup: (() => void) | null = null;
 let lastWakePingAt = 0;
 
@@ -158,18 +150,6 @@ function getSocket(): TypedClientSocket {
       clockSync.recordSnapshotTime(snapshot.serverTimeMs);
       useGameStore.getState().setSnapshot(snapshot);
       audioController.setHostMode(snapshot.me.isHost);
-
-      if (awaitingReconnectSnapshot) {
-        awaitingReconnectSnapshot = false;
-        const queued = pendingAction;
-        pendingAction = null;
-        if (queued && queued.phaseVersion === snapshot.phaseVersion) {
-          void emitAck(
-            queued.event,
-            queued.payload as EventPayload<typeof queued.event>,
-          );
-        }
-      }
     });
 
     sock.on(SERVER_EVENTS.STATE_PROGRESS, (progress) => {
@@ -242,8 +222,6 @@ export function connectSocket(): TypedClientSocket {
 }
 
 export function disconnectSocket(): void {
-  pendingAction = null;
-  awaitingReconnectSnapshot = false;
   if (!socketInstance) return;
   socketInstance.io.opts.reconnection = false;
   socketInstance.disconnect();
@@ -332,11 +310,8 @@ export async function attemptAutoReconnect(): Promise<void> {
 
   reconnectInFlight = true;
   try {
-    awaitingReconnectSnapshot = pendingAction !== null;
     const res = await emitAck(CLIENT_EVENTS.ROOM_RECONNECT, session);
     if (!res.ok) {
-      awaitingReconnectSnapshot = false;
-      pendingAction = null;
       if (res.code === 'ROOM_NOT_FOUND') {
         clearSession();
         audioController.setHostMode(false);

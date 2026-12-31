@@ -336,10 +336,12 @@ export class SessionManager {
     intervalMs: number,
     ttlMs: number,
     onEvict?: (room: RoomState, evictedSocketIds: string[]) => void,
+    emptyRoomTtlMs?: number,
+    onSweep?: () => void,
   ): void {
     this.stopJanitor();
     this.janitorTimer = setInterval(() => {
-      this.runJanitorSweep(ttlMs, onEvict);
+      this.runJanitorSweep(ttlMs, onEvict, emptyRoomTtlMs, onSweep);
     }, intervalMs);
     this.janitorTimer.unref?.();
   }
@@ -354,8 +356,32 @@ export class SessionManager {
   private runJanitorSweep(
     ttlMs: number,
     onEvict?: (room: RoomState, evictedSocketIds: string[]) => void,
+    emptyRoomTtlMs?: number,
+    onSweep?: () => void,
   ): void {
-    const expired = this.roomStore.listExpired(this.nowFn(), ttlMs);
+    onSweep?.();
+    const nowMs = this.nowFn();
+    const minTtlMs =
+      emptyRoomTtlMs !== undefined ? Math.min(ttlMs, emptyRoomTtlMs) : ttlMs;
+    const candidates = this.roomStore.listExpired(nowMs, minTtlMs);
+    const expired = candidates.filter((room) => {
+      const ageMs = nowMs - room.updatedAt;
+      if (ageMs > ttlMs) {
+        return true;
+      }
+      if (
+        emptyRoomTtlMs !== undefined &&
+        ageMs > emptyRoomTtlMs &&
+        (room.phase === 'LOBBY' || room.phase === 'GAME_OVER')
+      ) {
+        const hasConnectedHuman = room.playerOrder.some((id) => {
+          const p = room.players[id];
+          return p !== undefined && !p.isBot && p.isConnected;
+        });
+        return !hasConnectedHuman;
+      }
+      return false;
+    });
     if (expired.length === 0) {
       return;
     }

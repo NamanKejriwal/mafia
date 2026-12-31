@@ -1,6 +1,6 @@
 import { RATE_LIMIT_DEFAULT, RATE_LIMIT_KILLER_SELECT } from '@mafia/shared';
 
-export type RateLimitBucket = 'killer_select' | 'config_update' | 'default';
+export type RateLimitBucket = 'killer_select' | 'config_update' | 'ip_entry' | 'default';
 
 interface BucketConfig {
   readonly capacity: number;
@@ -16,6 +16,7 @@ interface TokenBucketState {
 const BUCKET_CONFIGS: Readonly<Record<RateLimitBucket, BucketConfig>> = {
   killer_select: RATE_LIMIT_KILLER_SELECT,
   config_update: { capacity: 15, refillPerWindow: 15, windowMs: 2_000 },
+  ip_entry: { capacity: 50, refillPerWindow: 50, windowMs: 10_000 },
   default: RATE_LIMIT_DEFAULT,
 };
 
@@ -24,20 +25,20 @@ export class RateLimiter {
 
   constructor(private readonly nowFn: () => number = Date.now) {}
 
-  consume(socketId: string, bucket: RateLimitBucket = 'default'): boolean {
+  consume(key: string, bucket: RateLimitBucket = 'default'): boolean {
     const config = BUCKET_CONFIGS[bucket];
     const now = this.nowFn();
 
-    let perSocket = this.buckets.get(socketId);
-    if (!perSocket) {
-      perSocket = {};
-      this.buckets.set(socketId, perSocket);
+    let perKey = this.buckets.get(key);
+    if (!perKey) {
+      perKey = {};
+      this.buckets.set(key, perKey);
     }
 
-    let state = perSocket[bucket];
+    let state = perKey[bucket];
     if (!state) {
       state = { tokens: config.capacity, lastRefillMs: now };
-      perSocket[bucket] = state;
+      perKey[bucket] = state;
     } else {
       const elapsedMs = Math.max(0, now - state.lastRefillMs);
       const refilled = (elapsedMs / config.windowMs) * config.refillPerWindow;
@@ -53,8 +54,35 @@ export class RateLimiter {
     return true;
   }
 
-  cleanup(socketId: string): void {
-    this.buckets.delete(socketId);
+  cleanup(key: string): void {
+    this.buckets.delete(key);
+  }
+
+  cleanupByPrefix(prefix: string): void {
+    for (const key of this.buckets.keys()) {
+      if (key.startsWith(prefix)) {
+        this.buckets.delete(key);
+      }
+    }
+  }
+
+  pruneStale(maxIdleMs = 60_000): number {
+    const now = this.nowFn();
+    let removed = 0;
+    for (const [key, perKey] of this.buckets.entries()) {
+      let allStale = true;
+      for (const state of Object.values(perKey)) {
+        if (state && now - state.lastRefillMs <= maxIdleMs) {
+          allStale = false;
+          break;
+        }
+      }
+      if (allStale) {
+        this.buckets.delete(key);
+        removed += 1;
+      }
+    }
+    return removed;
   }
 
   size(): number {

@@ -9,9 +9,11 @@ export const COUNTDOWN_TICK_MS = 200;
 
 export class ClockSync {
   private offsetMs = 0;
+  private lastRttMs = 0;
   private hasSample = false;
 
   recordRttSample(sentAtMs: number, receivedAtMs: number, serverTimeMs: number): number {
+    this.lastRttMs = Math.max(0, receivedAtMs - sentAtMs);
     const midpointMs = Math.round((sentAtMs + receivedAtMs) / 2);
     const sample = serverTimeMs - midpointMs;
     this.applySample(sample, RTT_SMOOTH_PREV, RTT_SMOOTH_NEXT);
@@ -19,7 +21,8 @@ export class ClockSync {
   }
 
   recordSnapshotTime(serverTimeMs: number, localNowMs: number = Date.now()): number {
-    const sample = serverTimeMs - localNowMs;
+    const oneWayMs = Math.round(this.lastRttMs / 2);
+    const sample = serverTimeMs - (localNowMs - oneWayMs);
     this.applySample(sample, SNAPSHOT_SMOOTH_PREV, SNAPSHOT_SMOOTH_NEXT);
     return this.offsetMs;
   }
@@ -46,6 +49,7 @@ export class ClockSync {
 
   reset(): void {
     this.offsetMs = 0;
+    this.lastRttMs = 0;
     this.hasSample = false;
   }
 

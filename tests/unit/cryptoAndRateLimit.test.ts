@@ -1,12 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DEFAULT_EMPTY_ROOM_TTL_MS,
   DEFAULT_GAME_CONFIG,
   DEFAULT_HOST_DISCONNECT_PAUSE_MS,
   DEFAULT_JANITOR_INTERVAL_MS,
+  DEFAULT_MAX_CONNECTIONS,
+  DEFAULT_MAX_ROOMS,
   DEFAULT_ROOM_TTL_MS,
   ROOM_CODE_ALPHABET,
   ROOM_CODE_LENGTH,
   SESSION_TOKEN_LENGTH,
+  SOCKET_PING_INTERVAL_MS,
+  SOCKET_PING_TIMEOUT_MS,
   type RoomState,
 } from '@mafia/shared';
 import { loadConfig } from '../../packages/server/src/config.js';
@@ -105,8 +110,14 @@ describe('loadConfig', () => {
       nodeEnv: 'development',
       logLevel: 'info',
       roomTtlMs: DEFAULT_ROOM_TTL_MS,
+      emptyRoomTtlMs: DEFAULT_EMPTY_ROOM_TTL_MS,
       janitorIntervalMs: DEFAULT_JANITOR_INTERVAL_MS,
       hostDisconnectPauseMs: DEFAULT_HOST_DISCONNECT_PAUSE_MS,
+      maxRooms: DEFAULT_MAX_ROOMS,
+      maxConnections: DEFAULT_MAX_CONNECTIONS,
+      socketPingIntervalMs: SOCKET_PING_INTERVAL_MS,
+      socketPingTimeoutMs: SOCKET_PING_TIMEOUT_MS,
+      trustProxy: false,
       corsOrigin: '',
       demoAccessId: '',
       demoAccessCode: '',

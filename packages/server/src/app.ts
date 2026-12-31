@@ -91,13 +91,38 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<Bui
     xContentTypeOptions: true,
   });
 
+  let closed = false;
+  let gatewayRef: ReturnType<typeof attachSocketGateway> | null = null;
+
   app.get('/health', async (_request, reply) => {
     reply.header('Cache-Control', 'no-store');
+    const mem = process.memoryUsage();
     return {
       status: 'ok',
       uptimeSec: Math.floor(process.uptime()),
       activeRooms: roomStore.count(),
+      activeConnections: gatewayRef?.io.engine.clientsCount ?? 0,
+      maxRooms: config.maxRooms,
+      maxConnections: config.maxConnections,
+      memoryRssMB: Number((mem.rss / 1_048_576).toFixed(2)),
+      heapUsedMB: Number((mem.heapUsed / 1_048_576).toFixed(2)),
     };
+  });
+
+  app.get('/ready', async (_request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const activeRooms = roomStore.count();
+    const activeConnections = gatewayRef?.io.engine.clientsCount ?? 0;
+    if (closed) {
+      return reply.code(503).send({ status: 'not_ready', reason: 'shutting_down' });
+    }
+    if (activeRooms >= config.maxRooms) {
+      return reply.code(503).send({ status: 'not_ready', reason: 'max_rooms_reached', activeRooms });
+    }
+    if (activeConnections >= config.maxConnections) {
+      return reply.code(503).send({ status: 'not_ready', reason: 'max_connections_reached', activeConnections });
+    }
+    return { status: 'ready', activeRooms, activeConnections };
   });
 
   const hasClientDist =
@@ -135,6 +160,7 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<Bui
       if (
         !urlPath.startsWith('/socket.io') &&
         urlPath !== '/health' &&
+        urlPath !== '/ready' &&
         !urlPath.startsWith('/assets/') &&
         !urlPath.startsWith('/audio/')
       ) {
@@ -163,6 +189,7 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<Bui
     rateLimiter,
     logger: app.log,
   });
+  gatewayRef = gateway;
 
   sessionManager.startJanitor(
     config.janitorIntervalMs,
@@ -174,9 +201,12 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<Bui
         'Evicted idle room',
       );
     },
+    config.emptyRoomTtlMs,
+    () => {
+      rateLimiter.pruneStale();
+    },
   );
 
-  let closed = false;
   async function close(): Promise<void> {
     if (closed) {
       return;
